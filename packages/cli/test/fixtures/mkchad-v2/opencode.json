@@ -1,0 +1,22 @@
+{
+  "model": { "providerID": "fixture", "model": "chat" },
+  "update": "disable",
+  "share": "disabled",
+  "snapshots": false,
+  "providers": {
+    "fixture": {
+      "package": "@opencode/ai/providers/openai/chat",
+      "settings": {
+        "baseURL": "{env:MKCHAD_FIXTURE_PROVIDER_URL}/v1",
+        "apiKey": "mkchad-synthetic-provider-key"
+      },
+      "models": {
+        "chat": {
+          "name": "Deterministic fixture chat",
+          "capabilities": { "input": ["text"], "output": ["text"] },
+          "limit": { "context": 8192, "output": 1024 }
+        }
+      }
+    }
+  }
+}

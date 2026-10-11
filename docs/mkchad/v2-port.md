@@ -1,9 +1,11 @@
-# MkChad pinned-v2 source boundary (U1)
+# MkChad pinned-v2 source and isolated execution boundary (U1–U2)
 
-This document establishes **source provenance and a testable compatibility
-policy seam** for R1, R8, R20 and R22. It does not qualify an installed candidate,
-claim retained fork parity, or authorize publication, migration of private data,
-paid-provider checks, or live activation.
+This document establishes **source provenance, a testable compatibility policy
+seam, and isolated deterministic execution**. U1 traces R1, R8, R20 and R22;
+U2 traces R1–R3, R19 and R22 (AE1, AE12–AE13). U2 includes a scoped installed
+development smoke. Managed candidate qualification and retained fork parity
+remain later gates. Publication, private-data migration, paid-provider checks
+and live activation require separate authorization.
 
 ## Exact references and evidence
 
@@ -198,9 +200,9 @@ source commits, bounded diagnostics, and version-only refusal. CLI's Bun config
 preloads `@opentui/solid/preload`; inspect it before executable checks. This test
 starts no server and imports no runtime services.
 
-Use clean HOME, XDG config/data/state/cache/runtime roots, temporary/cache/service
-roots, and explicit `OPENCODE_DB` beneath
-`/tmp/mkchad-v1/opencode-v2-port/` until U2 supplies the fixture. Keep credentials
+Use the U2 fixture below for candidate invocation. Bootstrap the test runner
+with clean HOME, XDG, temporary/cache/service roots and explicit `OPENCODE_DB`
+**before Bun starts**, including its configured preload. Keep credentials
 synthetic and do not use `dev:live` or protected live paths.
 
 Run affected package `/usr/sbin/bun typecheck` serially with pinned dependencies
@@ -219,3 +221,153 @@ identity, embedded-web behavior and the tested capability set alongside runtime
 results. R22 requires documentation synchronized to that actual evidence. S8 is
 the fixture-tested adoption/rollback runbook; publication, private-data migration,
 paid-provider checks and live activation need separate authorization.
+
+## U2 isolated deterministic execution fixture
+
+`script/mkchad/fixture.ts` imports host primitives only; it does not initialize
+OpenCode in the supervisor. `createFixture(root: string)` requires a new absolute
+directory beneath `/tmp/mkchad-v1/opencode-v2-port/u2/` with an existing parent.
+An existing, relative or out-of-scope root is refused. Creation supplies minimal
+native-v2 `opencode.json`, an empty model catalog and a loopback deterministic
+OpenAI-chat provider. It reads no inherited environment or stored credentials.
+Server authentication uses fixed v2 username `opencode` and a fresh synthetic
+password. The provider uses a synthetic key and fixed text/usage/SSE frames;
+malformed requests fail and `/api/info` is not a provider fixture endpoint.
+
+### Public fixture API and lifecycle
+
+- `env`: frozen string environment constructed from explicit values, with no
+  credential, proxy, telemetry, config-content, loader or service-env inheritance.
+- `spawn(command: string[], { env?, terminal? })`: starts argv in the isolated
+  project. A supplied environment must exactly match `env`; missing, changed or
+  extra fields refuse before startup. File-backed stdout/stderr and argv/PID/exit
+  evidence remain in the root. `terminal: true` attaches an owned Bun PTY at
+  120×40 and combines terminal output in stdout. Spawn failures retain evidence.
+- Returned process handles expose log paths, PID, observational `running()`,
+  `write(data: string)` (PTY only; returns accepted byte count),
+  `wait({ timeoutMs?, signal? })` (returns exit code), and idempotent `stop(reason?)`.
+  Wait defaults to 10 seconds; allowed deadlines are 1–60,000 ms. Timeout or
+  AbortSignal interruption stops that child and throws, retaining partial logs.
+  Stop uses only the owned Bun child handle, TERM then KILL with two 500 ms
+  waits. Unproven exit is an actionable teardown-timeout error.
+- `serve(executable: string, source: SourceIdentity, { timeoutMs?, signal? })`:
+  requires an absolute U2 executable path and full lowercase Git commit/tree
+  hashes supplied by the build owner. It measures executable SHA-256; it does
+  **not** derive or verify build source from a version string. It starts explicit
+  foreground `serve --hostname 127.0.0.1 --port 0`, then checks authenticated
+  `/api/info` against the owned child PID and isolated tmp path and requires
+  anonymous HTTP 401. Default startup bound is 30 seconds (maximum 60 seconds).
+  Success returns URL, observed info, owned process and `tuiArgs: ["--server", url]`.
+  Failure/timeout/interruption stops only that child, throws and preserves
+  evidence. No registry lookup, discovery, replacement, resume or automatic
+  execution recovery occurs.
+- `evidence(): Promise<FixtureEvidence>`: observational copy of input paths,
+  process records, source binding/checksum and any proven readiness. Artifact
+  `bun` records the **fixture supervisor's** Bun version; process records keep
+  their own source/checksum binding when argv uses that measured executable.
+  A new explicit serve attempt clears previous readiness. Input glob entries
+  inventory channel-dependent service names; they are not cleanup patterns.
+- `close()` and async disposal: stop all in-memory owned handles and the provider,
+  preserving all paths and failures. Use `await using` or `finally` cleanup.
+  Repeated/concurrent close is idempotent. Serialized PIDs (including malformed
+  or future evidence) never confer signaling/recovery authority. After a killed
+  supervisor, retain evidence and start a new root; this API does not adopt old
+  children or claim crash-cleanup proof. No recursive deletion occurs.
+  Evidence-write failure is reported after owned-child teardown; earlier files
+  and in-memory observations remain available.
+
+The fixture isolates supported pinned startup defaults; it is not a sandbox for
+arbitrary argv, custom plugins or tool commands that deliberately access external
+paths. Authenticated application readiness here is distinct from later
+credential-free broker proof and managed capability admission.
+
+### Pinned startup input inventory
+
+Source inspection includes `util/src/global-roots.ts`, `util/src/global.ts`,
+`util/src/npm-config.ts`, CLI `database-path.ts`, `server-process.ts`,
+`services/service-config.ts`, `services/server-connection.ts`, `config/config.ts`,
+`config/migrate.ts`, Core `config/discovery.ts`, `database/v1-migration.bun.ts`
+and `database/migration/20260805200742_import_legacy_credentials.ts`.
+
+- **HOME and `OPENCODE_TEST_HOME`:** fresh home covers provider `.aws`, `.azure`,
+  `.config/gcloud`, `.claude`, `.agents`, Bun config and credentials. Arbitrary
+  inherited provider variables and external credential/config overrides are absent.
+- **XDG:** all home roots, runtime root and config/data directory lists are
+  explicit fixture directories before import.
+- **Temporary paths:** `TMPDIR`, `TMP`, `TEMP` isolate `os.tmpdir()`, OpenCode tmp,
+  native extraction and transient files.
+- **Package caches/config:** Bun installation, package/transpiler caches and npm
+  cache/prefix/user/global config use explicit fixture paths and empty npm config
+  files, including the system-global config override.
+- **Channel-selected database:** absolute `OPENCODE_DB` does not depend on the
+  release channel or disable-channel fallback.
+- **Previous-v2 migration:** data-root `opencode-next.db` is probed **even with
+  explicit OPENCODE_DB**; its WAL/SHM/journal sidecars are also isolated.
+- **Legacy tables/credentials:** isolated explicit database and sidecars, plus
+  data-root `auth.json`.
+- **Config/catalog:** fixture `opencode.json`, explicit config dir/file and empty
+  model catalog; project discovery, model fetch, auto-update, watchers and FFF
+  are disabled.
+- **TUI/CLI migration:** config `cli.json`, `tui.json`, state `kv.json`, locks and
+  channel-local storage all stay in the isolated roots.
+- **Service defaults:** config/state `service.json`, channel-specific and legacy
+  `service-*.json` roots are isolated. Explicit serve/--server bypass them and
+  use no service default port.
+
+### Reproduction and scoped installed evidence
+
+Run from a disposable source snapshot's `packages/cli`, with frozen-lockfile v2
+dependencies. Canonical checkout v1 `node_modules` are unsuitable. Before any Bun
+invocation, create a clean bootstrap tree and pass only explicit environment:
+
+```bash
+b=/tmp/mkchad-v1/opencode-v2-port/u2/bootstrap
+mkdir -p "$b"/{home,config/opencode,data/opencode,state,cache,runtime,tmp,bun,config-dirs,data-dirs}
+env -i PATH=/usr/sbin:/usr/bin:/bin LANG=C.UTF-8 TERM=xterm-256color SHELL=/bin/sh \
+  HOME="$b/home" OPENCODE_TEST_HOME="$b/home" \
+  XDG_CONFIG_HOME="$b/config" XDG_DATA_HOME="$b/data" XDG_STATE_HOME="$b/state" \
+  XDG_CACHE_HOME="$b/cache" XDG_RUNTIME_DIR="$b/runtime" \
+  XDG_CONFIG_DIRS="$b/config-dirs" XDG_DATA_DIRS="$b/data-dirs" \
+  TMPDIR="$b/tmp" TMP="$b/tmp" TEMP="$b/tmp" BUN_INSTALL="$b/bun" \
+  BUN_INSTALL_CACHE_DIR="$b/cache/bun" BUN_RUNTIME_TRANSPILER_CACHE_PATH="$b/cache/transpiler" \
+  npm_config_cache="$b/cache/npm" npm_config_userconfig="$b/config/npm-user.conf" \
+  npm_config_globalconfig="$b/config/npm-global.conf" npm_config_prefix="$b/bun" \
+  OPENCODE_CONFIG_DIR="$b/config/opencode" OPENCODE_DB="$b/data/opencode/fixture.db" \
+  OPENCODE_PASSWORD=bootstrap-synthetic-only OPENCODE_CONFIG_PROJECT_DISABLE=1 \
+  OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_AUTOUPDATE=1 \
+  /usr/sbin/bun test test/mkchad-fixture.test.ts
+```
+
+The native test is opt-in. Add `MKCHAD_FIXTURE_EXECUTABLE` (absolute U2 installed
+path), `MKCHAD_FIXTURE_COMMIT` and `MKCHAD_FIXTURE_TREE` (the exact build source)
+to that clean environment. A missing source binding refuses before startup.
+This tests actual installed `serve`, authenticated readiness/anonymous refusal,
+explicit `auth list`, a local-provider prompt and a PTY-backed TUI rendering
+`Ask anything` and exiting after Ctrl-C. It asserts absence of service files.
+Failure/readiness helpers in other tests are subprocess fixtures, **not** native
+installation evidence.
+
+U2 development smoke on Linux x64 used:
+
+- Runtime/build source: U1 commit `e420ff452b7023bf65d853b27caae9dfe2001e8d`,
+  tree `b02057a73718c0dcae48c4f7ff5946dd8c957e51`, selected upstream pin above.
+  The copied snapshot overlaid only U2 harness/tests outside the runtime build
+  graph; the build owner supplied the source binding separately.
+- Authorized `/usr/sbin/bun` `1.4.2` (`744846f84`); existing frozen-lockfile
+  dependencies copied from the read-only U1 snapshot. No lifecycle-script or
+  additional dependency installation was required for the exercised paths.
+- Package-local build, under the same clean bootstrap with explicit
+  `OPENCODE_CHANNEL=u2` and `OPENCODE_VERSION=2.0.26-u2-native`:
+  `bun run build --single --skip-install --skip-web-ui --outdir=/tmp/mkchad-v1/opencode-v2-port/u2/build`.
+- Installed executable: `/tmp/mkchad-v1/opencode-v2-port/u2/install/opencode`,
+  copied mode 0755 from `build/cli-linux-x64/bin/opencode`.
+  SHA-256: `33eb0a9284e7d2c7b4bee821e513ea84680318096302ca73d171b16528d2e428`.
+  Observed `/api/info` version `2.0.26-u2-native`, matching child PID/tmp root.
+- Evidence/logs/databases remain beneath U2 test roots; U2 does not write
+  experiments, credentials or runtime data into tracked paths.
+
+`--skip-web-ui` deliberately limits this smoke: it establishes neither embedded
+web parity nor U3 managed packaging, identity, update refusal, migration contents,
+editor/broker contracts or later S1–S7 qualification. Native prerequisites for
+unexercised paths retain their own later proof obligations. Root `bun run check`
+and broad final verification belong to the coordinator.

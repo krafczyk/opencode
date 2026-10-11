@@ -19,9 +19,11 @@
 - Managed MkChad will use explicit `serve`/`--server` and authenticated
   `/api/info`; native service discovery, replacement, and resume are not adopted.
   U1's pure compatibility seam is not yet wired into runtime admission.
-- Before U2's fixture exists, use a clean isolated HOME, every XDG root, temporary,
-  cache and service roots, and explicit `OPENCODE_DB` under
-  `/tmp/mkchad-v1/opencode-v2-port/` for executable checks. Never inspect live
+- Use `script/mkchad/fixture.ts` for isolated candidate server/TUI execution and
+  owned-process teardown. Bootstrap Bun itself with a clean HOME, every XDG root,
+  temporary/cache/service roots and explicit `OPENCODE_DB` before any preload,
+  as described in `docs/mkchad/v2-port.md`. Keep disposable source snapshots and
+  outputs under `/tmp/mkchad-v1/opencode-v2-port/`. Never inspect live
   credentials/session state or use `dev:live` for candidate qualification.
 - Run the focused U1 check from `packages/cli` with the authorized Bun executable:
   `/usr/sbin/bun run test:mkchad-provenance`. Run affected package
