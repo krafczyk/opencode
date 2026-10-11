@@ -11,6 +11,8 @@ import { discoverPluginRuntimeSpecifiers, pluginRuntimeLoaderCode } from "@openc
 import { buildAppArchive } from "./app-assets"
 import { verifyArtifact, verifySimulationGraph } from "./verify-artifact"
 import { resolveOpencodePty } from "./opencode-pty"
+import { source } from "../src/mkchad-provenance"
+import { createManifest } from "./package-mkchad-release"
 
 const dir = path.resolve(import.meta.dirname, "..")
 const binary = "opencode"
@@ -21,13 +23,18 @@ const outdir = path.resolve(
 if (outdir === dir) throw new Error("--outdir must not be the package directory")
 process.chdir(dir)
 
-await rm(outdir, { recursive: true, force: true })
-
 const singleFlag = process.argv.includes("--single")
 const baselineFlag = process.argv.includes("--baseline")
 const requestedTarget = process.argv.find((arg) => arg.startsWith("--target="))?.slice("--target=".length)
 const skipInstall = process.argv.includes("--skip-install")
 const skipWebUi = process.argv.includes("--skip-web-ui")
+const managed = /-mkchad\./.test(Script.version)
+if (managed) {
+  if (!Script.version.startsWith(pkg.version + "-")) throw new Error("managed version must match the source manifest")
+  createManifest({ target: "linux-x64", version: Script.version })
+  if (skipWebUi) throw new Error("managed builds require embedded web assets")
+}
+await rm(outdir, { recursive: true, force: true })
 const solidPlugin = createSolidTransformPlugin()
 const releaseAssets = new Map<string, Promise<Map<string, string>>>()
 
@@ -202,6 +209,9 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
   }
   verifySimulationGraph(simulationInputs)
 
+  const archive = managed ? await Bun.file(appArchive).bytes() : undefined
+  if (archive) await Bun.write(path.join(outdir, name, "app-archive.bin"), archive)
+
   await Bun.write(
     path.join(outdir, name, "package.json"),
     JSON.stringify(
@@ -212,6 +222,20 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
         repository: { type: "git", url: "git+https://github.com/anomalyco/opencode.git" },
         os: [item.os],
         cpu: [item.arch],
+        ...(item.os === "linux" ? { libc: [item.abi ?? "glibc"] } : {}),
+        ...(archive
+          ? {
+              mkchad: {
+                ...source,
+                binarySha256: Bun.SHA256.hash(
+                  await Bun.file(path.join(outdir, name, "bin", binary)).arrayBuffer(),
+                  "hex",
+                ),
+                webSha256: Bun.SHA256.hash(archive, "hex"),
+                toolchain: { bun: Bun.version, revision: Bun.revision },
+              },
+            }
+          : {}),
       },
       null,
       2,

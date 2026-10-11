@@ -1,7 +1,14 @@
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
 import { EffectFlock } from "@opencode/util/effect-flock"
-import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_LOCAL, OPENCODE_VERSION } from "../version"
+import {
+  ManagedUpgradeMessage,
+  OPENCODE_ARTIFACT,
+  OPENCODE_CHANNEL,
+  OPENCODE_LOCAL,
+  OPENCODE_MANAGED,
+  OPENCODE_VERSION,
+} from "../version"
 import { Context, Duration, Effect, FileSystem, Layer, Option, Ref, Schema } from "effect"
 import { ChildProcess } from "effect/process"
 import { parse, type ParseError } from "jsonc-parser"
@@ -93,6 +100,15 @@ function resultDetail(result: { code: number; stdout: string; stderr: string }) 
   )
 }
 
+/**
+ * Upstream updater surfaces shared by background checks, CLI and TUI.
+ * Managed builds never inspect installation methods, contact update services,
+ * install replacements or expose removal commands through this interface.
+ * run(onInstall?) is inert (callback unused); check() returns unavailable.
+ * latest(method?), apply(version) and upgrade(method, version) fail with fixed
+ * managed guidance before I/O. method() returns undefined; removal(method)
+ * returns undefined. Upstream builds retain their existing update behavior.
+ */
 export interface Interface {
   readonly run: (onInstall?: (version: string) => void) => Effect.Effect<RunResult | undefined>
   readonly check: () => Effect.Effect<CheckResult | undefined, Error>
@@ -125,6 +141,16 @@ export function decodePolicy(text: string): Policy | undefined {
 }
 
 const make = Effect.gen(function* () {
+  if (OPENCODE_MANAGED)
+    return Service.of({
+      run: () => Effect.succeed(undefined),
+      check: () => Effect.succeed({ type: "unavailable", message: ManagedUpgradeMessage }),
+      apply: () => Effect.fail(new Error(ManagedUpgradeMessage)),
+      method: () => Effect.succeed(undefined),
+      latest: () => Effect.fail(new Error(ManagedUpgradeMessage)),
+      upgrade: () => Effect.fail(new Error(ManagedUpgradeMessage)),
+      removal: () => undefined,
+    })
   const fs = yield* FileSystem.FileSystem
   const global = yield* Global.Service
   const appProcess = yield* AppProcess.Service

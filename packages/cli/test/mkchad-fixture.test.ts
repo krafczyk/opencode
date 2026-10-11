@@ -10,6 +10,17 @@ const bun = "/usr/sbin/bun"
 const fresh = () => createFixture(path.join(root, `test-${randomUUID()}`))
 
 describe("MkChad isolated execution", () => {
+  test("permits the declared U3 task and rejects adjacent or noncanonical roots", async () => {
+    await using fixture = await createFixture(`/tmp/mkchad-v1/opencode-v2-port/u3/fixture-${randomUUID()}`)
+    expect(fixture.env.HOME).toStartWith("/tmp/mkchad-v1/opencode-v2-port/u3/")
+    for (const root of [
+      "/tmp/mkchad-v1/opencode-v2-port/u30/no",
+      "/tmp/mkchad-v1/opencode-v2-port/u1/no",
+      "/tmp/mkchad-v1/opencode-v2-port/u3/../no",
+      "relative/no",
+    ])
+      await expect(createFixture(root)).rejects.toThrow("isolation")
+  })
   test("refuses missing isolation and inherited defaults before spawning", async () => {
     await using fixture = await fresh()
     for (const key of [

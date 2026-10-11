@@ -1,11 +1,12 @@
-# MkChad pinned-v2 source and isolated execution boundary (U1–U2)
+# MkChad pinned-v2 source, execution and local packaging boundary (U1–U3)
 
 This document establishes **source provenance, a testable compatibility policy
 seam, and isolated deterministic execution**. U1 traces R1, R8, R20 and R22;
 U2 traces R1–R3, R19 and R22 (AE1, AE12–AE13). U2 includes a scoped installed
-development smoke. Managed candidate qualification and retained fork parity
-remain later gates. Publication, private-data migration, paid-provider checks
-and live activation require separate authorization.
+development smoke; U3 qualifies one local Linux x64 managed package. Integrated
+candidate qualification and retained fork parity remain later gates. Publication,
+private-data migration, paid-provider checks and live activation require separate
+authorization.
 
 ## Exact references and evidence
 
@@ -130,10 +131,9 @@ and upstream-update refusal. The upstream Bun builder supports those targets
 Do not use `--skip-web-ui` as evidence of embedded-web parity.
 
 The preserved `.github/workflows/mkchad-release.yml` is **historical until
-U3/U29 adapt it**: it still targets removed `packages/opencode` paths. Do not
-trigger it for the candidate. Native artifacts, direct installation, full
-managed identity, checksums, immutable release binding and update refusal are
-pending U3/U29–U33 qualification, not U1 accomplishments.
+U29 adapts it**: it still targets removed `packages/opencode` paths. Use U3's local
+packaging commands for the candidate. Its installed x64 proof is recorded below;
+both-architecture and immutable release qualification remain with U29–U33.
 
 ## Reconciled fork dispositions and implementation owners
 
@@ -143,13 +143,15 @@ V1 ceiling and explicitly leave then-existing V2 behavior unchanged. Their
 historical test results are not transferable to this architecture. The following
 mapping also covers the customization subjects in preserved v1 history.
 
-- **Managed distribution and releases — U3, U29–U33 (pending):** managed
+- **Managed distribution and releases — U3, U29–U33:** managed
   version, direct tarballs, embedded web, upgrade refusal, release branch
   admission, source/tag verification and immutability hardening. Preserve
-  historical workflow and notes; adapt packaging/verification before use.
-- **Plugin admission — U3, U9, U29 (pending):** upstream-baseline admission
+  historical workflow and notes. U3's local package proof is recorded below;
+  final release qualification remains with U29–U33.
+- **Plugin admission — U3, U9, U29:** upstream-baseline admission
   with full managed diagnostics (`efe0077d59`, `ca4153b49e`); a managed suffix
-  alone is not a capability identity.
+  alone is not a capability identity. U3 proves the small native-v2 plugin's
+  installed loading; CE entrypoint and final release qualification remain pending.
 - **Metadata execution — U8, U11–U12 (pending replacement):** replace the
   executed plugin metadata bridge (`d53bb5acc0`) with awaited progress.
 - **Prompt input — U8, U11, U28 (pending):** qualify/port native-v2 prompt
@@ -227,7 +229,9 @@ paid-provider checks and live activation need separate authorization.
 `script/mkchad/fixture.ts` imports host primitives only; it does not initialize
 OpenCode in the supervisor. `createFixture(root: string)` requires a new absolute
 directory beneath `/tmp/mkchad-v1/opencode-v2-port/u2/` with an existing parent.
-An existing, relative or out-of-scope root is refused. Creation supplies minimal
+U3 also admits the explicitly declared `/tmp/mkchad-v1/opencode-v2-port/u3/`
+task root and installed executable paths. Adjacent task names and noncanonical
+paths remain refused. An existing, relative or out-of-scope root is refused. Creation supplies minimal
 native-v2 `opencode.json`, an empty model catalog and a loopback deterministic
 OpenAI-chat provider. It reads no inherited environment or stored credentials.
 Server authentication uses fixed v2 username `opencode` and a fresh synthetic
@@ -251,7 +255,7 @@ malformed requests fail and `/api/info` is not a provider fixture endpoint.
   Stop uses only the owned Bun child handle, TERM then KILL with two 500 ms
   waits. Unproven exit is an actionable teardown-timeout error.
 - `serve(executable: string, source: SourceIdentity, { timeoutMs?, signal? })`:
-  requires an absolute U2 executable path and full lowercase Git commit/tree
+  requires an absolute U2/U3 executable path and full lowercase Git commit/tree
   hashes supplied by the build owner. It measures executable SHA-256; it does
   **not** derive or verify build source from a version string. It starts explicit
   foreground `serve --hostname 127.0.0.1 --port 0`, then checks authenticated
@@ -371,3 +375,152 @@ web parity nor U3 managed packaging, identity, update refusal, migration content
 editor/broker contracts or later S1–S7 qualification. Native prerequisites for
 unexercised paths retain their own later proof obligations. Root `bun run check`
 and broad final verification belong to the coordinator.
+
+## U3 managed local packaging and replacement refusal
+
+U3 traces R1, R20 and R22 (AE2/AE13; KTD2/KTD11). One local Linux x64 package
+passes the installed qualification below. The selected local build parameter is
+`OPENCODE_VERSION=2.0.26-mkchad.0`, with
+`OPENCODE_CHANNEL=mkchad`. This label is not a published release or a capability
+claim. Workspace manifests and the immutable selected upstream reference remain
+separate from the managed version.
+
+### Owning commands and package API
+
+From a disposable source snapshot's `packages/cli`, using the clean bootstrap
+described above with its roots changed to `u3/bootstrap`:
+
+```sh
+/usr/sbin/bun run build --single --skip-install --outdir=/tmp/mkchad-v1/opencode-v2-port/u3/build
+/usr/sbin/bun run script/package-mkchad-release.ts \
+  --build-dir /tmp/mkchad-v1/opencode-v2-port/u3/build/cli-linux-x64 \
+  --output-dir /tmp/mkchad-v1/opencode-v2-port/u3/packages \
+  --target linux-x64 --version 2.0.26-mkchad.0
+```
+
+The first command requires the pinned app-build dependencies and builds the web
+archive before compiling Bun. Managed builds reject `--skip-web-ui` and a version
+prefix different from the CLI source manifest before clearing the build output.
+The existing builder still owns/removes its selected output directory; use only
+the task-specific build directory. It writes app/cache output inside the disposable
+source, not the canonical checkout. Linux manifests now carry explicit libc.
+Managed manifests also retain the source descriptor, binary SHA-256, web-archive
+SHA-256 and Bun version/revision; `app-archive.bin` is a build-only validation
+sidecar. Its bytes are separately embedded in the executable by the existing
+builder. Metadata and sidecar validation do not independently prove embedding;
+the installed HTTP test must establish that behavior.
+
+`packages/cli/script/package-mkchad-release.ts` migrates the historical v1 packer:
+
+- `createManifest({ target: string, version: string })` accepts only glibc
+  `linux-x64`/`linux-arm64` and full `X.Y.Z-mkchad.N` labels; returns a private
+  `opencode-ai` manifest with the single `opencode` entrypoint. Invalid input throws
+  without I/O.
+- `packageMkchadRelease({ buildDir, outputDir, target, version }: string fields)`
+  requires inner `@opencode/cli-linux-*` metadata, exact version/OS/CPU/libc,
+  executable binary/checksum, the selected source/family and required U1
+  capabilities, and a matching nonempty Brotli archive containing `index.html`.
+  It returns `{ tarball: string }`, creates staging/output paths, and throws on
+  invalid inputs, filesystem/packing failure or an existing asset. Final local
+  creation is atomic and never overwrites an existing tarball; owned staging is
+  removed after ordinary success/failure. Abrupt supervisor death can leave
+  staging, which has no publication authority. No remote resolution/publication,
+  candidate execution or dependency installation occurs.
+- The CLI requires all four options shown above and prints the output tarball path
+  on success. Output remains `opencode-ai-<version>-linux-<arch>.tgz`, containing
+  exactly `package/package.json` and `package/bin/opencode`. It has no wrapper,
+  install script, stock-binary download or `opencode2` shadow entrypoint.
+
+The historical release workflow still references the v1 package layout; use the
+local commands above for this candidate. Both-architecture qualification and the
+final immutable release workflow remain U29's responsibility. Local artifact
+checksums identify the tested files, not a remote publication.
+
+### Refusal and plugin disposition
+
+CLI `version.ts` treats `-mkchad.` as a **replacement-refusal marker**, never as
+provenance/capability admission. The updater's managed branch returns before
+filesystem lookup, installation detection, policy reads, locks, network or
+installer execution. Background `run(onInstall?)` returns no result and does not
+call the callback; TUI `check()` returns `unavailable` with fixed managed guidance.
+TUI `apply(version)`, `latest(method?)` and `upgrade(method, version)` fail with
+that guidance. Method detection and removal return no operation. CLI `upgrade`
+refuses before method/target lookup, including a request for the already installed
+version and an explicit method. Upstream-only builds retain their existing behavior.
+
+Pinned native-v2 plugin source validates a default `{ id, effect }` or
+`{ id, setup }` definition (`Core plugin/module.ts`); it does not use v1's
+semver-range admission. No baseline-stripping loader patch is justified from that
+source observation. The installed test loads a `Plugin.define` native-v2 plugin
+from the embedded `@opencode/plugin` runtime and observes the full
+`ctx.app.version` value `2.0.26-mkchad.0`. No loader patch was needed for this
+managed-suffix smoke. U9/U29 still own CE and final installed admission evidence;
+this small plugin does not establish v1 plugin or CE compatibility.
+
+### Local qualification evidence (2026-10-11)
+
+Commands ran under the disposable clean bootstrap
+`/tmp/mkchad-v1/opencode-v2-port/u3/run.py`, from
+`u3/source/packages/cli`, with `/usr/sbin/bun` `1.4.2` (`744846f84`). The initial
+snapshot lacked app-build dependencies. Install the complete pinned selection
+from the disposable repository root before building:
+
+```sh
+/usr/sbin/bun install --frozen-lockfile --ignore-scripts \
+  --filter opencode --filter @opencode/cli --filter @opencode/core \
+  --filter @opencode/client --filter @opencode/app
+```
+
+This supplies `@sentry/vite-plugin@5.4.0` and the remaining declared web build
+dependencies without altering the canonical checkout's dependency environment.
+The managed build command above then passed with embedded web enabled.
+
+Source and artifact identities are recorded independently of the managed label:
+
+- Baseline commit: `4d56f2bb9d4fffa3aec72bf3cc5d8aef0b183f97`;
+  baseline tree: `047bacd6f8f9493799d13d4f495f7275599e5fb4`.
+- Build snapshot tree: `2ef64e0d5d924cbb7f8a29ee3535ca5852742ef0`, computed
+  with Git-format object hashing over the actual disposable source plus U3
+  overlays. It includes copied instruction/document content and is not a
+  committed release identity. Later smoke-test and documentation corrections
+  did not change the compiled runtime/build sources.
+- Tarball: `opencode-ai-2.0.26-mkchad.0-linux-x64.tgz`;
+  SHA-256: `700bbe26fbae4b0262062403a6ad598a77c99ba97b4fc15bd2a5eff86133fd45`.
+- Compiled and npm-installed executable SHA-256:
+  `01f32e05ad4ce43c58478e54ccbe601045e50f8190c0c139f298805639991a12`.
+- Embedded web archive SHA-256:
+  `95e24d71d42135a9408753a8e9b8b84bcc5c6bcebaca6ce376b2123f60b0f4a0`.
+- Per-file identities: `u3/source-identity.json`. Installed evidence and logs:
+  `u3/installed-9924ef8b-bcb3-4ab3-9fed-07c9300788f8/`, beneath the task root.
+
+Observed verification:
+
+- Packaging, managed-refusal and fixture suite: **31 passed**, with two native
+  opt-ins omitted from that deterministic run. Invalid target coverage includes
+  inherited object names (`__proto__`, `constructor`, `toString`); a failing
+  reproduction preceded the own-key validation fix.
+- Existing updater-install, upgrade, archive and provenance suite: **64 passed**;
+  five Windows-only cases skipped on Linux.
+- Native direct-install opt-in: **1 passed**, 25 assertions. The other native
+  fixture was already exercised separately in U2.
+- Affected CLI typecheck passed with generated outputs in the disposable snapshot.
+- Initial proof observed the missing packer, updater network tripwire and CLI
+  success before managed refusal, plus U3 roots rejected before fixture extension.
+
+The opt-in test in
+`test/package-mkchad-release.test.ts` requires `MKCHAD_PACKAGE_TARBALL`,
+`MKCHAD_PACKAGE_NODE` (existing Node executable for npm only), `MKCHAD_PACKAGE_NPM`
+(npm CLI script), `MKCHAD_FIXTURE_COMMIT` and `MKCHAD_FIXTURE_TREE` in the clean
+supervisor environment. It performs an offline, script-free local npm install
+under a fresh U3 root, then checks exact full version, authenticated serve/web,
+native plugin, deterministic provider, explicit PTY TUI, CLI refusal, unchanged
+binary checksum and absent service/shadow files. This qualification used the
+existing `/nvim/node-v24.21.0-linux-x64/bin/node` and npm only for the offline
+installation; OpenCode itself remained compiled Bun. The native CLI version
+output is `opencode v2.0.26-mkchad.0`, while `/api/info` and the plugin report
+the undecorated full version. Embedded HTML and its JavaScript asset both returned
+HTTP 200. Package evidence/logs remain in the fixture root.
+
+Root `bun run check` and the shipping tail remain final integration gates.
+Publication, second-architecture qualification, private migration, paid providers
+and live activation are outside this local evidence.

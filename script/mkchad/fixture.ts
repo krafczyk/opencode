@@ -8,7 +8,7 @@ import { mkdir, readFile } from "node:fs/promises"
 import { appendFileSync, closeSync, openSync, writeFileSync } from "node:fs"
 import { createHash, randomBytes } from "node:crypto"
 
-const task = "/tmp/mkchad-v1/opencode-v2-port/u2"
+const tasks = ["/tmp/mkchad-v1/opencode-v2-port/u2", "/tmp/mkchad-v1/opencode-v2-port/u3"]
 
 /** Recorded owned child identity and retained logs; never authority to signal a PID after restart. */
 export type ProcessEvidence = {
@@ -34,15 +34,15 @@ export type FixtureEvidence = {
 }
 
 /**
- * Create a new, exclusive absolute root beneath the U2 task directory.
+ * Create a new, exclusive absolute root beneath the declared U2 or U3 task directory.
  * Returns an async-disposable fixture with a frozen clean environment, local
  * deterministic provider, owned child handles and retained evidence.json/logs.
  * Throws on existing/out-of-scope roots or filesystem failures. Never reads the
  * caller's environment or credentials and never removes fixture paths.
  */
 export async function createFixture(root: string) {
-  if (!path.isAbsolute(root) || path.resolve(root) !== root || !root.startsWith(task + "/"))
-    throw new Error("fixture isolation requires a new absolute U2 root")
+  if (!path.isAbsolute(root) || path.resolve(root) !== root || !tasks.some((task) => root.startsWith(task + "/")))
+    throw new Error("fixture isolation requires a new absolute U2/U3 root")
   await mkdir(root, { mode: 0o700 })
   const directories = {
     HOME: "home",
@@ -307,7 +307,7 @@ export async function createFixture(root: string) {
     /** Async disposal stops owned handles; retains logs, database inputs and evidence on success/failure/interruption. */
     [Symbol.asyncDispose]: close,
     /**
-     * Start an absolute U2-installed native executable using foreground serve on
+     * Start an absolute U2/U3-installed native executable using foreground serve on
      * loopback port 0. SourceIdentity is caller build provenance, not inferred
      * from version. Records measured SHA-256. Waits at most timeoutMs (default
      * 30s, max 60s) for authenticated /api/info matching the child PID and tmp root,
@@ -320,8 +320,12 @@ export async function createFixture(root: string) {
       source: SourceIdentity,
       options: { timeoutMs?: number; signal?: AbortSignal } = {},
     ) {
-      if (!path.isAbsolute(executable) || path.resolve(executable) !== executable || !executable.startsWith(task + "/"))
-        throw new Error("fixture isolation requires a U2-installed executable")
+      if (
+        !path.isAbsolute(executable) ||
+        path.resolve(executable) !== executable ||
+        !tasks.some((task) => executable.startsWith(task + "/"))
+      )
+        throw new Error("fixture isolation requires a U2/U3-installed executable")
       if (![source.commit, source.tree].every((value) => /^[a-f0-9]{40}$/.test(value)))
         throw new Error("fixture requires exact source commit and tree")
       const deadline = Date.now() + bounded(options.timeoutMs ?? 30_000)
