@@ -5,7 +5,7 @@ import { defineConfig, type PluginOption } from "vite"
 export default defineConfig({
   base: "/data/",
   plugins: [
-    solidStart({ middleware: "./src/middleware.ts" }) as PluginOption,
+    solidStart() as PluginOption,
     nitro({
       compatibilityDate: "2024-09-19",
       preset: "cloudflare-module",

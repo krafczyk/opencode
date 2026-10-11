@@ -2,20 +2,14 @@ import "sst/resource"
 
 declare module "sst/resource" {
   export interface Resource {
-    R2Sql: {
-      accountId: string
-      bucket: string
-      namespace: string
+    InferenceEvent: {
+      catalog: string
+      database: string
+      region: string
       table: string
+      tableBucket: string
       type: "sst.sst.Linkable"
-    }
-    R2SqlAuthToken: {
-      type: "sst.sst.Secret"
-      value: string
-    }
-    StatsHiddenModels: {
-      type: "sst.sst.Secret"
-      value: string
+      workgroup: string
     }
     StatsSyncConfig: {
       dataset: string
