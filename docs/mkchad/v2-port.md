@@ -376,6 +376,62 @@ editor/broker contracts or later S1–S7 qualification. Native prerequisites for
 unexercised paths retain their own later proof obligations. Root `bun run check`
 and broad final verification belong to the coordinator.
 
+## Native authenticated info lifecycle signal (U4 prerequisite)
+
+Explicit foreground `serve` continues to expose `GET /api/info`. It has no request
+body or required query parameters. Clients authenticate with fixed username
+`opencode` and the configured password before receiving identity or lifecycle
+information. Missing or incorrect authentication returns the existing HTTP 401
+`UnauthorizedError` body, without identity or phase disclosure.
+
+While non-ready, the native transport fallback returns JSON containing the existing
+`version`, OS `pid`, current advertised `urls`, and `paths.tmp`, plus `code` derived
+from Server's authoritative lifecycle state:
+
+| State    | HTTP status | `code`             | `Retry-After` |
+| -------- | ----------- | ------------------ | ------------- |
+| starting | 503         | `service_starting` | `1`           |
+| stopping | 503         | `service_stopping` | `1`           |
+| failed   | 500         | `service_failed`   | absent        |
+
+Ready requests still use the ordinary Protocol/Server HttpApi handler: HTTP 200,
+the existing identity/capability response, no lifecycle `code`, and no `Retry-After`.
+This addition is outside HttpApi and changes neither its success schema nor the
+generated client surface. The codes match the adjacent unavailable-route responses;
+their existing status codes and error bodies are unchanged.
+
+An info probe is observational: it does not discover, adopt, replace, restart or
+resume a service. Shutdown ordering is unchanged and may close a connection before
+a stopping response can be received. Callers own bounded requests and retry budgets;
+transport failure or timeout is not a lifecycle code and must not be inferred as a
+phase. Authentication/readiness remains separate from credential-free broker proof.
+The failed state remains observable when a native lifecycle owner retains a failed
+boot; explicit foreground startup failure instead propagates and closes its
+listener. Broker/TLS and comprehensive lifecycle qualification remain with U5/U6.
+Native registry ownership and automatic execution recovery are not adopted.
+
+Real HTTP tests observe starting before boot, actual SQLite initialization failure,
+authentication refusal, and unchanged ready identity. The stopping state-machine
+and Lua response interpretation are covered separately; shutdown probes closed
+their connections before a stopping body could be captured. Wire delivery during
+that transition is not guaranteed or inferred from a transport failure.
+
+The phase-enabled Linux x64 qualification package is separate from the original
+U3 artifact:
+
+- Source baseline: `1103212a3a48ad777404fed747c43614fe667b01`;
+  build snapshot tree: `c6865faede9c6b55b8184267f2cb8baa71f9e774`.
+- Tarball under `u3/u4-phase/packages/`, relative to the disposable port root:
+  `opencode-ai-2.0.26-mkchad.0-linux-x64.tgz`;
+  SHA-256 `c67884d31e6b39de062d59a5a5849bb9e14b882863ed1cc95af72e601ae08494`.
+- Compiled and installed executable SHA-256:
+  `8e47527a93f7240ce81b83b3a6731f4dc27826292a4f42675534c1734ba4409d`.
+- Seventeen affected Server tests and Server typecheck passed. The installed
+  direct-package smoke passed 25 assertions with embedded web, native plugin,
+  deterministic provider, explicit PTY and replacement refusal. This installed
+  test exercises the ready path; transitional HTTP evidence is from the Server
+  tests above.
+
 ## U3 managed local packaging and replacement refusal
 
 U3 traces R1, R20 and R22 (AE2/AE13; KTD2/KTD11). One local Linux x64 package

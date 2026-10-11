@@ -44,6 +44,22 @@ const errorResponseLogger = HttpMiddleware.make((app) =>
   ),
 )
 
+/**
+ * Bind and boot an authenticated HTTP server in the caller's scope.
+ *
+ * @param options Server configuration; a nonempty password is required. Host defaults
+ * to loopback and an omitted port searches upward from 4096 (0 requests an ephemeral port).
+ * @param lifecycle Optional listen/cleanup owner. Without it, boot failure propagates;
+ * with it, non-interruption boot failure remains observable until shutdown.
+ * @param transform Optional HTTP application wrapper, applied before compression/CORS.
+ * @param remoteURLs Optional live source of additional advertised connection URLs.
+ * @returns An Effect yielding the bound address, shutdown wait and update publishers
+ * once ready. Authenticated GET /api/info reports identity plus service_starting,
+ * service_stopping or service_failed while non-ready; ready info retains its API shape.
+ * @throws The Effect fails for a missing password, bind/startup errors or lifecycle
+ * errors, and may be interrupted by shutdown. It opens a listener and application
+ * resources; scope finalization preserves the existing stopping/connection cleanup order.
+ */
 export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   options: ServerOptions,
   lifecycle?: Lifecycle<E, R>,
@@ -208,7 +224,13 @@ const infoResponse = Effect.fnUntraced(function* (
 ) {
   const state = yield* status.current
   return HttpServerResponse.jsonUnsafe(
-    { version, pid: process.pid, urls: urls(), paths: { tmp } },
+    {
+      version,
+      pid: process.pid,
+      urls: urls(),
+      paths: { tmp },
+      ...(state.type === "ready" ? {} : { code: `service_${state.type}` }),
+    },
     {
       status: state.type === "ready" ? 200 : state.type === "failed" ? 500 : 503,
       headers: state.type === "starting" || state.type === "stopping" ? { "retry-after": "1" } : undefined,
