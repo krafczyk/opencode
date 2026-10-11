@@ -20,7 +20,7 @@ test("managed background, TUI and direct updater surfaces refuse before network 
     "-e",
     `
     delete process.env.OPENCODE_DISABLE_AUTOUPDATE;
-    const { Effect, Layer } = await import("effect");
+    const { Effect } = await import("effect");
     const { NodeServices } = await import("@effect/platform-node");
     const { LayerNode } = await import("@opencode/util/effect/layer-node");
     const { Global } = await import("@opencode/util/global");

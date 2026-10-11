@@ -387,13 +387,9 @@ export async function createFixture(root: string) {
             tuiArgs: ["--server", url],
           }
         }
-        throw new Error(
-          options.signal?.aborted
-            ? "fixture interrupted"
-            : child.running()
-              ? "fixture startup timeout"
-              : "fixture startup failed",
-        )
+        if (options.signal?.aborted) throw new Error("fixture interrupted")
+        if (child.running()) throw new Error("fixture startup timeout")
+        throw new Error("fixture startup failed")
       } catch (error) {
         await child.stop(options.signal?.aborted ? "interrupted" : Date.now() >= deadline ? "timeout" : "stopped")
         throw error

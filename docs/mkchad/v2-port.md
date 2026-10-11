@@ -504,6 +504,9 @@ Observed verification:
 - Native direct-install opt-in: **1 passed**, 25 assertions. The other native
   fixture was already exercised separately in U2.
 - Affected CLI typecheck passed with generated outputs in the disposable snapshot.
+- Full CLI package suite: **374 passed, 11 skipped**, across 52 files. The native
+  opt-ins have the separate evidence above; platform-specific cases remain scoped
+  to their supported hosts.
 - Initial proof observed the missing packer, updater network tripwire and CLI
   success before managed refusal, plus U3 roots rejected before fixture extension.
 
@@ -524,3 +527,21 @@ HTTP 200. Package evidence/logs remain in the fixture root.
 Root `bun run check` and the shipping tail remain final integration gates.
 Publication, second-architecture qualification, private migration, paid providers
 and live activation are outside this local evidence.
+
+### Running the upstream CLI suite under isolation
+
+For the full upstream CLI suite, let configuration follow its explicit isolated
+XDG root rather than pinning `OPENCODE_CONFIG_DIR` in the supervisor. Some tests
+deliberately replace XDG roots per subprocess, so inheriting the bootstrap config
+override makes those subprocesses read the wrong test configuration. In the
+otherwise clean bootstrap environment, run from disposable `packages/cli`:
+
+```sh
+env -u OPENCODE_CONFIG_DIR /usr/sbin/bun run test
+```
+
+Keep HOME, all XDG roots, temporary/cache paths and explicit `OPENCODE_DB` isolated.
+This changes only the suite supervisor's optional configuration override; the
+candidate fixture still supplies and validates its complete frozen environment.
+The five service/configuration failures observed with the override passed as a
+focused group after this correction, followed by the passing full package suite.
