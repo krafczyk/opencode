@@ -3,15 +3,17 @@ import { OpenAIChat } from "@opencode/ai/protocols"
 import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
+import { Skill } from "@opencode/schema/skill"
 import type { SessionRequestKind } from "@opencode/plugin/effect/session"
 import { Location } from "@opencode/core/location"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Project } from "@opencode/core/project"
 import { AbsolutePath } from "@opencode/core/schema"
 import { SessionModelRequest } from "@opencode/core/session/model-request"
+import { SessionMessage } from "@opencode/core/session/message"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
-import { DateTime, Effect, Stream } from "effect"
+import { DateTime, Effect, Exit, Schema, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { testEffect } from "./lib/effect"
 import { PluginTestLayer } from "./plugin/fixture"
@@ -40,6 +42,97 @@ const transport = SessionModelTransport.Service.of({
 })
 
 describe("SessionModelRequest HTTP hooks", () => {
+  it.effect("projects exact user sources by captured correspondence without mutating history", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const user = SessionMessage.User.make({
+        id: SessionMessage.ID.make("msg_projection_original"),
+        type: "user",
+        text: `original ${"x".repeat(10_000)}`,
+        files: [{ data: "YXR0YWNobWVudA==", mime: "text/plain", source: { type: "inline" } }],
+        skills: [{ id: Skill.ID.make("fixture"), name: Skill.Name.make("fixture"), text: "original skill" }],
+        time: { created: DateTime.makeUnsafe(0) },
+      })
+      const synthetic = SessionMessage.Synthetic.make({
+        id: SessionMessage.ID.make("msg_projection_synthetic"),
+        type: "synthetic",
+        text: "synthetic original",
+        time: { created: DateTime.makeUnsafe(0) },
+      })
+      const checkpoint = Schema.decodeUnknownSync(SessionMessage.CompactionCompleted)({
+        id: SessionMessage.ID.create(),
+        type: "compaction",
+        status: "completed",
+        reason: "auto",
+        summary: "anonymous original summary",
+        recent: "anonymous original recent",
+        time: { created: 0, completed: 0 },
+      })
+      const system = SessionMessage.System.make({
+        id: SessionMessage.ID.create(),
+        type: "system",
+        text: "original system",
+        time: { created: DateTime.makeUnsafe(0) },
+      })
+      const history = [user, synthetic, checkpoint, system]
+      expect(yield* requests.projectText({ sessionID: session.id, kind: "primary", messages: history })).toEqual(
+        history,
+      )
+      yield* hooks.register("session", "text.project", (event) =>
+        Effect.sync(() => {
+          expect(event.sessionID).toBe(session.id)
+          expect(event.sources).toHaveLength(1)
+          expect(event.sources[0]?.source).toEqual({ messageID: user.id, text: user.text })
+          expect(Object.keys(event.sources[0]!)).toEqual(["source", "text"])
+          event.sources[0]!.text = `projected ${event.kind}`
+          // JavaScript mutations of correspondence cannot redirect native application.
+          Object.assign(event.sources[0]!.source, { messageID: synthetic.id, text: "forged" })
+        }),
+      )
+      for (const kind of KINDS) {
+        const projected = yield* requests.projectText({ sessionID: session.id, kind, messages: history })
+        expect(projected[0]).not.toBe(user)
+        expect(projected[0]).toMatchObject({ id: user.id, text: `projected ${kind}` })
+        expect(projected[1]).toBe(synthetic)
+        expect(projected[2]).toBe(checkpoint)
+        expect(projected[3]).toBe(system)
+        expect(projected[0]).toMatchObject({ files: user.files, skills: user.skills })
+        expect(user.text).toStartWith("original ")
+      }
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
+  it.effect("rejects non-string projection output without returning raw history", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("session", "text.project", (event) =>
+        Effect.sync(() => {
+          Object.assign(event.sources[0]!, { text: undefined })
+        }),
+      )
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      expect(
+        Exit.isFailure(
+          yield* requests
+            .projectText({
+              sessionID: session.id,
+              kind: "primary",
+              messages: [
+                SessionMessage.User.make({
+                  id: SessionMessage.ID.create(),
+                  type: "user",
+                  text: "original",
+                  time: { created: DateTime.makeUnsafe(0) },
+                }),
+              ],
+            })
+            .pipe(Effect.exit),
+        ),
+      ).toBe(true)
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
   it.effect("tags every Session request kind on http.request and http.response", () =>
     Effect.gen(function* () {
       const hooks = yield* PluginHooks.Service

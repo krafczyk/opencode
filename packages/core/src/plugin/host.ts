@@ -79,7 +79,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
   const hooks = yield* PluginHooks.Service
   const sessions = yield* Session.Service
   const subagents = yield* Effect.serviceOption(SubagentJob.Service)
-  const mkchad = PluginMkChad.make(sessions, subagents._tag === "Some" ? subagents.value : undefined)
+  const mkchad = PluginMkChad.make(sessions, subagents._tag === "Some" ? subagents.value : undefined, hooks)
   const persistentPty = yield* PersistentPty.Service
   const locations = yield* LocationServiceMap.Service
   const worktrees = yield* Worktree.Service

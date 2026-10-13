@@ -25,7 +25,7 @@ import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionStore } from "@opencode/core/session/store"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { DateTime, Deferred, Effect, Fiber, Schema } from "effect"
+import { DateTime, Deferred, Effect, Exit, Fiber, Schema } from "effect"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
@@ -347,6 +347,69 @@ it.live("manual and automatic endpoint compaction keep the provider replacement 
     expect(fixture.bodies[0]).not.toHaveProperty("context_management")
   }),
 )
+
+it.live("projects freshly reloaded native retained users before encoding a replacement", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    yield* fixture.prompt("CARRIER first")
+    yield* fixture.prompt("synthetic unchanged", true)
+    const seen: string[][] = []
+    yield* fixture.hooks.register("session", "text.project", (event) =>
+      Effect.sync(() => {
+        seen.push(event.sources.map((entry) => entry.source.text))
+        event.sources.forEach((entry) => {
+          entry.text = entry.text.replace("CARRIER ", "clean ")
+        })
+      }),
+    )
+    expect(yield* fixture.compact).toEqual({ status: "completed" })
+    yield* fixture.prompt("CARRIER second")
+    expect(yield* fixture.compact).toEqual({ status: "completed" })
+    expect(seen).toEqual([
+      ["CARRIER first"],
+      ["CARRIER first"],
+      ["CARRIER second"],
+      ["CARRIER first", "CARRIER second"],
+    ])
+    expect(JSON.stringify(fixture.bodies)).not.toContain("CARRIER")
+    const checkpoint = yield* fixture.checkpoint
+    expect(JSON.stringify(checkpoint.messages)).toContain("clean first")
+    expect(JSON.stringify(checkpoint.messages)).toContain("clean second")
+    expect(JSON.stringify(checkpoint.messages)).not.toContain("CARRIER")
+    const db = (yield* Database.Service).db
+    expect(
+      (yield* SessionHistory.load(db, fixture.sessionID, "local"))
+        .filter((message) => message.type === "user")
+        .map((message) => message.text),
+    ).toEqual(["CARRIER first", "CARRIER second"])
+  }),
+)
+
+for (const interrupt of [false, true])
+  it.live(`fresh native retained-user projection stops before publish/provider (interrupt=${interrupt})`, () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      yield* fixture.prompt("CARRIER first")
+      const before = (yield* fixture.load).messages
+      const entered = yield* Deferred.make<void>()
+      let calls = 0
+      yield* fixture.hooks.register("session", "text.project", () => {
+        calls++
+        if (calls === 1) return Effect.void
+        return Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(interrupt ? Effect.never : Effect.die("fresh projection rejected")),
+        )
+      })
+      if (interrupt) {
+        const fiber = yield* fixture.overflow.pipe(Effect.forkScoped)
+        yield* Deferred.await(entered)
+        yield* Fiber.interrupt(fiber)
+      } else expect(Exit.isFailure(yield* fixture.overflow.pipe(Effect.exit))).toBe(true)
+      expect(calls).toBe(2)
+      expect(fixture.state.calls).toBe(0)
+      expect((yield* fixture.load).messages).toEqual(before)
+    }),
+  )
 
 it.live("automatic native failures, interruptions, and overflows retain the checkpoint", () =>
   Effect.gen(function* () {

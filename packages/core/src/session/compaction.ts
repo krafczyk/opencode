@@ -63,6 +63,7 @@ export type Outcome =
   | { readonly status: "failed"; readonly error: SessionError.Error }
 
 export interface Interface extends State.Transformable<Editor> {
+  /** Compact the supplied Session context after the native due decision. Projects real-user text before summary/native request and retained-history derivation, preserving durable originals. Returns skipped/completed/failed; projection defects/interruption propagate before checkpoint/provider work. Successful compaction publishes a checkpoint/usage, and ordinary later interruption preserves native failure settlement. */
   readonly compact: (trigger: Trigger) => Effect.Effect<Outcome>
 }
 
@@ -84,6 +85,8 @@ type Failure = {
 }
 
 type Prepared = Effect.Success<ReturnType<SessionModelRequest.Interface["compaction"]>>
+
+type TextProjection = (messages: ReadonlyArray<SessionMessage.Info>) => Effect.Effect<ReadonlyArray<SessionMessage.Info>>
 
 type Streamed = {
   readonly text: string
@@ -202,14 +205,21 @@ export const layer = Layer.effect(
       }),
     })
 
-    const compact = Effect.fn("SessionCompaction.compact")(function* (trigger: Trigger): Effect.fn.Return<Outcome> {
+    const compact = Effect.fn("SessionCompaction.compact")(function* (
+      trigger: Trigger,
+      project: TextProjection,
+    ): Effect.fn.Return<Outcome> {
       const settings = state.get()
-      const context = trigger.context
+      const original = trigger.context
 
       // Only the user compacts when automatic compaction is off, overflow included.
       if (trigger.reason !== "manual" && !settings.auto) return { status: "skipped" }
-      if (trigger.reason === "auto" && !due(context, calculateCeiling(context.model.limit, settings.buffer)))
+      if (trigger.reason === "auto" && !due(original, calculateCeiling(original.model.limit, settings.buffer)))
         return { status: "skipped" }
+      const context = {
+        ...original,
+        messages: yield* project(original.messages),
+      }
       const native = context.model.compaction?.type === "native"
       const agent = native ? undefined : yield* agents.get(Agent.ID.make("compaction"))
       const model =
@@ -227,9 +237,9 @@ export const layer = Layer.effect(
       const budget =
         trigger.reason === "overflow" ? Math.min(cap, Math.floor(estimateContext(context) * SHRINK_STEPS[0])) : cap
 
-      const selected = model === context.model ? trigger : { ...trigger, context: { ...context, model } }
+      const selected = { ...trigger, context: { ...context, model } }
       const compaction = native
-        ? compactNatively(selected, budget, settings.keep)
+        ? compactNatively(selected, budget, settings.keep, project)
         : summarize(selected, budget, settings.keep)
       return yield* compaction.pipe(
         Effect.matchEffect({
@@ -238,6 +248,11 @@ export const layer = Layer.effect(
         }),
       )
     })
+
+    const settleInterrupted = (trigger: Trigger) =>
+      trigger.reason === "manual"
+        ? Effect.void
+        : publish(trigger, { error: { type: "compaction.interrupted", message: "Compaction was interrupted" } })
 
     const due = (context: SessionContext.Loaded, ceiling: number) => {
       const messages = context.messages
@@ -325,6 +340,7 @@ export const layer = Layer.effect(
       trigger: Trigger,
       budget: number,
       keep: number,
+      project: TextProjection,
     ): Effect.fn.Return<Result, Failure> {
       const context = trigger.context
       if (!context.messages.some(messageToText)) return yield* Effect.fail(NOTHING_TO_COMPACT)
@@ -351,11 +367,17 @@ export const layer = Layer.effect(
           }),
         )
 
+      const retained =
+        !prepared.event.result && LLMClient.canCompact(prepared.request, { mechanism: "trigger" })
+          ? yield* Effect.gen(function* () {
+              const history = yield* SessionHistory.load(db, context.session.id, "local").pipe(Effect.orDie)
+              const projected = yield* project(history)
+              return recentUserMessages(projected, context.model, keep)
+            })
+          : []
       const send = (request: LLMRequest) => {
         if (LLMClient.canCompact(request, { mechanism: "trigger" })) {
           return Effect.gen(function* () {
-            const history = yield* SessionHistory.load(db, context.session.id, "local").pipe(Effect.orDie)
-            const retained = recentUserMessages(history, context.model, keep)
             const response = yield* llm.compact(request, { ...prepared.options, mechanism: "trigger" })
             return yield* toResult([...retained, Message.assistant(response.checkpoint)], response.usage)
           })
@@ -662,14 +684,24 @@ export const layer = Layer.effect(
       reload: state.reload,
       // A manual compaction settles through its `/compact` inbox item, which the runner owns.
       compact: (trigger) =>
-        compact(trigger).pipe(
-          Effect.onInterrupt(() =>
-            trigger.reason === "manual"
-              ? Effect.void
-              : publish(trigger, { error: { type: "compaction.interrupted", message: "Compaction was interrupted" } }),
-          ),
-          Effect.ensuring(Effect.sync(() => spent.delete(trigger.context.session.id))),
-        ),
+        Effect.suspend(() => {
+          // Projection interruption has no derived checkpoint to settle; every other phase keeps native failure publication.
+          let projecting = false
+          const project: TextProjection = Effect.fnUntraced(function* (messages) {
+            projecting = true
+            const projected = yield* requests.projectText({
+              sessionID: trigger.context.session.id,
+              kind: "compaction",
+              messages,
+            })
+            projecting = false
+            return projected
+          })
+          return compact(trigger, project).pipe(
+            Effect.onInterrupt(() => (projecting ? Effect.void : settleInterrupted(trigger))),
+            Effect.ensuring(Effect.sync(() => spent.delete(trigger.context.session.id))),
+          )
+        }),
     })
   }),
 )

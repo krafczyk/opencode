@@ -11,11 +11,12 @@ import { SessionCompaction } from "@opencode/core/session/compaction"
 import type { SessionContext } from "@opencode/core/session/context"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionMessage } from "@opencode/core/session/message"
+import { SessionHistory } from "@opencode/core/session/history"
 import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
-import { SessionTable } from "@opencode/core/session/sql"
+import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { Session } from "@opencode/core/session"
 import { Location } from "@opencode/core/location"
@@ -28,7 +29,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Money } from "@opencode/schema/money"
 import { Skill } from "@opencode/schema/skill"
 import { Shell } from "@opencode/schema/shell"
-import { DateTime, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
 import { asc, eq } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
 
@@ -332,6 +333,136 @@ const loaded = (session: Session.Info, messages: readonly SessionMessage.Info[])
   initial: "Session instructions",
   tools: { definitions: [], execute: () => Effect.die("Compaction must not execute tools") },
 })
+
+for (const hookSummary of [false, true])
+  it.effect(`projects summary request and persisted recent before splitting (hookSummary=${hookSummary})`, () =>
+    Effect.gen(function* () {
+      requests = []
+      const session = yield* insertSession(Session.ID.make(`ses_projection_compaction_${hookSummary}`))
+      const bus = yield* Bus.Service
+      for (const text of ["CARRIER older", "CARRIER recent"]) {
+        const id = SessionMessage.ID.create()
+        yield* bus.publish(SessionEvent.InboxEnqueued, {
+          sessionID: session.id,
+          inboxID: id,
+          item: { type: "user", payload: { text }, delivery: "steer" },
+        })
+        yield* bus.publish(SessionEvent.InboxDelivered, { sessionID: session.id, inboxID: id })
+      }
+      const store = yield* SessionStore.Service
+      const stored = yield* store.context(session.id)
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("session", "text.project", (event) =>
+        Effect.sync(() => {
+          expect(event.kind).toBe("compaction")
+          expect(event.sources.map((entry) => entry.source)).toEqual(
+            stored.flatMap((message) =>
+              message.type === "user" ? [{ messageID: message.id, text: message.text }] : [],
+            ),
+          )
+          event.sources.forEach((entry) => {
+            entry.text = entry.text.replace("CARRIER ", "clean ")
+          })
+        }),
+      )
+      if (hookSummary)
+        yield* hooks.register("session", "compaction", (event) =>
+          Effect.sync(() => {
+            event.result = { summary: "## Objective\n- hook summary" }
+          }),
+        )
+      expect(yield* compactManually(session, stored)).toEqual({ status: "completed" })
+      if (!hookSummary) {
+        expect(JSON.stringify(requests)).toContain("clean older")
+        expect(JSON.stringify(requests)).not.toContain("CARRIER")
+      }
+      const checkpoint = (yield* store.context(session.id))[0]
+      expect(checkpoint).toMatchObject({ type: "compaction", recent: expect.stringContaining("clean recent") })
+      const db = (yield* Database.Service).db
+      const rows = yield* db
+        .select()
+        .from(SessionMessageTable)
+        .where(eq(SessionMessageTable.session_id, session.id))
+        .orderBy(asc(SessionMessageTable.seq))
+        .all()
+        .pipe(Effect.orDie)
+      const history = yield* Effect.forEach(
+        rows.filter((row) => row.type === "user"),
+        SessionHistory.decodeMessageRow,
+      )
+      expect(history).toEqual(stored)
+    }),
+  )
+
+for (const interrupt of [false, true])
+  it.live(`compaction projection stops before provider or checkpoint (interrupt=${interrupt})`, () =>
+    Effect.gen(function* () {
+      requests = []
+      const session = yield* insertSession(Session.ID.make(`ses_projection_compaction_stop_${interrupt}`))
+      const messages = [
+        SessionMessage.User.make({
+          id: SessionMessage.ID.create(),
+          type: "user",
+          text: "CARRIER",
+          time: { created: DateTime.makeUnsafe(0) },
+        }),
+      ]
+      const hooks = yield* PluginHooks.Service
+      const entered = yield* Deferred.make<void>()
+      yield* hooks.register("session", "text.project", () =>
+        Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(interrupt ? Effect.never : Effect.die("projection rejected")),
+        ),
+      )
+      const compaction = yield* SessionCompaction.Service
+      if (interrupt) {
+        const fiber = yield* compaction
+          .compact({ reason: "overflow", context: loaded(session, messages) })
+          .pipe(Effect.forkScoped)
+        yield* Deferred.await(entered)
+        yield* Fiber.interrupt(fiber)
+      } else
+        expect(
+          Exit.isFailure(
+            yield* compaction.compact({ reason: "overflow", context: loaded(session, messages) }).pipe(Effect.exit),
+          ),
+        ).toBe(true)
+      expect(requests).toHaveLength(0)
+      const store = yield* SessionStore.Service
+      expect(yield* store.context(session.id)).toEqual([])
+    }),
+  )
+
+it.live("no-projection-hook interruption during preparation preserves native failure settlement", () =>
+  Effect.gen(function* () {
+    requests = []
+    const session = yield* insertSession(Session.ID.make("ses_projection_no_hook_settlement"))
+    const hooks = yield* PluginHooks.Service
+    const entered = yield* Deferred.make<void>()
+    yield* hooks.register("session", "compaction", () =>
+      Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+    )
+    const compaction = yield* SessionCompaction.Service
+    const fiber = yield* compaction.compact({
+      reason: "overflow",
+      context: loaded(session, [
+        SessionMessage.User.make({
+          id: SessionMessage.ID.create(),
+          type: "user",
+          text: "original",
+          time: { created: DateTime.makeUnsafe(0) },
+        }),
+      ]),
+    }).pipe(Effect.forkScoped)
+    yield* Deferred.await(entered)
+    yield* Fiber.interrupt(fiber)
+    expect(requests).toEqual([])
+    const store = yield* SessionStore.Service
+    expect(yield* store.context(session.id)).toMatchObject([
+      { type: "compaction", status: "failed", error: { type: "compaction.interrupted" } },
+    ])
+  }),
+)
 
 /** Opens the compaction's message as the runner does when it delivers `/compact`, then compacts. */
 const compactManually = (

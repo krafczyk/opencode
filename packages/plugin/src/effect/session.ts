@@ -1,3 +1,4 @@
+/** Effect Session plugin API and transient hook drafts. Native services own admission/derivation; projection callbacks edit user text only and their defects/interruption stop derivation without stored-input mutation or origin authority. */
 import type { SessionApi } from "@opencode/client/effect/api"
 import type { GenerationOptionsFields, Message, SystemPart } from "@opencode/ai"
 import type { Agent } from "@opencode/schema/agent"
@@ -59,6 +60,23 @@ export interface SessionTitle extends SessionRequest {
  * hook identity but need to be told apart from the agent loop.
  */
 export type SessionRequestKind = "primary" | "compaction" | "title" | "generate"
+
+/**
+ * Transient real-user text before request/checkpoint/title derivation. Native
+ * captures complete durable text and message identity in `source`; only `text`
+ * is editable and initially equals the original. Sources omit attachments,
+ * skills and non-user messages. Changes affect derivations, never stored input
+ * or delivery authority. Rejection/interruption stops derivation without raw
+ * fallback. Callbacks return void; native applies text by captured correspondence.
+ */
+export interface SessionTextProjection {
+  readonly sessionID: Session.ID
+  readonly kind: SessionRequestKind
+  readonly sources: readonly {
+    readonly source: { readonly messageID: SessionMessage.ID; readonly text: string }
+    text: string
+  }[]
+}
 
 export interface SessionModelRequest {
   readonly sessionID: Session.ID
@@ -136,6 +154,8 @@ export interface SessionRetry {
 }
 
 export interface SessionHooks {
+  /** Pre-flattening text projection; host capability is the dedicated MkChad method, not arbitrary hook-key registration. */
+  readonly "text.project": SessionTextProjection
   readonly prompt: SessionPrompt
   readonly context: SessionContext
   readonly compaction: SessionCompaction

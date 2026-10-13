@@ -51,7 +51,7 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Tool } from "@opencode/core/tool"
 import { asc, eq } from "drizzle-orm"
-import { Effect, Layer, Schema, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
 import { testEffect } from "./lib/effect"
 
 const requests: LLMRequest[] = []
@@ -356,6 +356,65 @@ it.effect(
     }),
   { timeout: 15_000 },
 )
+
+it.effect("generate projection keeps durable sources distinct from anonymous additional input", () =>
+  Effect.gen(function* () {
+    requests.length = 0
+    instruction = "Initial context"
+    const fixture = yield* setup
+    yield* InstructionState.prepare(fixture.db, fixture.bus, fixture.instructions, sessionID)
+    const messageID = SessionMessage.ID.create()
+    const text = `CARRIER ${"x".repeat(10_000)}`
+    yield* fixture.bus.publish(SessionEvent.InboxEnqueued, {
+      sessionID,
+      inboxID: messageID,
+      item: { type: "user", payload: { text }, delivery: "steer" },
+    })
+    yield* fixture.bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: messageID })
+    const before = yield* durableState(fixture.db, sessionID)
+    const hooks = yield* PluginHooks.Service
+    yield* hooks.register("session", "text.project", (event) =>
+      Effect.sync(() => {
+        expect(event.kind).toBe("generate")
+        expect(event.sources.map((entry) => entry.source)).toEqual([{ messageID, text }])
+        event.sources[0]!.text = "clean history"
+      }),
+    )
+    yield* SessionGenerate.generate({ session: fixture.session, prompt: "CARRIER anonymous" }).pipe(
+      Effect.provideService(Instance.Service, fixture.instances),
+    )
+    expect(userTexts(requests[0]!)).toEqual(["clean history", "CARRIER anonymous"])
+    expect(yield* durableState(fixture.db, sessionID)).toEqual(before)
+  }),
+)
+
+for (const interrupt of [false, true])
+  it.live(`generate projection aborts before provider (interrupt=${interrupt})`, () =>
+    Effect.gen(function* () {
+      requests.length = 0
+      instruction = "Initial context"
+      const fixture = yield* setup
+      yield* InstructionState.prepare(fixture.db, fixture.bus, fixture.instructions, sessionID)
+      const before = yield* durableState(fixture.db, sessionID)
+      const hooks = yield* PluginHooks.Service
+      const entered = yield* Deferred.make<void>()
+      yield* hooks.register("session", "text.project", () =>
+        Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(interrupt ? Effect.never : Effect.die("projection rejected")),
+        ),
+      )
+      const generate = SessionGenerate.generate({ session: fixture.session, prompt: "anonymous" }).pipe(
+        Effect.provideService(Instance.Service, fixture.instances),
+      )
+      if (interrupt) {
+        const fiber = yield* generate.pipe(Effect.forkScoped)
+        yield* Deferred.await(entered)
+        yield* Fiber.interrupt(fiber)
+      } else expect(Exit.isFailure(yield* generate.pipe(Effect.exit))).toBe(true)
+      expect(requests).toEqual([])
+      expect(yield* durableState(fixture.db, sessionID)).toEqual(before)
+    }),
+  )
 
 it.effect(
   "runs generate hooks instead of context hooks",

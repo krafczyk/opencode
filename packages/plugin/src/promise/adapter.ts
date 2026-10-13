@@ -234,6 +234,10 @@ function compileEndpoint(endpoint: HttpApiEndpoint.Top) {
  * @param plugin Native Promise plugin definition, including setup and cleanup.
  * @returns An Effect plugin definition; setup failure is reported by the host,
  * and cleanup and registrations are released when its activation scope closes.
+ * The optional MkChad projectText method is exposed only when the native host
+ * supplies it, registers through that host and forwards each invocation's
+ * AbortSignal. Projection rejection/interruption propagates without raw fallback;
+ * it cannot fabricate capability by registering an unknown Session hook key.
  */
 export function fromPromise(plugin: Plugin) {
   return define({
@@ -263,7 +267,7 @@ export function fromPromise(plugin: Plugin) {
         const streams = yield* makeStreams()
 
         // Run a hook registration on the plugin scope and resolve once it is registered.
-        const register = (effect: Effect.Effect<HostRegistration, never, Scope.Scope>): Promise<Registration> =>
+        const register = (effect: Effect.Effect<HostRegistration, unknown, Scope.Scope>): Promise<Registration> =>
           Effect.runPromiseWith(runtime)(effect).then((registration) => ({
             dispose: () => Effect.runPromiseWith(runtime)(registration.dispose),
           }))
@@ -319,6 +323,16 @@ export function fromPromise(plugin: Plugin) {
         const context2: PromiseContext = {
           app: host.app,
           mkchad: {
+            ...(host.mkchad.projectText
+              ? {
+                  projectText: (callback) =>
+                    register(
+                      host.mkchad.projectText!((event) =>
+                        attempt((signal) => Promise.resolve(callback(event, { signal }))),
+                      ),
+                    ),
+                }
+              : {}),
             trackSubagent: (execute, binding) => {
               const native = nativeExecutors.get(execute)
               if (!native) throw new Error("Subagent tracking requires a captured native executor")

@@ -598,6 +598,50 @@ const scenario = (
     }),
   )
 
+scenario("primary projection sees durable identity before lowering and preserves input", function* (s) {
+  const hooks = yield* PluginHooks.Service
+  const original = `CARRIER ${"x".repeat(10_000)}`
+  const admitted = yield* s.admit(original)
+  let projected = 0
+  yield* hooks.register("session", "text.project", (event) =>
+    Effect.sync(() => {
+      expect(event.kind).toBe("primary")
+      expect(event.sources.map((entry) => entry.source)).toEqual([{ messageID: admitted.id, text: original }])
+      event.sources[0]!.text = "clean primary"
+      projected++
+    }),
+  )
+  yield* s.resume
+  expect(projected).toBe(1)
+  expect(JSON.stringify(s.requests)).toContain("clean primary")
+  expect(JSON.stringify(s.requests)).not.toContain("CARRIER")
+  expect((yield* s.context).filter((message) => message.type === "user")).toMatchObject([
+    { id: admitted.id, text: original },
+  ])
+})
+
+scenario("primary projection rejection sends no provider request", function* (s) {
+  const hooks = yield* PluginHooks.Service
+  yield* s.admit("CARRIER primary")
+  yield* hooks.register("session", "text.project", () => Effect.die("projection rejected"))
+  yield* s.resume.pipe(Effect.exit)
+  expect(s.requests).toEqual([])
+})
+
+scenario("primary projection interruption sends no provider request", function* (s) {
+  const hooks = yield* PluginHooks.Service
+  const entered = yield* Deferred.make<void>()
+  yield* s.admit("CARRIER primary")
+  yield* hooks.register("session", "text.project", () =>
+    Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+  )
+  const fiber = yield* s.resume.pipe(Effect.forkScoped)
+  yield* Deferred.await(entered)
+  yield* s.session.interrupt(sessionID)
+  yield* Fiber.await(fiber)
+  expect(s.requests).toEqual([])
+})
+
 // Nominal retry gaps: exponential from 2s capped at 10s, for 10 retries.
 const RETRY_GAPS = [2_000, 4_000, 8_000, ...Array<number>(7).fill(10_000)]
 // Longest possible gap per retry (+20% jitter); advancing the clock by these always fires the retry.

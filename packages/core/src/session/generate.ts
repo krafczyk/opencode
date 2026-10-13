@@ -22,7 +22,7 @@ export type Error =
   | AIError
   | FileSystem.DirectoryNotFoundError
 
-/** Generates text from current Session context without mutating the Session. */
+/** Generates text from the supplied Session plus anonymous additional prompt. Projects loaded user history before lowering without modifying durable input or granting origin to the prompt. Returns generated text; selection, projection, provider failures and interruption propagate without raw-history fallback. Performs provider I/O but no Session mutation. */
 export const generate = Effect.fn("SessionGenerate.generate")(function* (input: {
   session: SessionSchema.Info
   prompt: string
@@ -47,7 +47,11 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
       model,
       tools: selection.tools,
       initial: history.initial,
-      messages: history.messages,
+      messages: yield* context.request.projectText({
+        sessionID: selection.session.id,
+        kind: "generate",
+        messages: history.messages,
+      }),
     })
     const prepared = yield* context.request.generate({
       session: selection.session,

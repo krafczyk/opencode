@@ -1,10 +1,16 @@
 import { describe, expect } from "bun:test"
-import { Cause, Effect, Exit, Schema } from "effect"
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Schema, Scope } from "effect"
 import type { Context } from "@opencode/plugin/promise/plugin"
 import { fromPromise } from "@opencode/plugin/promise/adapter"
 import { Plugin } from "@opencode/core/plugin"
 import { Session } from "@opencode/core/session"
+import { SessionMessage } from "@opencode/core/session/message"
 import { Permission } from "@opencode/core/permission"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { PluginHost } from "@opencode/core/plugin/host"
+import { PluginMkChad } from "@opencode/core/plugin/mkchad"
+import { SessionModelRequest } from "@opencode/core/session/model-request"
+import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { Tool } from "@opencode/core/tool"
 import { PluginTestLayer } from "./fixture"
 import { testEffect } from "../lib/effect"
@@ -13,6 +19,475 @@ import { executeTool, toolIdentity } from "../lib/tool"
 const it = testEffect(PluginTestLayer)
 
 describe("MkChad host environment", () => {
+  it.live("Effect projection independent caller Scope cannot outlive plugin unload", () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const hooks = yield* PluginHooks.Service
+      const scope = yield* Scope.Scope
+      const independent = yield* Scope.fork(scope)
+      let closed = false
+      yield* Scope.addFinalizer(
+        independent,
+        Effect.sync(() => {
+          closed = true
+        }),
+      )
+      const install = (revision: string) =>
+        plugins.activate([
+          {
+            id: "test.effect-projection-lifetime",
+            revision,
+            effect: (ctx) =>
+              ctx.mkchad.projectText!((event) =>
+                Effect.sync(() => {
+                  event.sources[0]!.text = `projected ${revision}`
+                }),
+              ).pipe(Scope.provide(independent), Effect.orDie, Effect.asVoid),
+          },
+        ])
+      yield* install("1")
+      expect((yield* plugins.list())[0]?.state).toEqual({ status: "active" })
+      expect(yield* hooks.has("session", "text.project")).toBe(true)
+      const event = {
+        sessionID: Session.ID.make("ses_effect_projection_lifetime"),
+        kind: "primary" as const,
+        sources: [
+          { source: { messageID: SessionMessage.ID.make("msg_effect_original"), text: "original" }, text: "original" },
+        ],
+      }
+      yield* hooks.trigger("session", "text.project", event)
+      expect(event.sources[0]!.text).toBe("projected 1")
+      yield* plugins.activate([])
+      expect(closed).toBe(false)
+      expect(yield* hooks.has("session", "text.project")).toBe(false)
+      for (const kind of ["primary", "generate", "compaction", "title"] as const) {
+        const fresh = { ...event, kind, sources: [{ source: event.sources[0]!.source, text: "original" }] }
+        yield* hooks.trigger("session", "text.project", fresh)
+        expect(fresh.sources[0]!.text).toBe("original")
+      }
+      yield* install("2")
+      yield* hooks.trigger("session", "text.project", event)
+      expect(event.sources[0]!.text).toBe("projected 2")
+      expect(closed).toBe(false)
+      yield* plugins.activate([])
+      expect(yield* hooks.has("session", "text.project")).toBe(false)
+      yield* Scope.close(independent, Exit.void)
+      expect(closed).toBe(true)
+    }),
+  )
+
+  it.live("Effect projection preserves shorter caller Scope and idempotent explicit disposal", () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const hooks = yield* PluginHooks.Service
+      const scope = yield* Scope.Scope
+      const caller = yield* Scope.fork(scope)
+      const disposedCaller = yield* Scope.fork(scope)
+      let projectText: ReturnType<typeof PluginMkChad.make>["projectText"]
+      yield* plugins.activate([
+        {
+          id: "test.effect-projection-disposal",
+          revision: "1",
+          effect: (ctx) =>
+            Effect.sync(() => {
+              projectText = ctx.mkchad.projectText
+            }),
+        },
+      ])
+      yield* projectText!(() => Effect.die("short-lived callback must not run")).pipe(Scope.provide(caller))
+      expect(yield* hooks.has("session", "text.project")).toBe(true)
+      yield* Scope.close(caller, Exit.void)
+      expect(yield* hooks.has("session", "text.project")).toBe(false)
+      const registration = yield* projectText!(() => Effect.die("disposed callback must not run")).pipe(
+        Scope.provide(disposedCaller),
+      )
+      yield* registration.dispose
+      yield* registration.dispose
+      expect(yield* hooks.has("session", "text.project")).toBe(false)
+      let calls = 0
+      yield* projectText!(() =>
+        Effect.sync(() => {
+          calls++
+        }),
+      )
+      yield* Scope.close(disposedCaller, Exit.void)
+      yield* registration.dispose
+      expect(yield* hooks.has("session", "text.project")).toBe(true)
+      yield* hooks.trigger("session", "text.project", {
+        sessionID: Session.ID.make("ses_effect_projection_disposal"),
+        kind: "title",
+        sources: [],
+      })
+      expect(calls).toBe(1)
+      yield* plugins.activate([])
+      expect(yield* hooks.has("session", "text.project")).toBe(false)
+    }),
+  )
+
+  it.live("Effect projection registration racing activation close disposes before returning failure", () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const hooks = yield* PluginHooks.Service
+      const host = yield* PluginHost.make(plugins)
+      const scope = yield* Scope.Scope
+      const activation = yield* Scope.fork(scope)
+      const caller = yield* Scope.fork(scope)
+      const registered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const mkchad = yield* PluginMkChad.scoped({
+        ...host.mkchad,
+        projectText: (callback) =>
+          host.mkchad.projectText!(callback).pipe(
+            Effect.tap(() => Deferred.succeed(registered, undefined)),
+            Effect.tap(() => Deferred.await(release)),
+          ),
+      }).pipe(Scope.provide(activation))
+      const fiber = yield* mkchad.projectText!(() => Effect.die("raced callback must not run")).pipe(
+        Scope.provide(caller),
+        Effect.forkScoped,
+      )
+      yield* Deferred.await(registered)
+      expect(yield* hooks.has("session", "text.project")).toBe(true)
+      yield* Scope.close(activation, Exit.void)
+      yield* Deferred.succeed(release, undefined)
+      const exit = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) expect(Cause.pretty(exit.cause)).toContain("MkChad plugin host is unloaded")
+      expect(yield* hooks.has("session", "text.project")).toBe(false)
+      yield* hooks.trigger("session", "text.project", {
+        sessionID: Session.ID.make("ses_effect_projection_close_race"),
+        kind: "primary",
+        sources: [],
+      })
+      yield* Scope.close(caller, Exit.void)
+    }),
+  )
+
+  it.live("Effect projection stale snapshot refuses callback entry after unload", () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const hooks = yield* PluginHooks.Service
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const preceding = yield* hooks.register("session", "text.project", () =>
+        Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      )
+      let calls = 0
+      yield* plugins.activate([
+        {
+          id: "test.effect-projection-entry",
+          revision: "1",
+          effect: (ctx) =>
+            ctx.mkchad.projectText!((event) =>
+              Effect.sync(() => {
+                calls++
+                event.sources[0]!.text = "stale"
+              }),
+            ).pipe(Effect.orDie, Effect.asVoid),
+        },
+      ])
+      const event = {
+        sessionID: Session.ID.make("ses_effect_projection_entry"),
+        kind: "primary" as const,
+        sources: [{ source: { messageID: SessionMessage.ID.create(), text: "original" }, text: "original" }],
+      }
+      const fiber = yield* hooks.trigger("session", "text.project", event).pipe(Effect.forkScoped)
+      yield* Deferred.await(entered)
+      yield* plugins.activate([])
+      yield* preceding.dispose
+      expect(yield* hooks.has("session", "text.project")).toBe(false)
+      yield* Deferred.succeed(release, undefined)
+      const exit = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) expect(Cause.pretty(exit.cause)).toContain("MkChad plugin host is unloaded")
+      expect(calls).toBe(0)
+      expect(event.sources[0]!.text).toBe("original")
+      yield* hooks.trigger("session", "text.project", event)
+      expect(calls).toBe(0)
+    }),
+  )
+
+  it.live("Effect projection typed callback failure becomes a defect without applying its draft", () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const hooks = yield* PluginHooks.Service
+      const failure = { tag: "typed-projection-failure" }
+      yield* plugins.activate([
+        {
+          id: "test.effect-projection-failure",
+          revision: "1",
+          effect: (ctx) =>
+            ctx.mkchad.projectText!((event) =>
+              Effect.gen(function* () {
+                event.sources[0]!.text = "partial"
+                return yield* Effect.fail(failure)
+              }),
+            ).pipe(Effect.orDie, Effect.asVoid),
+        },
+      ])
+      let following = false
+      yield* hooks.register("session", "text.project", () =>
+        Effect.sync(() => {
+          following = true
+        }),
+      )
+      const event = {
+        sessionID: Session.ID.make("ses_effect_projection_failure"),
+        kind: "generate" as const,
+        sources: [{ source: { messageID: SessionMessage.ID.create(), text: "original" }, text: "original" }],
+      }
+      const exit = yield* hooks.trigger("session", "text.project", event).pipe(Effect.exit)
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        expect(Cause.hasDies(exit.cause)).toBe(true)
+        expect(Cause.squash(exit.cause)).toBe(failure)
+      }
+      expect(following).toBe(false)
+      expect(event.sources[0]!.text).toBe("original")
+    }),
+  )
+
+  it.live(
+    "Effect projection composes multi-user drafts by captured correspondence despite reordered or replaced sources",
+    () =>
+      Effect.gen(function* () {
+        const plugins = yield* Plugin.Service
+        const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+        const first = SessionMessage.User.make({
+          id: SessionMessage.ID.make("msg_projection_first"),
+          type: "user",
+          text: `first ${"x".repeat(10_000)}`,
+          time: { created: DateTime.makeUnsafe(0) },
+        })
+        const second = SessionMessage.User.make({
+          id: SessionMessage.ID.make("msg_projection_second"),
+          type: "user",
+          text: "second original",
+          time: { created: DateTime.makeUnsafe(1) },
+        })
+        const synthetic = SessionMessage.Synthetic.make({
+          id: SessionMessage.ID.make("msg_projection_excluded"),
+          type: "synthetic",
+          text: "excluded",
+          time: { created: DateTime.makeUnsafe(0) },
+        })
+        for (const replace of [false, true]) {
+          const calls: string[] = []
+          yield* plugins.activate([
+            {
+              id: "test.effect-projection-compose-first",
+              revision: String(replace),
+              effect: (ctx) =>
+                ctx.mkchad.projectText!((event) =>
+                  Effect.sync(() => {
+                    calls.push("first")
+                    expect(event.sources.map((entry) => entry.source)).toEqual([
+                      { messageID: first.id, text: first.text },
+                      { messageID: second.id, text: second.text },
+                    ])
+                    const entries = [...event.sources]
+                    entries[0]!.text = "first projected"
+                    entries[1]!.text = "second projected"
+                    Object.assign(entries[0]!.source, { messageID: second.id, text: "forged" })
+                    Object.assign(entries[1]!.source, { messageID: first.id, text: "forged" })
+                    Object.assign(event, {
+                      sources: replace
+                        ? entries.map((entry) => ({ source: entry.source, text: "replacement must not apply" }))
+                        : entries.toReversed(),
+                    })
+                  }),
+                ).pipe(Effect.orDie, Effect.asVoid),
+            },
+            {
+              id: "test.effect-projection-compose-second",
+              revision: String(replace),
+              effect: (ctx) =>
+                ctx.mkchad.projectText!((event) =>
+                  Effect.sync(() => {
+                    calls.push("second")
+                    expect(event.sources.map((entry) => entry.source)).toEqual([
+                      { messageID: first.id, text: first.text },
+                      { messageID: second.id, text: second.text },
+                    ])
+                    expect(event.sources.map((entry) => entry.text)).toEqual(["first projected", "second projected"])
+                    event.sources.forEach((entry) => {
+                      entry.text += " composed"
+                    })
+                  }),
+                ).pipe(Effect.orDie, Effect.asVoid),
+            },
+          ])
+          const projected = yield* requests.projectText({
+            sessionID: Session.ID.make("ses_effect_projection_compose"),
+            kind: "primary",
+            messages: [first, synthetic, second],
+          })
+          expect(calls).toEqual(["first", "second"])
+          expect(projected[0]).toMatchObject({ id: first.id, text: "first projected composed" })
+          expect(projected[2]).toMatchObject({ id: second.id, text: "second projected composed" })
+          expect(projected[1]).toBe(synthetic)
+          expect(first.text).toBe(`first ${"x".repeat(10_000)}`)
+          expect(second.text).toBe("second original")
+          yield* plugins.activate([])
+        }
+      }).pipe(
+        Effect.provideService(
+          SessionModelTransport.Service,
+          SessionModelTransport.Service.of({
+            bind: () => ({ execute: () => Effect.die("unused WebSocket execution") }),
+            close: () => Effect.void,
+            closeAll: Effect.void,
+          }),
+        ),
+      ),
+  )
+
+  it.live("projection registration disposes, replays, rejects unloaded access and held completion", () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const hooks = yield* PluginHooks.Service
+      let accessor: Context["mkchad"]["projectText"] | undefined
+      const entered = yield* Deferred.make<void>()
+      const release = Promise.withResolvers<void>()
+      const install = (revision: string) =>
+        plugins.activate([
+          {
+            ...fromPromise({
+              id: "test.projection",
+              async setup(ctx) {
+                accessor = ctx.mkchad.projectText
+                const disposed = await ctx.mkchad.projectText!(() => {
+                  throw new Error("disposed callback must not run")
+                })
+                await disposed.dispose()
+                await ctx.mkchad.projectText!(async (event) => {
+                  Effect.runSync(Deferred.succeed(entered, undefined))
+                  await release.promise
+                  event.sources[0]!.text = "projected"
+                })
+              },
+            }),
+            revision,
+          },
+        ])
+      yield* install("1")
+      expect(yield* hooks.has("session", "text.project")).toBe(true)
+      const event = {
+        sessionID: Session.ID.make("ses_projection_lifetime"),
+        kind: "primary" as const,
+        sources: [
+          { source: { messageID: SessionMessage.ID.make("msg_original"), text: "original" }, text: "original" },
+        ],
+      }
+      const fiber = yield* hooks.trigger("session", "text.project", event).pipe(Effect.forkScoped)
+      yield* Deferred.await(entered)
+      yield* plugins.activate([])
+      expect(yield* hooks.has("session", "text.project")).toBe(false)
+      release.resolve()
+      expect(Exit.isFailure(yield* Fiber.await(fiber))).toBe(true)
+      expect(event.sources[0]!.text).toBe("original")
+      const closed = accessor!
+      yield* Effect.promise(async () => {
+        await expect(closed(async () => {})).rejects.toBeDefined()
+      })
+      yield* install("2")
+      expect(yield* hooks.has("session", "text.project")).toBe(true)
+      yield* hooks.trigger("session", "text.project", event)
+      expect(event.sources[0]!.text).toBe("projected")
+      yield* plugins.activate([])
+    }),
+  )
+
+  it.live("Promise projection cancellation reaches its invocation AbortSignal", () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const hooks = yield* PluginHooks.Service
+      const entered = yield* Deferred.make<AbortSignal>()
+      yield* plugins.activate([
+        {
+          ...fromPromise({
+            id: "test.projection-cancel",
+            async setup(ctx) {
+              await ctx.mkchad.projectText!(
+                (_event, { signal }) =>
+                  new Promise<void>((_resolve, reject) => {
+                    signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true })
+                    Effect.runSync(Deferred.succeed(entered, signal))
+                  }),
+              )
+            },
+          }),
+          revision: "1",
+        },
+      ])
+      const fiber = yield* hooks
+        .trigger("session", "text.project", {
+          sessionID: Session.ID.make("ses_projection_cancel"),
+          kind: "generate",
+          sources: [],
+        })
+        .pipe(Effect.forkScoped)
+      const signal = yield* Deferred.await(entered)
+      yield* Fiber.interrupt(fiber)
+      expect(signal.aborted).toBe(true)
+      const exit = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+    }),
+  )
+
+  it.live("Promise adapter does not fabricate projection capability on an old host", () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const host = yield* PluginHost.make(plugins)
+      const { projectText, ...oldMkChad } = host.mkchad
+      expect(projectText).toBeDefined()
+      let capability: unknown = "not run"
+      yield* fromPromise({
+        id: "test.old-projection-host",
+        setup(ctx) {
+          capability = ctx.mkchad.projectText
+        },
+      }).effect({ ...host, mkchad: oldMkChad })
+      expect(capability).toBeUndefined()
+    }),
+  )
+
+  it.live("Promise projection rejection aborts the hook chain without applying its draft", () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const hooks = yield* PluginHooks.Service
+      yield* plugins.activate([
+        {
+          ...fromPromise({
+            id: "test.projection-rejection",
+            async setup(ctx) {
+              await ctx.mkchad.projectText!((event) => {
+                event.sources[0]!.text = "partial"
+                throw new Error("projection rejected")
+              })
+            },
+          }),
+          revision: "1",
+        },
+      ])
+      let following = false
+      yield* hooks.register("session", "text.project", () =>
+        Effect.sync(() => {
+          following = true
+        }),
+      )
+      const event = {
+        sessionID: Session.ID.make("ses_projection_rejection"),
+        kind: "primary" as const,
+        sources: [{ source: { messageID: SessionMessage.ID.create(), text: "original" }, text: "original" }],
+      }
+      const exit = yield* hooks.trigger("session", "text.project", event).pipe(Effect.exit)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(following).toBe(false)
+      expect(event.sources[0]!.text).toBe("original")
+    }),
+  )
+
   it.live("reads effective session snapshots and replaces without losing inherited values", () =>
     Effect.gen(function* () {
       const plugins = yield* Plugin.Service

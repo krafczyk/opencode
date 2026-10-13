@@ -1,3 +1,4 @@
+/** Location-scoped transient request assembly and source-correlated user-text projection. Hook failures/interruption propagate before provider I/O; accepted history remains untouched. */
 export * as SessionModelRequest from "./model-request.js"
 
 import {
@@ -219,12 +220,26 @@ type Definitions = PluginHooks.Domains["session"]["context"]["tools"]
 
 /** Builds the model request for each session flow. Each entry runs its own plugin hook. */
 export interface Interface {
+  /**
+   * Project complete durable real-user text before lowering/flattening for `kind`
+   * in `sessionID`. Returns detached user copies and unchanged non-user messages;
+   * hooks see only text/ID, not attachments or history objects. Captured native
+   * correspondence selects outputs regardless of mutated public IDs. Never writes
+   * input, reconstructs authority or calls a provider. Hook defects/interruption
+   * abort derivation, with no raw fallback. Without hooks text is unchanged.
+   */
+  readonly projectText: (input: {
+    readonly sessionID: SessionSchema.ID
+    readonly kind: SessionRequestKind
+    readonly messages: ReadonlyArray<SessionMessage.Info>
+  }) => Effect.Effect<ReadonlyArray<SessionMessage.Info>>
   readonly primary: (input: Input) => Effect.Effect<Prepared<SessionContext>>
   readonly compaction: (input: Input) => Effect.Effect<Prepared<SessionCompaction>>
   readonly generate: (input: Input) => Effect.Effect<Prepared<SessionGenerate>>
   readonly title: (input: Input) => Effect.Effect<Prepared<SessionTitle>>
 }
 
+/** Effect service exposing request preparation and transient projection; constructing the tag performs no I/O. Acquire its Location layer to run hooks; methods never admit input or mint delivery authority. */
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionModelRequest") {}
 
 export const layer = Layer.effect(
@@ -422,6 +437,25 @@ export const layer = Layer.effect(
         hooks.trigger("session", name, { ...draft, agent, tools })
 
     return Service.of({
+      projectText: Effect.fn("SessionModelRequest.projectText")(function* (input) {
+        const entries = input.messages.flatMap((message, index) =>
+          message.type === "user"
+            ? [{ index, draft: { source: { messageID: message.id, text: message.text }, text: message.text } }]
+            : [],
+        )
+        yield* hooks.trigger("session", "text.project", {
+          sessionID: input.sessionID,
+          kind: input.kind,
+          sources: entries.map((entry) => entry.draft),
+        })
+        const texts = new Map(entries.map((entry) => [entry.index, entry.draft.text]))
+        return input.messages.map((message, index) => {
+          if (message.type !== "user") return message
+          const text = texts.get(index)!
+          if (typeof text !== "string") throw new Error("Text projection must return strings")
+          return { ...message, text }
+        })
+      }),
       primary: (input) => prepare("primary", input, agentHook("context", input.agent)),
       compaction: (input) => prepare("compaction", input, agentHook("compaction", input.agent)),
       generate: (input) => prepare("generate", input, agentHook("generate", input.agent)),

@@ -23,7 +23,7 @@ const MAX_FIRST_MESSAGE_LENGTH = 2_000
 const titleChanged = Symbol("Session title changed")
 
 export interface Interface {
-  /** Generates an initial title or regenerates one from bounded conversation history. */
+  /** Generates an initial title or regenerates from bounded history for sessionID. Projects complete user text before trimming/flattening and preserves stored originals. Returns void; absent input/selection or provider failure leaves the title intact. Projection defects/interruption propagate without raw fallback. Provider I/O and successful title/usage publication are side effects. */
   readonly generate: (sessionID: SessionSchema.ID) => Effect.Effect<void>
 }
 
@@ -100,13 +100,23 @@ export const layer = Layer.effect(
     const generate = Effect.fn("SessionTitle.generate")(function* (sessionID: SessionSchema.ID) {
       const session = yield* store.get(sessionID)
       if (!session) return
-      const firstUser = yield* SessionHistory.firstUserMessage(db, session.id)
-      if (!firstUser) return
-      const text = !isUntitled(session)
-        ? yield* store.context(session.id).pipe(
-            Effect.map((messages) => {
+      const first = yield* SessionHistory.firstUserMessage(db, session.id)
+      if (!first) return
+      const history = !isUntitled(session)
+        ? yield* store.context(session.id).pipe(Effect.orElseSucceed(() => undefined))
+        : []
+      const projected = yield* context.request.projectText({
+        sessionID,
+        kind: "title",
+        messages: [first, ...(history ?? []).filter((message) => message.id !== first.id)],
+      })
+      const firstUser = projected[0]
+      if (firstUser?.type !== "user") return
+      const text =
+        !isUntitled(session) && history !== undefined
+          ? (() => {
               const original = `Original request:\n${firstUser.text.slice(0, MAX_FIRST_MESSAGE_LENGTH)}`
-              const recent = messages
+              const recent = projected
                 .flatMap((message) => {
                   if (message.type === "user" && message.id !== firstUser.id) return [`User: ${message.text.trim()}`]
                   if (message.type !== "assistant") return []
@@ -120,10 +130,8 @@ export const layer = Layer.effect(
               if (!recent) return original
               const prefix = `${original}\n\nRecent conversation:\n`
               return `${prefix}${recent.slice(-(MAX_CONTEXT_LENGTH - prefix.length))}`
-            }),
-            Effect.orElseSucceed(() => firstUser.text),
-          )
-        : firstUser.text
+            })()
+          : firstUser.text
       const selection = yield* context.selectTitle(session)
       if (!selection) return
       const title =

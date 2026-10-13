@@ -20,7 +20,8 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
-import { SessionTable } from "@opencode/core/session/sql"
+import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
+import { sql } from "drizzle-orm"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionTitle } from "@opencode/core/session/title"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -34,7 +35,7 @@ import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Money } from "@opencode/schema/money"
-import { Deferred, Effect, Fiber, Layer, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect"
 import { testEffect } from "./lib/effect"
 
 let requests: LLMRequest[] = []
@@ -227,6 +228,114 @@ it.effect("generates a title from the sole user message and renames the session"
     expect(renamed?.title).toBe("Generated Title")
     expect(renamed?.tokens).toEqual({ input: 10, output: 4, reasoning: 2, cache: { read: 3, write: 2 } })
     expect(renamed?.cost).toBeCloseTo(0.0000233)
+  }),
+)
+
+for (const regenerate of [false, true])
+  it.effect(`projects complete original title sources before flattening (regenerate=${regenerate})`, () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      const sessionID = Session.ID.make(`ses_projection_title_${regenerate}`)
+      yield* insertSession(sessionID, regenerate ? "Existing title" : undefined)
+      const original = `CARRIER ${"a".repeat(10_000)} ORIGINAL_END`
+      const recent = `CARRIER ${"b".repeat(10_000)} RECENT_END`
+      yield* prompt(sessionID, original)
+      yield* prompt(sessionID, recent)
+      const store = yield* SessionStore.Service
+      const stored = (yield* store.context(sessionID)).filter((message) => message.type === "user")
+      const hooks = yield* PluginHooks.Service
+      let seen = 0
+      yield* hooks.register("session", "text.project", (event) =>
+        Effect.sync(() => {
+          seen++
+          expect(event.kind).toBe("title")
+          expect(event.sources.map((entry) => entry.source)).toEqual(
+            stored.slice(0, regenerate ? 2 : 1).map((message) => ({ messageID: message.id, text: message.text })),
+          )
+          event.sources.forEach((entry, index) => {
+            entry.text = index === 0 ? "Clean original" : "Clean recent"
+          })
+        }),
+      )
+      selectedSmall = lowSmall
+      titleStream = () =>
+        requests.length === 1
+          ? Stream.make(LLMEvent.providerError({ message: "Small model unavailable" }))
+          : successfulTitle()
+      const title = yield* SessionTitle.Service
+      yield* title.generate(sessionID)
+      expect(seen).toBe(1)
+      expect(requests).toHaveLength(2)
+      for (const request of requests) {
+        expect(JSON.stringify(request.messages)).toContain("Clean original")
+        expect(JSON.stringify(request.messages)).not.toContain("CARRIER")
+        if (regenerate) expect(JSON.stringify(request.messages)).toContain("Clean recent")
+      }
+      expect((yield* store.context(sessionID)).filter((message) => message.type === "user")).toEqual(stored)
+    }),
+  )
+
+it.effect("title projection rejection cannot fall back to raw first-user text", () =>
+  Effect.gen(function* () {
+    yield* enableTitleAgent
+    const sessionID = Session.ID.make("ses_projection_title_reject")
+    yield* insertSession(sessionID, "Existing title")
+    yield* prompt(sessionID, "CARRIER raw")
+    const hooks = yield* PluginHooks.Service
+    yield* hooks.register("session", "text.project", () => Effect.die("projection rejected"))
+    const title = yield* SessionTitle.Service
+    expect(Exit.isFailure(yield* title.generate(sessionID).pipe(Effect.exit))).toBe(true)
+    expect(requests).toHaveLength(0)
+  }),
+)
+
+it.effect("projects first-user text even when regeneration history retrieval falls back", () =>
+  Effect.gen(function* () {
+    yield* enableTitleAgent
+    const sessionID = Session.ID.make("ses_projection_title_history_fallback")
+    yield* insertSession(sessionID, "Existing title")
+    const text = `CARRIER ${"x".repeat(10_000)}`
+    yield* prompt(sessionID, text)
+    const db = (yield* Database.Service).db
+    yield* db
+      .insert(SessionMessageTable)
+      .values({ id: SessionMessage.ID.create(), session_id: sessionID, seq: 999, type: "synthetic", data: sql`'{}'` })
+      .run()
+      .pipe(Effect.orDie)
+    const hooks = yield* PluginHooks.Service
+    let seen = 0
+    yield* hooks.register("session", "text.project", (event) =>
+      Effect.sync(() => {
+        seen++
+        expect(event.sources).toHaveLength(1)
+        expect(event.sources[0]!.source.text).toBe(text)
+        event.sources[0]!.text = "clean fallback"
+      }),
+    )
+    const title = yield* SessionTitle.Service
+    yield* title.generate(sessionID)
+    expect(seen).toBe(1)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]!.messages[0]!.content).toEqual([Message.text("clean fallback")])
+  }),
+)
+
+it.live("title projection interruption sends no request", () =>
+  Effect.gen(function* () {
+    yield* enableTitleAgent
+    const sessionID = Session.ID.make("ses_projection_title_interrupt")
+    yield* insertSession(sessionID)
+    yield* prompt(sessionID, "CARRIER raw")
+    const hooks = yield* PluginHooks.Service
+    const entered = yield* Deferred.make<void>()
+    yield* hooks.register("session", "text.project", () =>
+      Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+    )
+    const title = yield* SessionTitle.Service
+    const fiber = yield* title.generate(sessionID).pipe(Effect.forkScoped)
+    yield* Deferred.await(entered)
+    yield* Fiber.interrupt(fiber)
+    expect(requests).toHaveLength(0)
   }),
 )
 

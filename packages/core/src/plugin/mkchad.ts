@@ -2,10 +2,11 @@
 export * as PluginMkChad from "./mkchad.js"
 
 import type { MkChadDomain } from "@opencode/plugin/effect/mkchad"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Scope } from "effect"
 import { Session } from "../session.js"
 import { SubagentJob } from "../session/subagent-job.js"
 import { Tool } from "../tool.js"
+import type { PluginHooks } from "./hooks.js"
 
 const EnvironmentInput = Schema.Struct({
   sessionID: Session.ID,
@@ -26,9 +27,23 @@ const EnvironmentInput = Schema.Struct({
  * fail when unavailable (durable-only embedders), never fabricate receipts. Its
  * supplied executor is wrapped inside the existing registry, and observations
  * perform no wakeup/provider work. Returned accessors acquire no resource scope.
+ * `hooks`, when supplied, exposes pre-flattening projectText registration through
+ * the existing Session registry. Callback errors become derivation defects;
+ * registration owns no authority, provider work or persistent input mutation.
+ * Omission leaves the optional capability absent.
  */
-export function make(sessions: Session.Interface, subagents?: SubagentJob.Interface): MkChadDomain {
+export function make(
+  sessions: Session.Interface,
+  subagents?: SubagentJob.Interface,
+  hooks?: PluginHooks.Interface,
+): MkChadDomain {
   return {
+    ...(hooks
+      ? {
+          projectText: (callback) =>
+            hooks.register("session", "text.project", (event) => callback(event).pipe(Effect.orDie)),
+        }
+      : {}),
     trackSubagent: (execute, binding) =>
       subagents
         ? subagents.track(execute, binding)
@@ -63,8 +78,14 @@ export function make(sessions: Session.Interface, subagents?: SubagentJob.Interf
  * Returns a scoped MkChadDomain and registers its invalidation finalizer.
  * Claimed executions and retained receipts remain native-owner resources; a new
  * activation may reconcile them read-only without recovering dispatch authority.
+ * Projection registration is disposed by either the caller or activation Scope,
+ * or explicit disposal, using the same idempotent registration. Registration that
+ * finishes after activation closure is disposed and fails. Each callback receives
+ * a detached text-only draft; completion after unload fails before copying edits
+ * into the hook chain. Absent host capabilities remain absent.
  */
 export const scoped = Effect.fn("PluginMkChad.scoped")(function* (host: MkChadDomain) {
+  const activationScope = yield* Scope.Scope
   let active = true
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
@@ -72,6 +93,39 @@ export const scoped = Effect.fn("PluginMkChad.scoped")(function* (host: MkChadDo
     }),
   )
   return {
+    ...(host.projectText
+      ? {
+          projectText: (callback) =>
+            Effect.gen(function* () {
+              if (!active) return yield* Effect.fail(new Error("MkChad plugin host is unloaded"))
+              // Registering and attaching activation cleanup form one uninterruptible handoff.
+              const registration = yield* host.projectText!((event) =>
+                Effect.gen(function* () {
+                  if (!active) return yield* Effect.fail(new Error("MkChad plugin host is unloaded"))
+                  const entries = event.sources.map((entry) => ({
+                    entry,
+                    draft: { source: { ...entry.source }, text: entry.text },
+                  }))
+                  yield* callback({
+                    sessionID: event.sessionID,
+                    kind: event.kind,
+                    sources: entries.map((entry) => entry.draft),
+                  })
+                  if (!active) return yield* Effect.fail(new Error("MkChad plugin host is unloaded"))
+                  entries.forEach(({ entry, draft }) => {
+                    entry.text = draft.text
+                  })
+                }),
+              )
+              yield* Scope.addFinalizer(activationScope, registration.dispose)
+              if (!active) {
+                yield* registration.dispose
+                return yield* Effect.fail(new Error("MkChad plugin host is unloaded"))
+              }
+              return registration
+            }).pipe(Effect.uninterruptible),
+        }
+      : {}),
     trackSubagent: (execute, binding) => {
       const tracked = host.trackSubagent(execute, (context) =>
         binding(context).pipe(

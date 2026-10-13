@@ -1,7 +1,9 @@
-/** Effect interfaces for scoped host-local environment and accepted delivery reads. */
-import type { Effect } from "effect"
+/** Effect interfaces for scoped host-local operations, including transient text projection; failures propagate without inventing delivery authority. */
+import type { Effect, Scope } from "effect"
 import type { Tool } from "@opencode/schema/tool"
 import type { PromptInput } from "@opencode/schema/prompt-input"
+import type { Registration } from "./registration.js"
+import type { SessionTextProjection } from "./session.js"
 
 /** Consumer-owned frozen attempt payload; the host authenticates delivery and invocation independently of this JSON. */
 export interface SubagentBinding {
@@ -87,6 +89,17 @@ export interface DeliverySnapshot {
 
 /** Host-only additions; no existing Effect client method is redefined. */
 export interface MkChadDomain {
+  /**
+   * Optional native pre-flattening capability: register a callback in the existing
+   * Session hook chain. Edits only transient source-correlated user text, never
+   * accepted input or authority; use delivery() independently. Returns a scoped
+   * disposable registration. Callback failure/interruption aborts derivation;
+   * unload refuses registration and held callback completion. No provider work,
+   * admission or persistence occurs on registration. Absent on older hosts.
+   */
+  readonly projectText?: (
+    callback: (event: SessionTextProjection) => Effect.Effect<void, unknown>,
+  ) => Effect.Effect<Registration, unknown, Scope.Scope>
   /** Wrap the producer-marked native Subagent executor in the existing registry, including registration as ce_task or a CodeMode tool. Binding runs per canonical invocation; detached JSON/native child options are validated before admission. `delivery` must be current at preparation. Optional `direct` fences unused claims on direct generation rather than subsequent internal-only batches; omission retains native-generation fencing. Returns unchanged native result/Cause/progress/permissions. Non-native executor/invocation, missing/mismatched context, duplicate ownership, malformed/stale binding, inflight child or capacity fails with Tool.Error before admission. Unload invalidates unused wrappers; consumed attempts stay frozen and outlive activation. */
   readonly trackSubagent: (
     execute: Tool.Info["execute"],

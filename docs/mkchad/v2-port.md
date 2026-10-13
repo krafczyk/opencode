@@ -1010,3 +1010,101 @@ is supported. Acceptance retains these limits; later architecture, consumer and
 deployment gates remain independently required.
 
 [u8-task]: /data1/matthew/mkchad-v1-v2/u8/
+
+## U10 native pre-flattening text projection prerequisite
+
+`ctx.mkchad.projectText(callback)` is an optional native host capability in both
+Effect and Promise plugin APIs. Detect the method's presence; an arbitrary
+`session.hook("text.project", ...)` registration is not host-capability proof.
+The Promise adapter leaves the method absent when its Effect host lacks it.
+Registration uses the existing Location `PluginHooks` Session chain and one
+idempotent disposable attached to both the caller Scope and activation Scope.
+Closing either Scope or explicitly disposing removes it, even when an Effect
+caller supplies an independent longer-lived Scope; there is no second registry.
+
+The callback receives `SessionTextProjection` with `sessionID`, request `kind`
+(`primary`, `compaction`, `title`, `generate`) and readonly `sources`. Each entry
+has readonly `source: { messageID, text }` containing the exact native durable
+real-user identity and complete original text, plus editable `text`, initially
+equal to that original. Only editable text is applied by native-captured
+correspondence; changing IDs/arrays cannot redirect application. Attachments,
+skills, synthetic/system/assistant messages and anonymous checkpoints are not
+projection sources. The envelope does not clone attachment payloads or history.
+
+Effect callbacks return `Effect<void, unknown>`; Promise callbacks return void or
+`Promise<void>` and additionally receive `{ signal: AbortSignal }` for bounded
+resolver cancellation. Registration returns a disposable registration, performs
+no provider work/admission/persistence and is removed on unload. Registration
+racing activation closure cannot leave a usable live registration. Future calls
+after unload fail/reject; a held callback completing after unload cannot apply
+its draft. Callback rejection, malformed non-string output or interruption stops
+the derivation rather than falling back to raw text.
+
+Native `SessionModelRequest.projectText` makes transient user copies and preserves
+non-user messages. Required callers project before primary/generate transcript
+lowering, compaction splitting/request flattening, native freshly reloaded
+retained-user selection, and title first/recent trimming/labels/join. Compaction
+hooks supplying a summary retain already-projected recent context. Title history
+retrieval can still fall back to its first user, but that text is projected too;
+projection failures cannot enter the history fallback or provider-model fallback.
+Automatic compaction's due decision and title scheduling after accepted delivery
+stay native-owned. Generate's additional anonymous `prompt` is not a source.
+
+This is projection only: durable accepted input is unchanged, while derived
+checkpoints and transient requests may contain projected text. Existing anonymous
+checkpoints are neither scanned nor repaired. Source IDs/text provide no direct
+origin or routing authority. CE must consume authentic `ctx.mkchad.delivery`
+separately and preserve R4–R5; native strict retry, one-use command origin,
+permissions, execution and settlement retain their existing owners. No command
+span map, template change, carrier grammar, Protocol/Server/client change or new
+capability advertisement is supplied. The integration scope retains v1's exact
+command-input contract: a CE-generated prefix, one exact `$ARGUMENTS` occurrence
+and an unambiguous surrounding template. Arbitrary duplicated/transformed
+positional arguments have no promised lossy inverse through this prerequisite.
+
+### Native projection qualification
+
+Coordinator verification under
+`/data1/matthew/mkchad-v1-v2/u10/native-projection/` qualifies this native
+prerequisite on glibc Linux x64 with a synthetic consumer and deterministic local
+provider. The integrated CE consumer has its own subsequent acceptance boundary.
+
+| Identity / gate | Observed result |
+| --- | --- |
+| Source baseline | `4361bbed17bc2c9e85bf91e1cac5e3ae42a9a19c` |
+| Tested and compiled working-overlay tree | `85b260e7f8cfc0f29656c1e26c9b2b6fa111e218` |
+| Local tarball SHA-256 | `dfae73e25ebd9e8bf492fa86ffc1a8a61518f384d7b697ed4a416d86589663f3` |
+| Installed binary SHA-256 | `315d5dcff6b094854d7bd8db654b58a061cf80e10ec18751b9b915abeece4e91` |
+| Focused projection/lifetime tests | 40 passed |
+| Core custom package runner | 6740 passed, 39 existing CI-profile skips, 0 failed |
+| Plugin package | 9 passed |
+| Root lint/typechecks | 36 successful tasks, 1488 existing warnings, 0 errors |
+
+The build uses authorized Bun 1.4.2 and the approved locked dependencies, preserves
+canonical symlinks, includes the embedded web archive, and is installed offline
+with scripts disabled. `build01/installed-identity.json` binds the source, tarball,
+binary and web identities. Final qualification prose is the only later source
+difference; it does not relabel the compiled overlay tree.
+
+Installed proof `../np-smoke04/proof.json` records **16 passed cases, 2 explicitly
+unavailable cases and 36 provider requests**, with no provider errors. Actual
+production MkChad TLS/authentication and embedded HTML are exercised. Automatic
+initial title, summary checkpoint recent text, subsequent primary/generate
+requests and supported command expansions consume projected text while original
+user messages remain unchanged. Quoted/internal/synthetic/child/attachment
+controls, large ordinary input, projection rejection, cancellation and repeated
+disposal retain their distinct behavior. All captured processes are terminal;
+managed state, pending state and control are absent, with no cleanup errors.
+
+Title regeneration has no public entrypoint in this fixture; held-callback
+activation unload and native-provider retained-user compaction are covered by
+native-service tests rather than this installed summary-provider proof. They are
+not counted as installed passes. No CE routing, actual-provider, ARM64/GPU,
+publication or live-adoption claim follows from the synthetic consumer.
+
+The native review's validated activation-Scope disposal defect was reproduced
+before correction and verified through independent Effect scopes, registration
+races, unload, composition and callback failure. Its original `Not ready` report
+remains in `review-native-projection-20261013/`; `review-fix.md` records the applied
+disposition. `install-attempt-disposition.md` and `installed-disposition.md`
+preserve failed fixture attempts separately from final acceptance.
