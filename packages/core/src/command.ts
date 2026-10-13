@@ -31,7 +31,18 @@ export interface Definition {
   readonly execute: (input: Invocation) => Effect.Effect<void, unknown>
 }
 
+/** Synchronous transform-local command editor; reads never rebuild the registry or execute callbacks. */
 export type Editor = {
+  /**
+   * Check presence at this transform's current position. Sees preceding
+   * transforms and earlier adds in this transform, but not later transforms.
+   * Use only during the synchronous transform; reload replays with a fresh editor.
+   * This read does not mutate, rebuild, acquire or execute a command, or perform I/O.
+   *
+   * @param name Exact command name as a string.
+   * @returns True when present, false when absent; this check does not throw.
+   */
+  has: (name: string) => boolean
   add: (definition: Definition) => void
 }
 
@@ -65,6 +76,7 @@ export const layer = Layer.effect(
       name: "command",
       initial: () => new Map(),
       editor: (editor) => ({
+        has: (name) => editor.has(name),
         add: (definition) => editor.set(definition.name, definition),
       }),
       notify: () => bus.publish(Command.Event.Updated, {}).pipe(Effect.asVoid),

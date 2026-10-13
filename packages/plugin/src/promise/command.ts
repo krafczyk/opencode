@@ -1,3 +1,4 @@
+/** Native Promise command transforms and callback contracts; ordering and execution remain host-owned. */
 import type { CommandApi } from "@opencode/client/promise/api"
 import type { PromptInput } from "@opencode/schema/prompt-input"
 import type { Session } from "@opencode/schema/session"
@@ -34,7 +35,18 @@ export interface CommandDefinition {
   readonly execute: (input: CommandInvocation) => Promise<void>
 }
 
+/** Synchronous editor supplied during each replay of a native command transform. */
 export interface CommandEditor {
+  /**
+   * Check presence at the current transform position. Sees preceding transforms
+   * and this transform's earlier adds, not later transforms. Use only inside the
+   * synchronous transform; reload replays with a fresh editor. This read does not
+   * mutate, rebuild, acquire or execute a command, or perform I/O.
+   *
+   * @param name Exact command name as a string.
+   * @returns True when present, false when absent; this check does not throw.
+   */
+  has(name: string): boolean
   add(definition: CommandDefinition): void
 }
 

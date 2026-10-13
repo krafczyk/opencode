@@ -228,6 +228,8 @@ function compileEndpoint(endpoint: HttpApiEndpoint.Top) {
  * validation and activation lifetime rather than a generated HTTP endpoint.
  * Command expansion uses the native invocation context and cancellation signal;
  * its host continuation also refuses admission after callback settlement.
+ * Command editor presence checks forward synchronously to the native editor at
+ * the current transform position, without acquiring or executing callbacks.
  *
  * @param plugin Native Promise plugin definition, including setup and cleanup.
  * @returns An Effect plugin definition; setup failure is reported by the host,
@@ -361,6 +363,7 @@ export function fromPromise(plugin: Plugin) {
               register(
                 host.command.transform((editor) =>
                   callback({
+                    has: (name) => editor.has(name),
                     add: (definition) =>
                       editor.add({
                         ...definition,
