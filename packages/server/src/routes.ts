@@ -20,6 +20,7 @@ import { Instance } from "@opencode/core/instance/service"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Job } from "@opencode/core/job"
+import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Global } from "@opencode/util/global"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
@@ -56,6 +57,7 @@ const applicationServiceNodes = [
   EventLogger.node,
   httpClient,
   Job.node,
+  SubagentJob.node,
   Project.node,
   Worktree.node,
   Session.node,
@@ -77,6 +79,12 @@ const applicationServiceNodes = [
 ] as const
 const applicationServices = LayerNode.group(applicationServiceNodes)
 
+/** Build authenticated Server routes and application-lifetime native execution owners.
+ * Options configure transport/application services, serviceURLs supplies advertised
+ * URLs, and overrides replace native graph nodes. Returns a scoped Effect Layer;
+ * acquisition failures propagate and closing it shuts down its native owners.
+ * Subagent receipts remain owned across Location reload until exact retirement.
+ */
 export function createRoutes(
   options: ServerOptions = {},
   serviceURLs: () => ReadonlyArray<string> = () => [],
@@ -96,6 +104,11 @@ type InstanceNode = (
   replacements: () => LayerNode.Replacements,
 ) => LayerNode.Provider<Instance.Service, never, typeof Node.tags.values.global>
 
+/** Build embedded routes with external authentication responsibility.
+ * Options and overrides configure the same application-lifetime owners as createRoutes;
+ * instances optionally supplies private Location graph construction. Returns a
+ * scoped Layer, propagating acquisition errors and shutting owners down on close.
+ */
 export function createEmbeddedRoutes(
   options: ServerOptions = {},
   overrides: LayerNode.Replacements = [],

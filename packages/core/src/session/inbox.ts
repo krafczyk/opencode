@@ -1,3 +1,4 @@
+/** Native durable inbox admission/projection and ordered delivery owner. Promotion publishes synchronous host-local facts before model/tool work. */
 export * as SessionInbox from "./inbox.js"
 
 import { and, asc, eq, or } from "drizzle-orm"
@@ -18,11 +19,12 @@ import {
 } from "@opencode/schema/session-inbox"
 import { Database } from "../database/database.js"
 import { Bus } from "../bus.js"
-import { KeyedMutex } from "../effect/keyed-mutex.js"
+import { SessionAdmission } from "./admission.js"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { SessionInboxTable, SessionMessageTable } from "./sql.js"
+import { SessionSubmission } from "./submission.js"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -56,11 +58,10 @@ const encodeCompaction = Schema.encodeSync(CompactionPayload)
 const decodeMove = Schema.decodeUnknownSync(MovePayload)
 const encodeMove = Schema.encodeSync(MovePayload)
 const decodeMessage = Schema.decodeUnknownSync(SessionMessage.Info)
-const inboxLocks = KeyedMutex.makeUnsafe<SessionSchema.ID>()
 type PendingRef = { readonly id: SessionMessage.ID; readonly sessionID: SessionSchema.ID }
 
-export const serialized = <A, E, R>(sessionID: SessionSchema.ID, effect: Effect.Effect<A, E, R>) =>
-  inboxLocks.withLock(sessionID)(effect)
+/** Serialize native inbox/owner transitions. Preparation and deferred observer waits must run outside this lock; results and failures propagate. */
+export const serialized = SessionAdmission.serialized
 
 export class LifecycleConflict extends Schema.TaggedError<LifecycleConflict>()("SessionInbox.LifecycleConflict", {
   id: SessionMessage.ID,
@@ -460,18 +461,25 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
   bus: Bus.Interface,
   sessionID: SessionSchema.ID,
   rows: ReadonlyArray<typeof SessionInboxTable.$inferSelect>,
+  accepted: Array<{ id: SessionMessage.ID; type: "user" | "synthetic" }>,
 ) {
   yield* Effect.forEach(
     rows,
     (row) => {
       const entry = fromRow(row)
-      if (entry.type === "compaction") return Effect.die(new LifecycleConflict({ id: entry.id }))
+      if (entry.type === "compaction" || entry.type === "move")
+        return Effect.die(new LifecycleConflict({ id: entry.id }))
       return bus
         .publish(SessionEvent.InboxDelivered, {
           sessionID,
           inboxID: entry.id,
         })
         .pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              accepted.push({ id: entry.id, type: entry.type })
+            }),
+          ),
           Effect.catchDefect((defect) =>
             defect instanceof LifecycleConflict
               ? promotedFromMessage(db, sessionID, entry.id, entry.delivery).pipe(
@@ -492,6 +500,9 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
  * or undefined when the runner must first handle a pending control.
  * Steered compaction takes priority over pending prompts, without crossing a move.
  * Only the "input" scope may fall through to one queued input.
+ * Publishes one complete host-local ordered accepted delivery batch after all
+ * projections and before returning to model/tool work. Empty/rejected work does
+ * not advance generation. Origin is host admission context, never input metadata.
  */
 export const promote = Effect.fn("SessionInbox.promote")(function* (
   db: DatabaseService,
@@ -499,6 +510,7 @@ export const promote = Effect.fn("SessionInbox.promote")(function* (
   sessionID: SessionSchema.ID,
   scope: Promotable,
 ) {
+  const accepted: Array<{ id: SessionMessage.ID; type: "user" | "synthetic" }> = []
   return yield* serialized(
     sessionID,
     Effect.gen(function* () {
@@ -506,7 +518,7 @@ export const promote = Effect.fn("SessionInbox.promote")(function* (
       if (steers.length > 0 || scope === "steer") {
         const control = steers.findIndex((row) => row.type === "compaction" || row.type === "move")
         if (control === 0) return undefined
-        return yield* publish(db, bus, sessionID, control === -1 ? steers : steers.slice(0, control))
+        return yield* publish(db, bus, sessionID, control === -1 ? steers : steers.slice(0, control), accepted)
       }
 
       const queued = yield* db
@@ -519,14 +531,17 @@ export const promote = Effect.fn("SessionInbox.promote")(function* (
         .pipe(Effect.orDie)
       if (!queued) return 0
       if (queued.type === "compaction" || queued.type === "move") return undefined
-      const promoted = yield* publish(db, bus, sessionID, [queued])
+      const promoted = yield* publish(db, bus, sessionID, [queued], accepted)
       const arrivedSteers = yield* pendingSteers(db, sessionID)
       const control = arrivedSteers.findIndex((row) => row.type === "compaction" || row.type === "move")
       return (
         promoted +
-        (yield* publish(db, bus, sessionID, control === -1 ? arrivedSteers : arrivedSteers.slice(0, control)))
+        (yield* publish(db, bus, sessionID, control === -1 ? arrivedSteers : arrivedSteers.slice(0, control), accepted))
       )
-    }),
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => SessionSubmission.make(db).delivered(sessionID, accepted))),
+      Effect.uninterruptible,
+    ),
   )
 })
 

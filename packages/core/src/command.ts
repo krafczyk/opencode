@@ -1,9 +1,11 @@
+/** Location-owned native callback registry; invocation continuations are explicit host-local inputs, never ambient authority. */
 export * as Command from "./command.js"
 
 import { Command } from "@opencode/schema/command"
 import type { PromptInput } from "@opencode/schema/prompt-input"
 import type { Session } from "@opencode/schema/session"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
+import type { CommandInvocation } from "@opencode/plugin/effect/command"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Context, Effect, Layer, Schema } from "effect"
 import { Bus } from "./bus.js"
@@ -13,12 +15,16 @@ export const Info = Command.Info
 export type Info = Command.Info
 export { Event } from "@opencode/schema/command"
 
+/** Native invocation; expansion authority is explicit and owned by the submitting host call. */
 export interface Invocation {
   readonly sessionID: Session.ID
   readonly prompt: PromptInput.Prompt
   readonly delivery: SessionInbox.Delivery
+  /** Same-session one-use continuation; see CommandInvocation for failure and side effects. */
+  readonly submission?: CommandInvocation["submission"]
 }
 
+/** Named callback definition. Receives Invocation and resolves void or fails; owns its side effects and explicit expansion admission. */
 export interface Definition {
   readonly name: string
   readonly description?: string
@@ -42,6 +48,7 @@ export class ExecutionError extends Schema.TaggedError<ExecutionError>()("Comman
 export interface Interface extends State.Transformable<Editor> {
   readonly get: (name: string) => Effect.Effect<Info | undefined>
   readonly list: () => Effect.Effect<Info[]>
+  /** Execute one native callback with the supplied explicit Invocation. Returns void; missing commands and callback failures map to native typed errors. */
   readonly execute: (input: {
     readonly name: string
     readonly invocation: Invocation

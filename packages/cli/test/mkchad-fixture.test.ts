@@ -5,14 +5,15 @@ import { chmod, mkdir, readdir, rename } from "node:fs/promises"
 import { stripVTControlCharacters } from "node:util"
 import { createFixture } from "../../../script/mkchad/fixture"
 
-const root = "/tmp/mkchad-v1/opencode-v2-port/u2"
+const root = process.env.MKCHAD_FIXTURE_TEST_ROOT ?? "/tmp/mkchad-v1/opencode-v2-port/u2"
 const bun = "/usr/sbin/bun"
 const fresh = () => createFixture(path.join(root, `test-${randomUUID()}`))
 
 describe("MkChad isolated execution", () => {
-  test("permits the declared U3 task and rejects adjacent or noncanonical roots", async () => {
-    await using fixture = await createFixture(`/tmp/mkchad-v1/opencode-v2-port/u3/fixture-${randomUUID()}`)
-    expect(fixture.env.HOME).toStartWith("/tmp/mkchad-v1/opencode-v2-port/u3/")
+  test("permits the declared fixture task and rejects adjacent or noncanonical roots", async () => {
+    const task = process.env.MKCHAD_FIXTURE_TEST_ROOT ?? "/tmp/mkchad-v1/opencode-v2-port/u3"
+    await using fixture = await createFixture(`${task}/fixture-${randomUUID()}`)
+    expect(fixture.env.HOME).toStartWith(task + "/")
     for (const root of [
       "/tmp/mkchad-v1/opencode-v2-port/u30/no",
       "/tmp/mkchad-v1/opencode-v2-port/u1/no",
@@ -20,6 +21,26 @@ describe("MkChad isolated execution", () => {
       "relative/no",
     ])
       await expect(createFixture(root)).rejects.toThrow("isolation")
+  })
+  test("admits only the authorized U8 data root and refuses wrong executable/source before spawn", async () => {
+    await using fixture = await createFixture(`/data1/matthew/mkchad-v1-v2/u8/f-${randomUUID()}`)
+    expect(fixture.env.OPENCODE_DB).toStartWith(fixture.root + "/")
+    for (const candidate of [
+      "/data1/matthew/mkchad-v1-v2/u80/no",
+      "/data1/matthew/mkchad-v1-v2/u7/no",
+      "/data1/matthew/mkchad-v1-v2/u8",
+      "/data1/matthew/mkchad-v1-v2/u8/../no",
+      "/data1/matthew/mkchad-v1-v2/u8//no",
+    ]) {
+      await expect(createFixture(candidate)).rejects.toThrow("isolation")
+      await expect(fixture.serve(candidate, { commit: "0".repeat(40), tree: "0".repeat(40) })).rejects.toThrow(
+        "isolation",
+      )
+    }
+    await expect(fixture.serve(fixture.root + "/absent", { commit: "version-only", tree: "" })).rejects.toThrow(
+      "exact source",
+    )
+    expect((await fixture.evidence()).processes).toEqual([])
   })
   test("refuses missing isolation and inherited defaults before spawning", async () => {
     await using fixture = await fresh()

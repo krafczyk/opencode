@@ -1,3 +1,4 @@
+/** Register built-in native commands. Same-session expansions explicitly consume an optional host continuation; template/MCP failures propagate as callback errors. */
 export * as CommandPlugin from "./command.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
@@ -30,27 +31,23 @@ export const Plugin = define({
         name: "init",
         description: "guided AGENTS.md setup",
         execute: (input) =>
-          ctx.session
-            .prompt({
-              ...input.prompt,
-              sessionID: input.sessionID,
-              text: append(PROMPT_INITIALIZE.replace("${path}", location.project.directory), input.prompt.text),
-              delivery: input.delivery,
-            })
-            .pipe(Effect.asVoid),
+          (input.submission?.prompt ?? ctx.session.prompt)({
+            ...input.prompt,
+            sessionID: input.sessionID,
+            text: append(PROMPT_INITIALIZE.replace("${path}", location.project.directory), input.prompt.text),
+            delivery: input.delivery,
+          }).pipe(Effect.asVoid),
       })
       editor.add({
         name: "review",
         description: "review changes [commit|branch|pr], defaults to uncommitted",
         execute: (input) =>
-          ctx.session
-            .prompt({
-              ...input.prompt,
-              sessionID: input.sessionID,
-              text: append(PROMPT_REVIEW.replace("${path}", location.project.directory), input.prompt.text),
-              delivery: input.delivery,
-            })
-            .pipe(Effect.asVoid),
+          (input.submission?.prompt ?? ctx.session.prompt)({
+            ...input.prompt,
+            sessionID: input.sessionID,
+            text: append(PROMPT_REVIEW.replace("${path}", location.project.directory), input.prompt.text),
+            delivery: input.delivery,
+          }).pipe(Effect.asVoid),
       })
       for (const prompt of loaded.prompts) {
         editor.add({
@@ -67,7 +64,7 @@ export const Plugin = define({
                 ),
               })
               if (!result) return yield* Effect.fail(new Error(`MCP prompt not found: ${prompt.server}:${prompt.name}`))
-              yield* ctx.session.prompt({
+              yield* (input.submission?.prompt ?? ctx.session.prompt)({
                 ...input.prompt,
                 sessionID: input.sessionID,
                 text: result.messages

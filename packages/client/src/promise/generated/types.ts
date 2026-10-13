@@ -4283,6 +4283,7 @@ export type SessionPromptInput = {
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["id"]
   readonly text: {
     readonly id?: string | null
@@ -4304,6 +4305,7 @@ export type SessionPromptInput = {
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["text"]
   readonly files?: {
     readonly id?: string | null
@@ -4325,6 +4327,7 @@ export type SessionPromptInput = {
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["files"]
   readonly agents?: {
     readonly id?: string | null
@@ -4346,6 +4349,7 @@ export type SessionPromptInput = {
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["agents"]
   readonly skills?: {
     readonly id?: string | null
@@ -4367,6 +4371,7 @@ export type SessionPromptInput = {
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["skills"]
   readonly metadata?: {
     readonly id?: string | null
@@ -4388,6 +4393,7 @@ export type SessionPromptInput = {
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["metadata"]
   readonly delivery?: {
     readonly id?: string | null
@@ -4409,6 +4415,7 @@ export type SessionPromptInput = {
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["delivery"]
   readonly resume?: {
     readonly id?: string | null
@@ -4430,7 +4437,30 @@ export type SessionPromptInput = {
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["resume"]
+  readonly request?: {
+    readonly id?: string | null
+    readonly text: string
+    readonly files?: ReadonlyArray<{
+      readonly uri: string
+      readonly name?: string
+      readonly description?: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly agents?: ReadonlyArray<{
+      readonly name: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly skills?: ReadonlyArray<{
+      readonly id: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly delivery?: ("steer" | "queue") | null
+    readonly resume?: boolean | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
+  }["request"]
 }
 
 export type SessionPromptOutput = { data: SessionInboxUser }["data"]
@@ -4455,6 +4485,7 @@ export type SessionCommandInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly delivery?: ("steer" | "queue") | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["name"]
   readonly text: {
     readonly name: string
@@ -4474,6 +4505,7 @@ export type SessionCommandInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly delivery?: ("steer" | "queue") | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["text"]
   readonly files?: {
     readonly name: string
@@ -4493,6 +4525,7 @@ export type SessionCommandInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly delivery?: ("steer" | "queue") | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["files"]
   readonly agents?: {
     readonly name: string
@@ -4512,6 +4545,7 @@ export type SessionCommandInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly delivery?: ("steer" | "queue") | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["agents"]
   readonly skills?: {
     readonly name: string
@@ -4531,6 +4565,7 @@ export type SessionCommandInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly delivery?: ("steer" | "queue") | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["skills"]
   readonly delivery?: {
     readonly name: string
@@ -4550,7 +4585,28 @@ export type SessionCommandInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly delivery?: ("steer" | "queue") | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["delivery"]
+  readonly request?: {
+    readonly name: string
+    readonly text: string
+    readonly files?: ReadonlyArray<{
+      readonly uri: string
+      readonly name?: string
+      readonly description?: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly agents?: ReadonlyArray<{
+      readonly name: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly skills?: ReadonlyArray<{
+      readonly id: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly delivery?: ("steer" | "queue") | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
+  }["request"]
 }
 
 export type SessionCommandOutput = void

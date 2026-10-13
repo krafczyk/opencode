@@ -95,6 +95,8 @@ export interface PublishOptions {
   readonly global?: boolean
   /** Local operational projection committed atomically with a new durable event. Not replayed or serialized. */
   readonly commit?: (seq: number) => Effect.Effect<void>
+  /** Host-only durable publication seam: capture observer notification after successful projection, without awaiting it under an admission lock. Caller must run the captured Effect after releasing its lock; it remains interruptible. No notification is captured on failed projection. */
+  readonly deferNotification?: (notification: Effect.Effect<void>) => void
 }
 
 export type PublishInput<D extends Event.DurableDefinition = Event.DurableDefinition> = readonly [
@@ -451,6 +453,7 @@ export function configured(options?: Options) {
           definition: D,
           event: Event.Payload<D>,
           commit?: PublishOptions["commit"],
+          deferNotification?: PublishOptions["deferNotification"],
         ) {
           return Effect.gen(function* () {
             if (!definition.durable && commit)
@@ -471,7 +474,8 @@ export function configured(options?: Options) {
                   const committed = yield* commitDurableEvent(definition, event as Event.Payload, undefined, commit)
                   if (!committed) return event
                   event = committed.event as Event.Payload<D>
-                  yield* notify(event as Event.Payload, true)
+                  if (deferNotification) deferNotification(notify(event as Event.Payload, true))
+                  else yield* notify(event as Event.Payload, true)
                   return event
                 }),
               )
@@ -524,6 +528,7 @@ export function configured(options?: Options) {
                 data,
               } as Event.Payload<D>,
               options?.commit,
+              options?.deferNotification,
             )
           })
         }

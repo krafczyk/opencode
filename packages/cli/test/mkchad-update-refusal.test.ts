@@ -3,7 +3,7 @@ import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { createFixture } from "../../../script/mkchad/fixture"
 
-const root = "/tmp/mkchad-v1/opencode-v2-port/u3"
+const root = process.env.MKCHAD_FIXTURE_TEST_ROOT ?? "/tmp/mkchad-v1/opencode-v2-port/u3"
 const version = "2.0.26-mkchad.0"
 
 test("managed background, TUI and direct updater surfaces refuse before network or install detection", async () => {

@@ -90,6 +90,7 @@ const nativeLayer = (config: Config) =>
         create: config.create ?? true,
       })
       yield* Effect.addFinalizer(() => Effect.sync(() => native.close()))
+      native.run("PRAGMA busy_timeout = 5000;")
       if (config.disableWAL !== true) native.run("PRAGMA journal_mode = WAL;")
       return native
     }),
@@ -97,6 +98,19 @@ const nativeLayer = (config: Config) =>
 
 const clientLayer = (config: Config) => Layer.effect(SqlClient.SqlClient, make(config))
 
+/**
+ * Build a scoped Bun SQLite handle and Effect SQL client over that same handle.
+ * Establishes the existing 5000 ms busy timeout before lock-taking initialization,
+ * including WAL setup; SQLite may still refuse lock conflicts without waiting.
+ *
+ * @param config File path, native open flags, optional WAL opt-out and SQL client
+ * transforms/span attributes. Read/write and creation default to enabled.
+ * @returns A layer providing Sqlite.Native and SqlClient.SqlClient. Acquisition
+ * opens the database and enables WAL unless disabled; scope release closes it,
+ * including after initialization failure. Native open/setup errors propagate as
+ * Effect defects, with SQLITE_BUSY preserved when contention cannot be resolved.
+ * Native waits are synchronous and are not a deadline for the whole bootstrap.
+ */
 export const sqliteLayer = (config: Config) => {
   const native = nativeLayer(config)
   return Layer.merge(native, clientLayer(config).pipe(Layer.provide(native))).pipe(Layer.provide(Reactivity.layer))

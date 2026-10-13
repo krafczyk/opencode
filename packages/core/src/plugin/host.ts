@@ -34,6 +34,8 @@ import { WorktreeStrategies } from "../worktree/strategies.js"
 import { Generate } from "../generate.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "./hooks.js"
+import { PluginMkChad } from "./mkchad.js"
+import { SubagentJob } from "../session/subagent-job.js"
 import type { Interface } from "../plugin.js"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 
@@ -44,6 +46,13 @@ type RpcEvent = Event.Payload & {
   readonly data: Readonly<Record<string, unknown>>
 }
 const isRpcEvent = (event: Event.Payload): event is RpcEvent => event.type.startsWith("rpc.")
+/**
+ * Compose the native plugin domains from the current Location's captured services.
+ * `plugin` supplies inventory reads; `pluginID` selects the storage namespace and
+ * defaults to the test namespace. Returns a host Context without executing plugin
+ * setup. Service acquisition defects propagate. The activation owner binds the
+ * MkChad domain to its own Scope; registrations use the caller's activation scope.
+ */
 export const make = Effect.fn("PluginHost.make")(function* (
   plugin: Pick<Interface, "list">,
   pluginID: string = "test",
@@ -69,6 +78,8 @@ export const make = Effect.fn("PluginHost.make")(function* (
   const permission = yield* Permission.Service
   const hooks = yield* PluginHooks.Service
   const sessions = yield* Session.Service
+  const subagents = yield* Effect.serviceOption(SubagentJob.Service)
+  const mkchad = PluginMkChad.make(sessions, subagents._tag === "Some" ? subagents.value : undefined)
   const persistentPty = yield* PersistentPty.Service
   const locations = yield* LocationServiceMap.Service
   const worktrees = yield* Worktree.Service
@@ -531,6 +542,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
           }),
         ),
     },
+    mkchad,
     session: {
       hook: (name, callback, options) => hooks.register("session", name, callback, options),
       create: (input) =>
@@ -602,6 +614,7 @@ export const requirements = LayerNode.group([
   Permission.node,
   PluginHooks.node,
   Session.node,
+  SubagentJob.node,
   PersistentPty.node,
   LocationServiceMap.node,
 ])

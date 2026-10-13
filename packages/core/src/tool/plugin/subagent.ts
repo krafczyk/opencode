@@ -1,3 +1,4 @@
+/** Native Subagent leaf: permission/depth/model/child resolution precedes native Job dispatch; optional tracking adds owner facts without changing model input. */
 export * as SubagentTool from "./subagent.js"
 
 import { ToolFailure } from "@opencode/ai"
@@ -13,6 +14,8 @@ import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentCompletion } from "../../session/subagent-completion.js"
 import { SubagentJob } from "../../session/subagent-job.js"
+import { SessionMessage } from "../../session/message.js"
+import { PromptReference } from "../../session/prompt-reference.js"
 
 export const name = "subagent"
 
@@ -71,6 +74,7 @@ export const Plugin = {
     const permission = yield* Permission.Service
     const models = yield* Model.Service
     const subagents = yield* SubagentJob.Service
+    const references = yield* Effect.serviceOption(PromptReference.Service)
 
     const resolveModel = Effect.fn("SubagentTool.resolveModel")(function* (input: string) {
       const ref = yield* Effect.try({
@@ -98,7 +102,7 @@ export const Plugin = {
     })
 
     yield* ctx.tool
-      .transform((editor) =>
+      .transform((editor) => {
         editor.add({
           name,
           options: { codemode: false },
@@ -166,6 +170,42 @@ export const Plugin = {
                   message: `Session ${existing.id} is not a child of the current session`,
                 })
               const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
+              const options = yield* SubagentJob.childInput(context)
+              if (
+                options &&
+                (parent.location.workspaceID !== undefined || existing?.location.workspaceID !== undefined)
+              )
+                return yield* new ToolFailure({
+                  message: "Tracked child input binding requires implicit-local placement",
+                })
+              const text =
+                existing === undefined
+                  ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
+                  : input.prompt
+              const prepared =
+                options &&
+                (options.directory !== undefined ||
+                  options.files?.length ||
+                  options.agents?.length ||
+                  options.resolveReferences)
+                  ? yield* (
+                      references._tag === "None"
+                        ? Effect.fail(new ToolFailure({ message: "Native child preparation is unavailable" }))
+                        : references.value.prepare({
+                            parent: parent.location,
+                            existing: existing?.location,
+                            directory: options.directory,
+                            prompt: { text, files: options.files, agents: options.agents },
+                            references: options.resolveReferences,
+                            context,
+                          })
+                    ).pipe(
+                      Effect.mapError(
+                        (error) => new ToolFailure({ message: "Failed to prepare native subagent input", error }),
+                      ),
+                    )
+                  : { location: existing?.location ?? parent.location, prompt: { text } }
+              const tracking = yield* subagents.prepare(context, existing?.id)
               // Continuing with a different agent switches the child, mirroring create semantics
               // where an explicit model wins over the agent's configured model, which wins over the inherited one.
               if (existing !== undefined) {
@@ -187,6 +227,7 @@ export const Plugin = {
                 (yield* sessions
                   .create({
                     parentID: context.sessionID,
+                    ...(options?.directory === undefined ? {} : { childLocation: prepared.location }),
                     title: input.description,
                     agent: Agent.ID.make(input.agent),
                     model,
@@ -198,18 +239,36 @@ export const Plugin = {
                   ))
 
               const background = input.background === true
+              if (tracking) yield* subagents.bindChild(tracking, child.id)
+              if (options?.environment !== undefined) {
+                const inherited =
+                  (yield* sessions
+                    .environment({ sessionID: existing?.id ?? parent.id })
+                    .pipe(
+                      Effect.mapError(
+                        (error) => new ToolFailure({ message: "Parent environment is unavailable", error }),
+                      ),
+                    )) ??
+                  Object.fromEntries(
+                    Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+                  )
+                yield* sessions
+                  .environment({ sessionID: child.id, variables: { ...inherited, ...options.environment } })
+                  .pipe(
+                    Effect.mapError((error) => new ToolFailure({ message: "Failed to bind child environment", error })),
+                  )
+              }
               yield* context.progress({ sessionID: child.id, status: "running" })
 
-              // Standard prompt admission outside the job: Job.start joining a running child skips
-              // its run effect, and the default wake starts an idle child or steers a running one.
-              yield* sessions
+              // Ordinary admission stays outside Job.start because joining skips its run effect.
+              // Tracked admission runs inside the exact Job Scope so its finalizers gate settlement.
+              const inputID = tracking ? SessionMessage.ID.create() : undefined
+              const admission = sessions
                 .prompt({
                   sessionID: child.id,
-                  text:
-                    existing === undefined
-                      ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
-                      : input.prompt,
-                  ...(background && existing === undefined ? { resume: false } : {}),
+                  ...(inputID ? { id: inputID } : {}),
+                  ...prepared.prompt,
+                  ...(tracking || (background && existing === undefined) ? { resume: false } : {}),
                 })
                 .pipe(
                   Effect.mapError(
@@ -224,22 +283,38 @@ export const Plugin = {
                 agent: agent.name,
                 description: input.description,
               }
-              yield* subagents.start(recovery)
+              if (tracking && inputID) yield* subagents.startTracked(recovery, tracking, inputID, admission)
+              else {
+                yield* admission
+                yield* subagents.start(recovery)
+              }
 
               if (background) {
-                yield* subagents.background(recovery)
+                yield* subagents.background(recovery, tracking?.job?.generation)
                 return backgroundResult(child.id)
               }
 
-              const result = yield* jobs.block({ id: child.id, sessionID: context.sessionID }).pipe(
-                Effect.onInterrupt(() =>
-                  Effect.all([sessions.interrupt(child.id), jobs.cancel(child.id)], {
-                    discard: true,
-                  }),
-                ),
-              )
+              const result = yield* jobs
+                .block({ id: child.id, sessionID: context.sessionID, execution: tracking?.job })
+                .pipe(
+                  Effect.onInterrupt(() =>
+                    Effect.all(
+                      tracking
+                        ? [tracking.drain?.interrupt ?? Effect.void, jobs.cancel(child.id, tracking.job?.generation)]
+                        : [sessions.interrupt(child.id), jobs.cancel(child.id)],
+                      {
+                        discard: true,
+                      },
+                    ),
+                  ),
+                )
               if (result?.type === "backgrounded") {
-                yield* subagents.notify(recovery, result.info.started_at)
+                yield* subagents.notify(
+                  recovery,
+                  result.info.started_at,
+                  tracking?.job?.generation,
+                  result.info.notificationID,
+                )
                 return backgroundResult(child.id)
               }
               // Failure surfaces keep the sessionID visible so the model can continue the child.
@@ -264,8 +339,9 @@ export const Plugin = {
                 metadata: { sessionID: output.sessionID, status: output.status },
               })),
             ),
-        }),
-      )
+        })
+        SubagentJob.nativeExecutor(editor.get(name)!.execute)
+      })
       .pipe(Effect.orDie)
 
     yield* ctx.tool.hook("execute.before", (event) =>

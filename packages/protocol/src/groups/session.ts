@@ -401,6 +401,10 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           metadata: SessionInbox.UserPayload.fields.metadata,
           delivery: SessionInbox.Delivery.pipe(Schema.optional),
           resume: Schema.Boolean.pipe(Schema.optional),
+          request: Schema.Struct({
+            id: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
+            retry: Schema.Boolean.pipe(Schema.optional),
+          }).pipe(Schema.optional),
         }),
         success: Schema.Struct({ data: SessionInbox.User }),
         error: [ConflictError, InvalidRequestError, SessionNotFoundError],
@@ -410,7 +414,8 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           OpenApi.annotations({
             identifier: "session.prompt",
             summary: "Send message",
-            description: "Durably admit one session input and schedule agent-loop execution unless resume is false.",
+            description:
+              "Durably admit authenticated user input and schedule execution unless resume is false. Optional request binds a bounded strict identity to the exact original session/payload/delivery; identical retries reuse admission, conflicts or unknown retry=true return 409. Ownership is host-local, not JSON origin metadata; restart refuses retained identities.",
           }),
         ),
     )
@@ -421,16 +426,21 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           name: Schema.String,
           ...PromptInput.Prompt.fields,
           delivery: SessionInbox.Delivery.pipe(Schema.optional),
+          request: Schema.Struct({
+            id: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
+            retry: Schema.Boolean.pipe(Schema.optional),
+          }).pipe(Schema.optional),
         }),
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, CommandNotFoundError, CommandExecutionError],
+        error: [ConflictError, SessionNotFoundError, CommandNotFoundError, CommandExecutionError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(
           OpenApi.annotations({
             identifier: "session.command",
             summary: "Run command",
-            description: "Execute a slash command callback immediately.",
+            description:
+              "Execute an authenticated user command callback. Optional request binds a bounded strict identity before callback execution; identical retries reuse its result without repeated side effects, conflicts/unknown retries return 409. Expansion provenance requires the explicit one-use callback continuation; children remain internal. Restart refuses retained identities.",
           }),
         ),
     )

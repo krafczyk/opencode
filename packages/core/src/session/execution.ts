@@ -1,6 +1,7 @@
+/** Process-global native Session drain routing/lifecycle; exclusive UUID handles expose exact resource closure without advisory joins or successor cancellation. */
 export * as SessionExecution from "./execution.js"
 
-import { Cause, Context, Effect, Exit, Layer } from "effect"
+import { Cause, Context, Effect, Exit, Layer, Scope } from "effect"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { Job } from "../job.js"
@@ -21,6 +22,14 @@ export interface Interface {
   readonly isActive: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
   /** Starts execution while idle or joins the active execution. */
   readonly resume: (sessionID: SessionSchema.ID) => Effect.Effect<void, SessionRunner.RunError>
+  /** Native-only opt-in exclusive drain. Refuses active ownership with undefined. Exact handle spans one UUID busy period and successful resource closure, not advisory cancellation acknowledgement. Optional for durable-only embedders, which cannot issue tracked receipts. */
+  readonly startOwned?: (
+    sessionID: SessionSchema.ID,
+    decorate: (
+      drain: Effect.Effect<void, SessionRunner.RunError, Scope.Scope>,
+      generation: string,
+    ) => Effect.Effect<void, SessionRunner.RunError, Scope.Scope>,
+  ) => Effect.Effect<SessionRunCoordinator.Owned<SessionRunner.RunError> | undefined>
   /** Registers newly recorded work. Repeated wakeups may coalesce. */
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /**
@@ -109,6 +118,7 @@ export const layer = Layer.effect(
       })
     })
     const coordinator = yield* SessionRunCoordinator.make<SessionSchema.ID, SessionRunner.RunError, InterruptReason>({
+      ownedInterruptionReason: "user",
       started: (sessionID) =>
         reportLifecycle(
           sessionID,
@@ -169,6 +179,7 @@ export const layer = Layer.effect(
           return interrupted
         }),
       resume: coordinator.run,
+      startOwned: coordinator.startOwned,
       wake: coordinator.wake,
       awaitIdle: coordinator.awaitIdle,
     })

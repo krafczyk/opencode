@@ -1,3 +1,4 @@
+/** Location-scoped canonical tool registry, immutable request snapshots and native invocation/execution boundary. Authorization remains with each leaf. */
 export * as Tool from "./tool.js"
 export { CallID, Content, Error, FileContent, TextContent } from "@opencode/schema/tool"
 export type { Context, Metadata, Namespace, Options, Result } from "@opencode/schema/tool"
@@ -17,6 +18,7 @@ import { SessionSchema } from "./session/schema.js"
 import { State } from "./state.js"
 import { definition, effectiveName, execute, normalizedName, normalizeContent } from "./tool/runtime.js"
 import { Wildcard } from "./util/wildcard.js"
+import { ToolInvocation } from "./tool/invocation.js"
 
 export class RegistrationError extends Schema.TaggedError<RegistrationError>()("Tool.RegistrationError", {
   name: Schema.String,
@@ -51,6 +53,7 @@ export interface NormalizedResult extends Tool.Result {
 export interface Snapshot {
   readonly definitions: ReadonlyArray<ToolDefinition>
   readonly codeModeCatalog?: CodeModeCatalog.Inventory
+  /** Execute one captured native call with canonical Session/assistant/call identity and awaited progress. Returns normalized content/output, fails with Tool.Error or preserves native defects/interruption. Supplies an in-process invocation context to wrappers; JSON/tool input cannot supply that context. Hooks and leaf side effects use this same registry snapshot. */
   readonly execute: (input: {
     readonly sessionID: SessionSchema.ID
     readonly agent: Agent.ID
@@ -117,6 +120,7 @@ const layer = Layer.effect(
       context: Tool.Context,
     ) {
       const execution = yield* execute(tool, input, context).pipe(
+        Effect.provideService(ToolInvocation.Service, { name, context }),
         Effect.map((value) => ({ value })),
         Effect.catchTag("Tool.Error", (failure) => Effect.succeed({ failure })),
       )

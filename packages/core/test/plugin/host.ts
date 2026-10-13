@@ -28,6 +28,14 @@ export function host(overrides: Overrides = {}): Plugin.Context {
         },
       }),
     options: {},
+    mkchad: overrides.mkchad ?? {
+      environment: () => Effect.die("unused mkchad.environment"),
+      delivery: () => Effect.die("unused mkchad.delivery"),
+      trackSubagent: () => () => Effect.die("unused mkchad.trackSubagent"),
+      observeSubagent: () => Effect.die("unused mkchad.observeSubagent"),
+      reconcileSubagent: () => Effect.die("unused mkchad.reconcileSubagent"),
+      retireSubagent: () => Effect.die("unused mkchad.retireSubagent"),
+    },
     rpc:
       overrides.rpc ??
       Object.assign(

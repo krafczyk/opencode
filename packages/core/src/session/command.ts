@@ -1,3 +1,4 @@
+/** Resolve and invoke the Session's Location-owned command registry, with explicit optional host expansion context and native error propagation. */
 export * as SessionCommand from "./command.js"
 
 import type { PromptInput } from "@opencode/schema/prompt-input"
@@ -8,6 +9,7 @@ import { Command } from "../command.js"
 import { Instance } from "../instance/service.js"
 import { Plugin } from "../plugin/service.js"
 
+/** Execute the selected Location's callback, explicitly forwarding the host-local continuation. Errors propagate; no implicit authority is inherited. */
 export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   session: Session.Info
   command: string
@@ -16,6 +18,7 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   agents?: PromptInput.Prompt["agents"]
   skills?: PromptInput.Prompt["skills"]
   delivery?: SessionInbox.Delivery
+  submission?: Command.Invocation["submission"]
 }) {
   const instances = yield* Instance.Service
   const commands = yield* Plugin.awaitActivation.pipe(Effect.andThen(Command.Service), instances.provide(input.session))
@@ -30,6 +33,7 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
         skills: input.skills,
       },
       delivery: input.delivery ?? "steer",
+      submission: input.submission,
     },
   })
 })

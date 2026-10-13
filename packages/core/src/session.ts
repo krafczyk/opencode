@@ -1,3 +1,4 @@
+/** Global native Session API. Controlled user entries add host-local submission ownership; ordinary internal calls never confer direct origin. */
 export * as Session from "./session.js"
 export * from "./session/schema.js"
 
@@ -65,6 +66,8 @@ import { Job } from "./job.js"
 import type { Command } from "./command.js"
 import { SessionEnvironment } from "./session/environment.js"
 import { InstructionEntry } from "./session/instruction-entry.js"
+import { SessionSubmission } from "./session/submission.js"
+import type { DeliverySnapshot } from "@opencode/plugin/effect/mkchad"
 
 // get project -> project.locations
 //
@@ -89,7 +92,10 @@ type CreateBaseInput = {
   permissions?: Permission.Ruleset
 }
 type CreateInput = CreateBaseInput &
-  ({ location: Location.Ref; parentID?: never } | { parentID: SessionSchema.ID; location?: never })
+  (
+    | { location: Location.Ref; parentID?: never; childLocation?: never }
+    | { parentID: SessionSchema.ID; location?: never; childLocation?: Location.Ref }
+  )
 
 type CompactInput = Parameters<Session.Handle["compact"]>[0] & { sessionID: SessionSchema.ID }
 
@@ -116,19 +122,41 @@ export { DestinationNotFoundError, DestinationNotDirectoryError, DestinationUnav
 export { TurnRangeError }
 
 export interface Interface {
+  /**
+   * Host-controlled authenticated user-submission entry. Same native input and
+   * result as prompt, with server-owned origin; children remain internal. Optional
+   * request identity binds the original payload before reconciliation; conflicts,
+   * unknown retries and lost/restarted ownership fail with SubmissionConflict.
+   * Every submission captures the Session epoch before preparation and refuses a
+   * removed/recreated owner at final admission, even without request identity.
+   * JSON origin/generation fields never establish authority. May admit and wake.
+   */
+  readonly userPrompt: Interface["prompt"]
+  /** Host-controlled command entry with opt-in strict identity and one-use expansion fenced to the exact Session epoch and callback lifetime, including after preparation. Native callback errors propagate; identical retries never rerun callbacks. */
+  readonly userCommand: Interface["command"]
+  /** Read detached latest ordered native batch and retained direct-bearing batch/cursor for an existing Session. Their generations are distinct; fails NotFoundError, never wakes or reconstructs authority. */
+  readonly delivery: (sessionID: SessionSchema.ID) => Effect.Effect<DeliverySnapshot, NotFoundError>
   readonly list: (input?: ListInput) => Effect.Effect<{
     readonly data: SessionSchema.Info[]
   }>
+  /** Create/adopt a native Session. Parent children inherit placement, metadata and permissions unless explicitly overridden by this host input; optional host-only childLocation selects placement at creation without waking or moving work. Ordinary location remains exclusive with parentID. Projection shares admission ordering with deletion; observer notification runs interruptibly outside the lock. Returns projected Info; missing parent fails NotFoundError. childLocation is not a wire field. */
   readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError>
   readonly fork: (
     input: ForkInput,
   ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError>
   readonly get: (sessionID: SessionSchema.ID) => Effect.Effect<SessionSchema.Info, NotFoundError>
+  /**
+   * Read or replace an existing session's complete process-local environment
+   * snapshot. `variables` is a string map; omission reads without mutation.
+   * Returns the snapshot or undefined for native host-environment inheritance.
+   * Fails with NotFoundError for an unknown session. No wakeup or durable write.
+   */
   readonly environment: (input: {
     readonly sessionID: SessionSchema.ID
     readonly variables?: SessionEnvironment.Variables
   }) => Effect.Effect<SessionEnvironment.Variables | undefined, NotFoundError>
   readonly view: (input: { sessionID: SessionSchema.ID; idle: number }) => Effect.Effect<void, NotFoundError>
+  /** Interrupt/await native execution, remove children and commit deletion. Submission authority/cached replies invalidate in the serialized deletion boundary before interruptible observers run outside the lock. Unknown Session fails NotFoundError; interruption before deletion preserves ownership. */
   readonly remove: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   readonly messages: (
     input: SessionStore.MessagesInput,
@@ -183,14 +211,28 @@ export interface Interface {
     permissions: Permission.Ruleset
   }) => Effect.Effect<void, NotFoundError>
   readonly move: SessionMove.Interface["move"]
+  /**
+   * Admit internal native user input. Unowned matching IDs retain native first
+   * admission wins; optional request identity enables strict equivalence before
+   * reconciliation and fails with SubmissionConflict on conflict/unknown retry.
+   * Returns native admitted User, may wake unless resume=false, never grants direct
+   * provenance. Owned message IDs refuse unowned reuse after cancellation and
+   * reservations acquired during preparation, before reconciliation/revert/admission.
+   * Removed/recreated Session epochs fail with SubmissionConflict after preparation,
+   * independently of optional strict identity; same-epoch first admission wins.
+   */
   readonly prompt: (
-    input: Parameters<Session.Handle["prompt"]>[0] & { sessionID: SessionSchema.ID },
+    input: Parameters<Session.Handle["prompt"]>[0] & {
+      sessionID: SessionSchema.ID
+      request?: SessionSubmission.Request
+    },
   ) => ReturnType<Session.Handle["prompt"]>
   /** Generates text from current Session context without admitting input or mutating history. */
   readonly generate: (input: {
     sessionID: SessionSchema.ID
     prompt: string
   }) => Effect.Effect<string, NotFoundError | SessionGenerate.Error>
+  /** Execute an internal native command. Optional identity is strict but confers no direct-input authority. */
   readonly command: (input: {
     sessionID: SessionSchema.ID
     command: string
@@ -199,9 +241,14 @@ export interface Interface {
     agents?: PromptInput.Prompt["agents"]
     skills?: PromptInput.Prompt["skills"]
     delivery?: SessionInbox.Delivery
+    request?: SessionSubmission.Request
   }) => Effect.Effect<
     void,
-    NotFoundError | Command.NotFoundError | Command.ExecutionError | FileSystem.DirectoryNotFoundError
+    | NotFoundError
+    | Command.NotFoundError
+    | Command.ExecutionError
+    | FileSystem.DirectoryNotFoundError
+    | SessionSubmission.Conflict
   >
   readonly shell: (
     input: Parameters<Session.Handle["shell"]>[0] & { sessionID: SessionSchema.ID },
@@ -256,65 +303,170 @@ const layer = Layer.effect(
     const environments = yield* SessionEnvironment.Service
     const locations = yield* LocationServiceMap.Service
     const sessions = yield* Session.make()
+    const submissions = SessionSubmission.make(db)
+    const prompt = (input: Parameters<Interface["prompt"]>[0], entry: "server" | "internal") => {
+      const { request, ...payload } = structuredClone(input)
+      const original = structuredClone({ ...payload, delivery: payload.delivery ?? "steer" })
+      return submissions.run(
+        request,
+        original,
+        entry,
+        "prompt",
+        sessions.forSession(payload.sessionID).prompt(payload, {
+          origin: entry === "server" ? "direct" : "internal",
+          original,
+          requestID: request?.id,
+          strict: !!request,
+        }),
+      )
+    }
+    const command = (input: Parameters<Interface["command"]>[0], entry: "server" | "internal") => {
+      const { request, ...payload } = structuredClone(input)
+      const original = structuredClone({ ...payload, delivery: payload.delivery ?? "steer" })
+      return submissions.run(
+        request,
+        original,
+        entry,
+        "command",
+        Effect.gen(function* () {
+          const { session, epoch } = yield* SessionInbox.serialized(
+            payload.sessionID,
+            Effect.gen(function* () {
+              const session = yield* result.get(payload.sessionID)
+              return { session, epoch: submissions.read(payload.sessionID).epoch }
+            }),
+          )
+          let active = true
+          let used = false
+          const submission: Command.Invocation["submission"] =
+            entry === "server" && !session.parentID
+              ? {
+                  prompt: (expanded) =>
+                    Effect.suspend(() => {
+                      if (
+                        !active ||
+                        used ||
+                        !submissions.available(request?.id) ||
+                        epoch !== submissions.read(payload.sessionID).epoch ||
+                        expanded.sessionID !== payload.sessionID ||
+                        (expanded.delivery ?? payload.delivery ?? "steer") !== (payload.delivery ?? "steer")
+                      )
+                        return SessionSubmission.conflict()
+                      used = true
+                      return sessions
+                        .forSession(payload.sessionID)
+                        .prompt(
+                          { ...expanded, delivery: payload.delivery },
+                          {
+                            origin: "direct",
+                            original,
+                            requestID: request?.id,
+                            strict: !!request,
+                            epoch,
+                            active: () => active,
+                          },
+                        )
+                        .pipe(Effect.asVoid)
+                    }),
+                }
+              : undefined
+          return yield* SessionCommand.execute({ ...payload, session, submission }).pipe(
+            Effect.provideService(Instance.Service, instances),
+            Effect.ensuring(
+              Effect.sync(() => {
+                active = false
+              }),
+            ),
+          )
+        }),
+      )
+    }
     const isDurableSessionEvent = Schema.is(SessionEvent.Durable)
 
     const result = Service.of({
+      userPrompt: (input) => prompt(input, "server"),
+      userCommand: (input) => command(input, "server"),
+      delivery: (sessionID) =>
+        SessionInbox.serialized(
+          sessionID,
+          sessions
+            .forSession(sessionID)
+            .get()
+            .pipe(Effect.map(() => submissions.read(sessionID))),
+        ),
       create: Effect.fn("Session.create")(function* (input) {
         const sessionID = input.id ?? SessionSchema.ID.create()
         const recorded = yield* store.get(sessionID)
         if (recorded) return recorded
         const parent = input.parentID ? yield* store.get(input.parentID) : undefined
         if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
-        const location = parent?.location ?? input.location
+        const location = input.childLocation ?? parent?.location ?? input.location
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
         const project = yield* projects.resolve(location.directory)
-        const projected = yield* bus
-          .publish(
-            SessionEvent.Created,
-            {
-              sessionID,
-              slug: Slug.create(),
-              version: app.version,
-              projectID: project.id,
-              parentID: input.parentID,
-              location,
-              subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
-              title: input.title,
-              agent: input.agent,
-              // Children inherit metadata and permissions the way they inherit
-              // location, so host policies that read them treat the family uniformly.
-              metadata: input.metadata ?? parent?.metadata,
-              permissions: input.permissions ?? parent?.permissions,
-              model: input.model
-                ? {
-                    id: Model.ID.make(input.model.id),
-                    providerID: input.model.providerID,
-                    variant: input.model.variant,
-                  }
-                : undefined,
-            },
-            { location },
-          )
-          .pipe(
-            Effect.as({ type: "created" } as const),
-            Effect.catchDefect((defect) => {
-              if (!(defect instanceof SessionProjector.SessionAlreadyProjected)) {
-                return Effect.die(defect)
-              }
-              // Concurrent creation lost the projection race. The existing Session identity wins.
-              return store
-                .get(sessionID)
-                .pipe(
-                  Effect.flatMap((session) =>
-                    session ? Effect.succeed({ type: "existing", session } as const) : Effect.die(defect),
+        let notification = Effect.void
+        const created = yield* SessionInbox.serialized(
+          sessionID,
+          Effect.gen(function* () {
+            const current = yield* store.get(sessionID)
+            if (current) return current
+            const projected = yield* bus
+              .publish(
+                SessionEvent.Created,
+                {
+                  sessionID,
+                  slug: Slug.create(),
+                  version: app.version,
+                  projectID: project.id,
+                  parentID: input.parentID,
+                  location,
+                  subpath: RelativePath.make(
+                    path.relative(project.directory, location.directory).replaceAll("\\", "/"),
                   ),
-                )
-            }),
-          )
-        if (projected.type === "existing") return projected.session
-        // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
-        return yield* result.get(sessionID).pipe(Effect.orDie)
+                  title: input.title,
+                  agent: input.agent,
+                  // Children inherit metadata and permissions the way they inherit
+                  // location, so host policies that read them treat the family uniformly.
+                  metadata: input.metadata ?? parent?.metadata,
+                  permissions: input.permissions ?? parent?.permissions,
+                  model: input.model
+                    ? {
+                        id: Model.ID.make(input.model.id),
+                        providerID: input.model.providerID,
+                        variant: input.model.variant,
+                      }
+                    : undefined,
+                },
+                {
+                  location,
+                  deferNotification: (effect) => {
+                    notification = effect
+                  },
+                },
+              )
+              .pipe(
+                Effect.as({ type: "created" } as const),
+                Effect.catchDefect((defect) => {
+                  if (!(defect instanceof SessionProjector.SessionAlreadyProjected)) {
+                    return Effect.die(defect)
+                  }
+                  // Concurrent creation lost the projection race. The existing Session identity wins.
+                  return store
+                    .get(sessionID)
+                    .pipe(
+                      Effect.flatMap((session) =>
+                        session ? Effect.succeed({ type: "existing", session } as const) : Effect.die(defect),
+                      ),
+                    )
+                }),
+              )
+            if (projected.type === "existing") return projected.session
+            // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
+            return yield* result.get(sessionID).pipe(Effect.orDie)
+          }).pipe(Effect.uninterruptible),
+        )
+        yield* notification
+        return created
       }),
       fork: Effect.fn("Session.fork")(function* (input) {
         const parent = yield* result.get(input.sessionID)
@@ -372,8 +524,24 @@ const layer = Layer.effect(
         const children = yield* result.list({ parentID: sessionID })
         yield* Effect.forEach(children.data, (child) => result.remove(child.id), { concurrency: 1, discard: true })
         yield* environments.clear(sessionID)
-        yield* bus.publish(SessionEvent.Deleted, { sessionID })
-        yield* bus.remove(sessionID)
+        let notification = Effect.void
+        yield* SessionInbox.serialized(
+          sessionID,
+          Effect.gen(function* () {
+            yield* bus.publish(
+              SessionEvent.Deleted,
+              { sessionID },
+              {
+                deferNotification: (effect) => {
+                  notification = effect
+                },
+              },
+            )
+            submissions.removed(sessionID)
+            yield* bus.remove(sessionID)
+          }).pipe(Effect.uninterruptible),
+        )
+        yield* notification
       }),
       list: Effect.fn("Session.list")(function* (input) {
         return { data: yield* store.list(input) }
@@ -413,7 +581,7 @@ const layer = Layer.effect(
               Bus.isSynced(item) || isDurableSessionEvent(item),
           ),
         ),
-      prompt: (input) => sessions.forSession(input.sessionID).prompt(input),
+      prompt: (input) => prompt(input, "internal"),
       generate: Effect.fn("Session.generate")(function* (input) {
         const session = yield* result.get(input.sessionID)
         return yield* SessionGenerate.generate({ session, prompt: input.prompt }).pipe(
@@ -422,12 +590,7 @@ const layer = Layer.effect(
           Effect.provideService(LLMClient.Service, llm),
         )
       }),
-      command: Effect.fn("Session.command")(function* (input) {
-        const session = yield* result.get(input.sessionID)
-        return yield* SessionCommand.execute({ ...input, session }).pipe(
-          Effect.provideService(Instance.Service, instances),
-        )
-      }),
+      command: (input) => command(input, "internal"),
       shell: (input) => sessions.forSession(input.sessionID).shell(input),
       skill: (input) => sessions.forSession(input.sessionID).skill(input),
       switchAgent: (input) => sessions.forSession(input.sessionID).switchAgent(input),

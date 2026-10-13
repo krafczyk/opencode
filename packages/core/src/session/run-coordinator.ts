@@ -1,7 +1,19 @@
+/** Process-local per-key busy-period owner, coalesced wakeups and exclusive UUID resource lifetime. No durable or clustered ownership is inferred. */
 export * as SessionRunCoordinator from "./run-coordinator.js"
 
 import { Deferred, Effect, Exit, Fiber, FiberSet, Scope } from "effect"
 import type { Promotable } from "./inbox.js"
+import { randomUUID } from "node:crypto"
+import { NativeResources } from "./native-resources.js"
+
+/** Exact busy-period handle. Completion preserves the native Exit; resources observes the actual resource-scope closure, failing with its native Cause when closure fails. Only success proves closure; neither read starts successors. */
+export interface Owned<E> {
+  readonly generation: string
+  readonly completion: Effect.Effect<void, E>
+  readonly resources: Effect.Effect<void>
+  /** Accept interruption only if this exact execution is still owned. Never interrupts a same-key successor. */
+  readonly interrupt: Effect.Effect<boolean>
+}
 
 /** Serializes execution for each key while allowing different keys to run concurrently. */
 export interface Coordinator<Key, E, Reason = never> {
@@ -9,9 +21,14 @@ export interface Coordinator<Key, E, Reason = never> {
   readonly active: Effect.Effect<ReadonlySet<Key>>
   /** Checks ownership for one key, including cleanup and terminal settlement. */
   readonly isActive: (key: Key) => Effect.Effect<boolean>
-  /** Starts an execution while idle, or joins the active execution and returns its exit. */
+  /** Starts an execution while idle, or joins the active execution and returns its exit. Inherited native attempt ownership retains descendant resource/lifecycle gates and joins a stopping execution's exact Exit without an implicit successor; stopped attempts are interrupted before work. Ambiguous ownership cannot grant an attempt receipt. */
   readonly run: (key: Key) => Effect.Effect<void, E>
-  /** Rings the doorbell: an idle key starts an execution; an active one drains again before settling. */
+  /** Start an exclusive busy period or refuse active ownership with undefined. The caller's drain decorator runs under its own resource Scope. */
+  readonly startOwned: (
+    key: Key,
+    decorate?: (drain: Effect.Effect<void, E, Scope.Scope>, generation: string) => Effect.Effect<void, E, Scope.Scope>,
+  ) => Effect.Effect<Owned<E> | undefined>
+  /** Rings the doorbell: an idle key starts an execution; an active one drains again before settling. Inherited native attempt ownership follows notification-triggered descendants. Failed/interrupted attempts cannot automatically wake continuations; ordinary/new external wakes retain native semantics. */
   readonly wake: (key: Key, scope?: Promotable) => Effect.Effect<void>
   /**
    * Stops the active execution and clears its doorbell. No-op when idle. Resolves once the
@@ -38,10 +55,14 @@ export interface Coordinator<Key, E, Reason = never> {
  * with this execution's exit.
  */
 type Execution<E, Reason> = {
+  readonly generation: string
+  readonly resources: Deferred.Deferred<void>
   readonly done: Deferred.Deferred<void, E>
+  readonly nativeOwner?: NativeResources.Owner
   owner?: Fiber.Fiber<void>
   scope: Promotable
   pendingWake?: Promotable
+  pendingOwner?: NativeResources.Owner
   stopping: boolean
   interruptionReason?: Reason
 }
@@ -56,9 +77,21 @@ type Execution<E, Reason> = {
  *      idle, waiters get exit          successor execution,
  *                                      waiters get this exit
  * ```
+ * `options` supplies the native drain/lifecycle callbacks and optional explicit
+ * owned-interruption reason. Returns a process-local coordinator requiring the
+ * owner's Scope. Each busy period gets a UUID and its own resource Scope; finalizer
+ * closure precedes lifecycle settlement and waiter release. Drain failures retain
+ * their Exit; failed resource closure fails the resource-completion gate rather
+ * than granting settlement or stranding an observer indefinitely. The tracked root
+ * waits its native resource gates before checking the doorbell; inherited descendant
+ * execution/resource gates are retained by that same attempt without another executor.
+ * Different keys run concurrently; same-key work is serialized/coalesced. No
+ * durable ownership or process-restart receipt is created.
  */
 export const make = <Key, E, Reason = never>(options: {
-  readonly drain: (key: Key, force: boolean, scope: Promotable) => Effect.Effect<void, E>
+  /** Reason attached to explicit exact-handle cancellation; Scope shutdown still retains its ordinary implicit reason. */
+  readonly ownedInterruptionReason?: Reason
+  readonly drain: (key: Key, force: boolean, scope: Promotable) => Effect.Effect<void, E, Scope.Scope>
   /** Runs once when a process-local busy period begins, before its first drain. */
   readonly started?: (key: Key) => Effect.Effect<void>
   /**
@@ -71,33 +104,74 @@ export const make = <Key, E, Reason = never>(options: {
     const executions = new Map<Key, Execution<E, Reason>>()
     const fork = yield* FiberSet.makeRuntime<never, void, never>()
 
-    const loop = (key: Key, execution: Execution<E, Reason>, force: boolean): Effect.Effect<void, E> =>
+    const loop = (key: Key, execution: Execution<E, Reason>, force: boolean): Effect.Effect<void, E, Scope.Scope> =>
       Effect.suspend(() => options.drain(key, force, execution.scope)).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            const owner = yield* Effect.serviceOption(NativeResources.Service)
+            if (owner._tag === "Some" && owner.value.generation === execution.generation) yield* owner.value.await
+          }),
+        ),
         Effect.andThen(
           Effect.suspend(() => {
             if (execution.stopping || execution.pendingWake === undefined) return Effect.void
             execution.scope = execution.pendingWake
             execution.pendingWake = undefined
+            execution.pendingOwner = undefined
             // Trampoline so drains that complete synchronously cannot grow the stack.
             return Effect.yieldNow.pipe(Effect.andThen(loop(key, execution, false)))
           }),
         ),
       )
 
-    const start = (key: Key, force: boolean, scope: Promotable) => {
+    const start = (
+      key: Key,
+      force: boolean,
+      scope: Promotable,
+      decorate?: Parameters<Coordinator<Key, E, Reason>["startOwned"]>[1],
+      nativeOwner?: NativeResources.Owner,
+    ) => {
       const execution: Execution<E, Reason> = {
+        generation: randomUUID(),
+        resources: Deferred.makeUnsafe<void>(),
         done: Deferred.makeUnsafe<void, E>(),
         scope,
         stopping: false,
+        nativeOwner,
       }
+      if (nativeOwner)
+        nativeOwner.retain(
+          Deferred.await(execution.resources).pipe(
+            Effect.andThen(Deferred.await(execution.done).pipe(Effect.ignoreCause)),
+          ),
+        )
       executions.set(key, execution)
       // The leading yield lets `owner` be assigned before the drain can settle, and keeps
       // failing self-waking executions from growing the stack across successor starts.
       // Drains start one tick after wake; callers observe progress through events or run.
+      let resources: Scope.Closeable | undefined
       execution.owner = fork(
         Effect.yieldNow.pipe(
           Effect.andThen(Effect.uninterruptible(options.started?.(key) ?? Effect.void)),
-          Effect.andThen(loop(key, execution, force)),
+          Effect.andThen(
+            Effect.gen(function* () {
+              const resourceScope = yield* Scope.make()
+              resources = resourceScope
+              const drain = loop(key, execution, force)
+              const owned = decorate ? decorate(drain, execution.generation) : drain
+              yield* (
+                nativeOwner ? owned.pipe(Effect.provideService(NativeResources.Service, nativeOwner)) : owned
+              ).pipe(Effect.provideService(Scope.Scope, resourceScope))
+            }),
+          ),
+          Effect.onExit((exit) =>
+            // Cancellation can beat the initial yield, before any drain resources exist.
+            Effect.gen(function* () {
+              const closed = yield* (resources ? Scope.close(resources, exit) : Effect.void).pipe(Effect.exit)
+              yield* Deferred.done(execution.resources, closed)
+              return yield* closed
+            }).pipe(Effect.uninterruptible),
+          ),
           Effect.onExit((exit) =>
             Effect.sync(() => {
               execution.owner = undefined
@@ -114,34 +188,57 @@ export const make = <Key, E, Reason = never>(options: {
     // A doorbell that survives the execution loop (rung after the loop decided to end, or
     // during failure or interruption cleanup) starts a fresh execution for the remaining work.
     const settle = (key: Key, execution: Execution<E, Reason>, exit: Exit.Exit<void, E>) => {
-      if (execution.pendingWake) start(key, false, execution.pendingWake)
-      else executions.delete(key)
+      if (execution.pendingWake && !execution.pendingOwner?.stopped()) {
+        start(key, false, execution.pendingWake, undefined, execution.pendingOwner)
+      } else executions.delete(key)
       Deferred.doneUnsafe(execution.done, exit)
     }
 
     const isActive = (key: Key) => Effect.sync(() => executions.has(key))
 
     const run = (key: Key): Effect.Effect<void, E> =>
-      Effect.suspend(() => {
+      Effect.gen(function* () {
+        const owner = yield* Effect.serviceOption(NativeResources.Service)
+        if (owner._tag === "Some" && owner.value.stopped()) return yield* Effect.interrupt
         const execution = executions.get(key)
         if (execution !== undefined) {
-          // A stopping execution refuses joiners: wait out its cleanup, then run fresh.
-          if (execution.stopping)
-            return Deferred.await(execution.done).pipe(Effect.ignoreCause, Effect.andThen(run(key)))
-          return Deferred.await(execution.done)
+          if (
+            owner._tag === "Some" &&
+            owner.value.generation !== execution.generation &&
+            owner.value !== execution.nativeOwner
+          )
+            owner.value.retain(Effect.die("Native execution ownership could not be established"))
+          // Ordinary run requests wait out a stopping execution and run fresh;
+          // inherited attempts must not turn that interruption into another drain.
+          if (execution.stopping && owner._tag === "None")
+            return yield* Deferred.await(execution.done).pipe(Effect.ignoreCause, Effect.andThen(run(key)))
+          return yield* Deferred.await(execution.done)
         }
-        return Deferred.await(start(key, true, "input").done)
+        return yield* Deferred.await(
+          start(key, true, "input", undefined, owner._tag === "Some" ? owner.value : undefined).done,
+        )
       })
 
     const wake = (key: Key, scope: Promotable = "input") =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        const owner = yield* Effect.serviceOption(NativeResources.Service)
+        if (owner._tag === "Some" && owner.value.stopped()) return
         const execution = executions.get(key)
         if (execution !== undefined) {
+          if (
+            owner._tag === "Some" &&
+            owner.value.generation !== execution.generation &&
+            owner.value !== execution.nativeOwner
+          )
+            owner.value.retain(Effect.die("Native execution ownership could not be established"))
           // Coalesced wakes keep the widest scope: "input" subsumes "steer".
+          const inherited = owner._tag === "Some" ? owner.value : undefined
+          execution.pendingOwner =
+            execution.pendingWake === undefined || execution.pendingOwner === inherited ? inherited : undefined
           execution.pendingWake = execution.pendingWake === "input" ? "input" : scope
           return
         }
-        start(key, false, scope)
+        start(key, false, scope, undefined, owner._tag === "Some" ? owner.value : undefined)
       })
 
     const interrupt = (key: Key, reason?: Reason): Effect.Effect<boolean> =>
@@ -153,12 +250,14 @@ export const make = <Key, E, Reason = never>(options: {
           // terminal outcome is already decided, so no reason attaches — but the interrupt
           // still claims the recorded wakes so settle does not start a dead-intent successor.
           execution.pendingWake = undefined
+          execution.pendingOwner = undefined
           return false
         }
         execution.stopping = true
         // Wakes recorded so far belong to the interrupted intent; the interrupt claims them.
         // Wakes arriving during cleanup are new admissions and restart normally at settle.
         execution.pendingWake = undefined
+        execution.pendingOwner = undefined
         execution.interruptionReason = reason
         // Fire and forget: nobody benefits from waiting out cleanup here, and callers like
         // the interrupt endpoint must acknowledge immediately even when finalizers are slow.
@@ -179,6 +278,21 @@ export const make = <Key, E, Reason = never>(options: {
       active: Effect.sync(() => new Set(executions.keys())),
       isActive,
       run,
+      startOwned: (key, decorate) =>
+        Effect.sync(() => {
+          if (executions.has(key)) return undefined
+          const execution = start(key, true, "input", decorate)
+          return {
+            generation: execution.generation,
+            completion: Deferred.await(execution.done),
+            resources: Deferred.await(execution.resources),
+            interrupt: Effect.suspend(() =>
+              executions.get(key) === execution
+                ? interrupt(key, options.ownedInterruptionReason)
+                : Effect.succeed(false),
+            ),
+          }
+        }),
       wake,
       interrupt: (key, reason, options) =>
         Effect.suspend(() => {

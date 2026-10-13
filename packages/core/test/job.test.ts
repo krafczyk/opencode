@@ -4,13 +4,46 @@ import { KV } from "@opencode/core/kv"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Integration } from "@opencode/core/integration"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Cause, Deferred, Effect, Exit, Fiber, Scope } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Scheduler, Scope } from "effect"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(AppNodeBuilder.build(LayerNode.group([Job.node, KV.node])))
 
 describe("Job", () => {
+  it.live("characterizes visible cancellation before execution finalizers settle", () =>
+    Effect.gen(function* () {
+      const jobs = yield* Job.Service
+      const entered = yield* Deferred.make<void>()
+      const finalizing = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const finalized = yield* Deferred.make<void>()
+      const finish = yield* Deferred.make<void>()
+      const job = yield* jobs.start({
+        id: "job_resource_cancelled",
+        type: "subagent",
+        run: Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.as("done"),
+          Effect.ensuring(
+            Deferred.succeed(finalizing, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(Deferred.succeed(finalized, undefined)),
+            ),
+          ),
+        ),
+      })
+      yield* Deferred.await(entered)
+      const cancelling = yield* jobs.cancel(job.id).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* Deferred.await(finalizing)
+      expect((yield* jobs.wait({ id: job.id })).info?.status).toBe("cancelled")
+      expect(yield* Deferred.isDone(finalized)).toBe(false)
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(cancelling)
+      yield* Deferred.await(finalized)
+    }),
+  )
+
   it.live("tracks process-local work through explicit observation", () =>
     Effect.gen(function* () {
       const jobs = yield* Job.Service
@@ -155,6 +188,148 @@ describe("Job", () => {
       expect(yield* Deferred.isDone(finalized)).toBe(true)
     }),
   )
+
+  for (const tracked of [false, true]) {
+    it.live(`unregisters only interrupted same-generation ${tracked ? "execution-pinned" : "ordinary"} waiters`, () =>
+      Effect.gen(function* () {
+        const jobs = yield* Job.Service
+        const sessionID = SessionSchema.ID.make("ses_waiter_shared")
+        const other = SessionSchema.ID.make("ses_waiter_abandoned")
+        const input = { id: "job_waiter_shared", type: "test", run: Effect.never }
+        const job = tracked ? yield* jobs.startTracked(input) : { info: yield* jobs.start(input) }
+        const execution = "execution" in job ? job.execution : undefined
+        expect(yield* jobs.block({ id: "missing-job", sessionID })).toBeUndefined()
+        if (execution) {
+          expect(
+            yield* jobs.block({ id: job.info.id, sessionID: other, execution: { ...execution, id: "wrong" } }),
+          ).toBeUndefined()
+          expect(
+            yield* jobs.block({ id: job.info.id, sessionID: other, execution: { ...execution, generation: "wrong" } }),
+          ).toBeUndefined()
+        }
+        const first = yield* jobs
+          .block({ id: job.info.id, sessionID, execution })
+          .pipe(Effect.forkScoped({ startImmediately: true }))
+        const second = yield* jobs
+          .block({ id: job.info.id, sessionID, execution })
+          .pipe(Effect.forkScoped({ startImmediately: true }))
+        const abandoned = yield* jobs
+          .block({ id: job.info.id, sessionID: other, execution })
+          .pipe(Effect.forkScoped({ startImmediately: true }))
+        yield* Fiber.interrupt(first).pipe(Effect.timeout("2 seconds"))
+        yield* Fiber.interrupt(abandoned).pipe(Effect.timeout("2 seconds"))
+        expect(yield* jobs.backgroundAll({ sessionID: other })).toEqual([])
+        expect(yield* jobs.get(job.info.id)).toMatchObject({ status: "running" })
+        expect(yield* jobs.backgroundAll({ sessionID })).toMatchObject([{ id: job.info.id, status: "running" }])
+        expect(yield* Fiber.join(second).pipe(Effect.timeout("2 seconds"))).toMatchObject({ type: "backgrounded" })
+        yield* jobs.cancel(job.info.id)
+      }),
+    )
+
+    for (const interrupted of [false, true]) {
+      it.live(
+        `preserves a same-ID successor's blocker after delayed ${tracked ? "execution-pinned" : "ordinary"} waiter cleanup (${interrupted ? "interrupted" : "finished"})`,
+        () =>
+          Effect.gen(function* () {
+            const jobs = yield* Job.Service
+            const sessionID = SessionSchema.ID.make("ses_waiter_successor")
+            const entered = yield* Deferred.make<void>()
+            const closing = yield* Deferred.make<void>()
+            const release = yield* Deferred.make<void>()
+            const finalized = yield* Deferred.make<void>()
+            const tasks: (() => void)[] = []
+            let held = false
+            const dispatcher: Scheduler.SchedulerDispatcher = {
+              scheduleTask: (task) => tasks.push(task),
+              flush: () => {
+                while (tasks.length > 0) tasks.shift()!()
+              },
+            }
+            const scheduler: Scheduler.Scheduler = {
+              executionMode: "async",
+              shouldYield: () => held,
+              makeDispatcher: () => dispatcher,
+            }
+            const input = {
+              id: "job_waiter_successor",
+              type: "test",
+              run: Effect.gen(function* () {
+                yield* Effect.addFinalizer(() =>
+                  Deferred.succeed(closing, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                    Effect.andThen(Deferred.succeed(finalized, undefined)),
+                  ),
+                )
+                yield* Deferred.succeed(entered, undefined)
+                return yield* Effect.never
+              }),
+            }
+            const first = tracked ? yield* jobs.startTracked(input) : { info: yield* jobs.start(input) }
+            yield* Effect.gen(function* () {
+              yield* Deferred.await(entered).pipe(Effect.timeout("2 seconds"))
+              // Only the old block/race fibers use this dispatcher. Native Job owners
+              // keep their real scheduler while its terminal wakeup is held here.
+              const oldWait = yield* jobs
+                .block({ id: first.info.id, sessionID, execution: "execution" in first ? first.execution : undefined })
+                .pipe(
+                  Effect.forkScoped({ startImmediately: true }),
+                  Effect.provideService(Scheduler.Scheduler, scheduler),
+                )
+              yield* Effect.sync(() => dispatcher.flush())
+              held = true
+              const cancelling = yield* jobs.cancel(first.info.id).pipe(Effect.forkScoped({ startImmediately: true }))
+              yield* Deferred.await(closing).pipe(Effect.timeout("2 seconds"))
+              expect((yield* jobs.get(first.info.id))?.status).toBe("cancelled")
+              expect(yield* Deferred.isDone(finalized)).toBe(false)
+              expect(tasks.length).toBeGreaterThan(0)
+              const second = yield* jobs.startTracked({
+                id: first.info.id,
+                type: "replacement",
+                run: Effect.never,
+              })
+              const newWait = yield* jobs
+                .block({ id: second.info.id, sessionID, execution: second.execution })
+                .pipe(Effect.forkScoped({ startImmediately: true }))
+              const abandoning = interrupted
+                ? yield* Fiber.interrupt(oldWait).pipe(Effect.forkScoped({ startImmediately: true }))
+                : undefined
+              held = false
+              yield* Effect.sync(() => dispatcher.flush())
+              const oldResult = yield* Fiber.await(oldWait).pipe(Effect.timeout("2 seconds"))
+              if (abandoning) yield* Fiber.join(abandoning).pipe(Effect.timeout("2 seconds"))
+              expect(Exit.isFailure(oldResult)).toBe(interrupted)
+              if (Exit.isSuccess(oldResult))
+                expect(oldResult.value).toMatchObject({ type: "finished", info: { status: "cancelled", type: "test" } })
+              if (Exit.isFailure(oldResult)) expect(Cause.hasInterruptsOnly(oldResult.cause)).toBe(true)
+              expect(yield* jobs.get(second.info.id)).toMatchObject({ type: "replacement", status: "running" })
+              expect(yield* jobs.backgroundAll({ sessionID })).toMatchObject([
+                { id: second.info.id, type: "replacement", status: "running" },
+              ])
+              expect(yield* Fiber.join(newWait).pipe(Effect.timeout("2 seconds"))).toMatchObject({
+                type: "backgrounded",
+                info: { id: second.info.id, type: "replacement", status: "running" },
+              })
+              expect(yield* Deferred.isDone(finalized)).toBe(false)
+              yield* Deferred.succeed(release, undefined)
+              yield* Fiber.join(cancelling).pipe(Effect.timeout("2 seconds"))
+              expect(yield* Deferred.isDone(finalized)).toBe(true)
+              yield* jobs.cancel(second.info.id, second.execution.generation)
+            }).pipe(
+              Effect.ensuring(
+                Deferred.succeed(release, undefined).pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      held = false
+                      dispatcher.flush()
+                    }),
+                  ),
+                ),
+              ),
+            )
+          }),
+      )
+    }
+  }
 
   it.live("returns finished from a blocking wait when completion wins", () =>
     Effect.gen(function* () {

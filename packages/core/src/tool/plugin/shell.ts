@@ -1,3 +1,4 @@
+/** Native permission-owning shell leaf and Job/notification handoff; inherited attempt ownership retains notification completion alongside actual Shell/Job closure. */
 export * as ShellTool from "./shell.js"
 
 import { ToolFailure } from "@opencode/ai"
@@ -6,6 +7,7 @@ import type { SessionHooks } from "@opencode/plugin/effect/session"
 import type { ShellCreateBefore } from "@opencode/plugin/effect/shell"
 import type { Tool } from "@opencode/schema/tool"
 import { Deferred, Effect, Schema, Scope } from "effect"
+import { NativeResources } from "../../session/native-resources.js"
 import { Config } from "../../config.js"
 import { Environment } from "../../environment/index.js"
 import { Job } from "../../job.js"
@@ -100,6 +102,7 @@ const backgroundResult = (shellID: string, file: string) => ({
   status: "running" as const,
 })
 
+/** Register the native shell tool and Session description hooks in the supplied plugin Context. Leaves retain native authorization, background behavior, interruption and error transport; tracked notifications carry their native attempt owner until admission/acknowledgement completes. */
 export const Plugin = {
   id: "opencode.tool.shell",
   effect: Effect.fn("ShellTool.Plugin")(function* (ctx: Context) {
@@ -185,7 +188,16 @@ export const Plugin = {
         })
         if (info.notificationID) yield* jobs.completeBackground(info.notificationID)
       },
-      Effect.forkIn(scope, { startImmediately: true }),
+      (effect) =>
+        Effect.gen(function* () {
+          const owner = yield* Effect.serviceOption(NativeResources.Service)
+          const closed = yield* Deferred.make<void, Session.NotFoundError | Session.SyntheticConflictError>()
+          if (owner._tag === "Some") owner.value.retain(Deferred.await(closed).pipe(Effect.orDie))
+          yield* effect.pipe(
+            Effect.onExit((exit) => Deferred.done(closed, exit)),
+            Effect.forkIn(scope, { startImmediately: true }),
+          )
+        }),
     )
 
     yield* ctx.tool

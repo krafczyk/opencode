@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test"
+import path from "path"
 import { Effect } from "effect"
 import { ShellParse } from "../../src/shell/parse.js"
 import { ShellScan } from "../../src/shell/scan.js"
+import { tmpdir } from "../fixture/tmpdir"
 
 const fixtures = [
   ["if true; then VALUE=$(scan_probe); fi", ["true", "scan_probe"]],
@@ -95,14 +97,18 @@ describe("ordinary Bash and Zsh syntax", () => {
         !executable ||
           (shell === "zsh" && (source.includes('$"') || source.startsWith("{fd}") || source.includes("$["))) ||
           (shell === "bash" && source.includes("@(")),
-      )(`${shell} accepts the source grammar: ${source}`, () => {
-        const result = Bun.spawnSync([
-          executable ?? shell,
-          ...(shell === "bash" ? ["--noprofile", "--norc"] : ["-f"]),
-          "-n",
-          "-c",
-          source + "\n:",
-        ])
+      )(`${shell} accepts the source grammar: ${source}`, async () => {
+        await using tmp = await tmpdir()
+        const result = Bun.spawnSync(
+          [
+            executable ?? shell,
+            ...(shell === "bash" ? ["--noprofile", "--norc"] : ["-f"]),
+            "-n",
+            "-c",
+            source + "\n:",
+          ],
+          { env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TMPDIR: tmp.path, TMPPREFIX: path.join(tmp.path, "zsh") } },
+        )
         expect(result.stderr.toString()).toBe("")
         // Zsh negates the skipped command's status even under NOEXEC.
         expect(result.exitCode).toBe(shell === "zsh" && source.startsWith("! ") ? 1 : 0)
@@ -123,7 +129,9 @@ describe("ordinary Bash and Zsh syntax", () => {
         "printf '%s' `printf \\`scan_probe\\``",
         'array=(one "$(scan_probe)"); :',
         "(( value = $(scan_probe) + 1 )); :",
-      ])(`${shell} runs only the explicitly found probes: %s`, (source) => {
+      ])(`${shell} runs only the explicitly found probes: %s`, async (source) => {
+      await using tmp = await tmpdir()
+      // Zsh's temporary-file prefix is independent of TMPDIR.
       const execution = Bun.spawnSync(
         [
           executable ?? shell,
@@ -131,7 +139,7 @@ describe("ordinary Bash and Zsh syntax", () => {
           "-c",
           `scan_probe() { printf 'scan_probe\\n' >&2; printf 1; }; scan_ignored() { printf 'unexpected\\n' >&2; }; ${source}`,
         ],
-        { env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } },
+        { env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TMPDIR: tmp.path, TMPPREFIX: path.join(tmp.path, "zsh") } },
       )
       expect(execution.exitCode).toBe(0)
       expect(execution.stderr.toString()).toBe("scan_probe\n")
@@ -252,10 +260,11 @@ describe("Bash shared heredoc delimiter grammar", () => {
       "(cat <<$'E\\x4fF'\n$(scan_probe)\nEOF\nprintf done)",
       '(cat <<-"E\\OF"\n\t$(scan_probe)\n\tE\\OF\nprintf done)',
       "(cat <<EO\\\nF\n$(scan_probe)\nEOF\nprintf done)",
-    ])("real Bash agrees with delimiter quoting: %s", (source) => {
+    ])("real Bash agrees with delimiter quoting: %s", async (source) => {
+    await using tmp = await tmpdir()
     const execution = Bun.spawnSync(
       [bash!, "--noprofile", "--norc", "-c", `scan_probe() { printf 'executed\\n' >&2; }; ${source}`],
-      { env: { PATH: "/usr/bin:/bin", LC_ALL: "C" } },
+      { env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TMPDIR: tmp.path, TMPPREFIX: path.join(tmp.path, "zsh") } },
     )
     expect(execution.exitCode).toBe(0)
     expect(execution.stderr.toString()).toBe(source.includes("<<EO\\\nF") ? "executed\n" : "")

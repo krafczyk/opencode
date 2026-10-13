@@ -10,6 +10,7 @@ import type { EventDomain } from "./event.js"
 import type { IntegrationDomain } from "./integration.js"
 import type { MCPDomain } from "./mcp.js"
 import type { ModelDomain } from "./model.js"
+import type { MkChadDomain } from "./mkchad.js"
 import type { PermissionDomain } from "./permission.js"
 import type { ProviderDomain } from "./provider.js"
 import type { ReferenceDomain } from "./reference.js"
@@ -23,6 +24,7 @@ import type { VcsDomain } from "./vcs.js"
 import type { WebSearchDomain } from "./websearch.js"
 import type { WorktreeDomain } from "./worktree.js"
 
+/** Native Effect-plugin host domains, location and options supplied to setup. */
 export interface Context {
   readonly app: App
   readonly location: Location.Info
@@ -37,6 +39,8 @@ export interface Context {
   readonly integration: IntegrationDomain
   readonly mcp: MCPDomain
   readonly model: ModelDomain
+  /** Scoped, host-local MkChad operations; see MkChadDomain for failure and side effects. */
+  readonly mkchad: MkChadDomain
   readonly generate: GenerateApi<unknown>
   readonly permission: PermissionDomain
   readonly plugin: Pick<PluginApi<unknown>, "list">

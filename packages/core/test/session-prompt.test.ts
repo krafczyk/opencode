@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import type { FileSystem } from "@opencode/core/filesystem"
-import { DateTime, Effect, Fiber, Layer, LayerMap, Schema, Stream } from "effect"
+import { Context, DateTime, Effect, Fiber, Layer, LayerMap, Schema, Stream } from "effect"
 import path from "path"
 import { pathToFileURL } from "url"
 import { eq } from "drizzle-orm"
@@ -92,7 +92,14 @@ const locations = makeGlobalNode({
 })
 const it = testEffect(
   AppNodeBuilder.build(
-    LayerNode.group([Database.node, Bus.node, SessionProjector.node, SessionStore.node, Session.node]),
+    LayerNode.group([
+      Database.node,
+      Bus.node,
+      SessionProjector.node,
+      SessionStore.node,
+      Session.node,
+      LocationServiceMap.node,
+    ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
       SessionExecution.node.replace(execution),
@@ -170,6 +177,40 @@ const assistantRow = (id: SessionMessage.ID, seq: number) => {
 }
 
 describe("Session.prompt", () => {
+  it.effect("characterizes conflicting retries bypassing prompt hooks before and after batched delivery", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const sessions = yield* Session.Service
+      const instances = yield* LocationServiceMap.Service
+      const context = yield* instances.contextEffect((yield* sessions.get(sessionID)).location)
+      const hooks = Context.get(context, PluginHooks.Service)
+      const captured: SessionMessage.ID[] = []
+      yield* hooks.register("session", "prompt", (event) =>
+        Effect.sync(() => {
+          captured.push(event.messageID)
+        }),
+      )
+      const first = yield* sessions.prompt({ sessionID, text: "original", metadata: { carrier: "one" }, resume: false })
+      const second = yield* sessions.prompt({ sessionID, text: "second steer", resume: false })
+      const retry = {
+        sessionID,
+        id: first.id,
+        text: "conflict",
+        metadata: { carrier: "different" },
+        delivery: "queue" as const,
+        resume: false,
+      }
+      expect((yield* sessions.prompt(retry)).payload.text).toBe("original")
+      expect(captured).toEqual([first.id, second.id])
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      expect(yield* SessionInbox.promote(database.db, bus, sessionID, "steer")).toBe(2)
+      expect((yield* sessions.prompt(retry)).payload.metadata).toEqual({ carrier: "one" })
+      expect(captured).toEqual([first.id, second.id])
+      expect((yield* sessions.context(sessionID)).map((message) => message.id)).toEqual([first.id, second.id])
+    }),
+  )
+
   it.effect("exposes the execution registry", () =>
     Effect.gen(function* () {
       const session = yield* Session.Service

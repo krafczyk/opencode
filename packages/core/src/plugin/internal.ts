@@ -104,6 +104,7 @@ import { VcsGitPlugin } from "./vcs/git.js"
 import { VerbosityPlugin } from "./verbosity.js"
 import { WarmingPlugin } from "./warming.js"
 import { WellKnownPlugin } from "../wellknown/plugin.js"
+import { PromptReference } from "../session/prompt-reference.js"
 
 const services = [
   Agent.Service,
@@ -130,6 +131,7 @@ const services = [
   KV.Service,
   LLMClient.Service,
   Location.Service,
+  PromptReference.Service,
   ManagedPolicy.Service,
   ModelsDev.Service,
   Mcp.Service,
@@ -184,6 +186,7 @@ export const requirements = LayerNode.group([
   KV.node,
   llmClient,
   Location.node,
+  PromptReference.node,
   ManagedPolicy.node,
   ModelsDev.node,
   Mcp.node,

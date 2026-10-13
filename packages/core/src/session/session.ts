@@ -29,6 +29,7 @@ import { SessionShell } from "./shell.js"
 import { SessionSkill } from "./skill.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
+import { SessionSubmission } from "./submission.js"
 
 type PromptRequest = SessionPrompt.Input & {
   id?: SessionMessage.ID
@@ -38,6 +39,14 @@ type PromptRequest = SessionPrompt.Input & {
 /**
  * Build once in the host Scope: `const sessions = yield* Session.make()`.
  * Use `sessions.forSession(id)` for handles that share host services and reload current state.
+ * Returns native Session handles; prompt accepts an optional explicit host-local
+ * Admission context for controlled entries only. Ordinary calls are internal.
+ * Admission/projection errors propagate; removed epochs and expired command
+ * lifetimes fail before hooks or final admission, independently of strict IDs.
+ * Unowned prompts recheck strict message reservations after preparation and
+ * refuse before reconciliation, revert or admission side effects.
+ * Mutations publish native events and may wake execution. No authority is read
+ * from input metadata and no delivery authority is recovered from history.
  */
 export const make = Effect.fn("Session.make")(function* () {
   const bus = yield* Bus.Service
@@ -48,6 +57,7 @@ export const make = Effect.fn("Session.make")(function* () {
   const admission = yield* SessionInbox.Service
   const fs = yield* FSUtil.Service
   const scope = yield* Scope.Scope
+  const submissions = SessionSubmission.make(database.db)
 
   const get = Effect.fn("Session.get")(function* (sessionID: SessionSchema.ID) {
     const session = yield* store.get(sessionID)
@@ -128,7 +138,10 @@ export const make = Effect.fn("Session.make")(function* () {
     return yield* admission.list(sessionID)
   })
   const cancelInbox = Effect.fn("Session.cancelInbox")(
-    (sessionID: SessionSchema.ID, inboxID: SessionMessage.ID) => mutatePending(sessionID, inboxID, admission.cancel),
+    (sessionID: SessionSchema.ID, inboxID: SessionMessage.ID) =>
+      mutatePending(sessionID, inboxID, admission.cancel).pipe(
+        Effect.tap(() => Effect.sync(() => submissions.cancelled(inboxID))),
+      ),
     Effect.uninterruptible,
   )
   const steerInbox = Effect.fn("Session.steerInbox")(function* (
@@ -142,39 +155,85 @@ export const make = Effect.fn("Session.make")(function* () {
     (sessionID: SessionSchema.ID, inboxID: SessionMessage.ID) => mutatePending(sessionID, inboxID, admission.queue),
     Effect.uninterruptible,
   )
-  const prompt = Effect.fn("Session.prompt")((sessionID: SessionSchema.ID, input: PromptRequest) =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.gen(function* () {
-        const session = yield* get(sessionID)
+  /** Capture exact Session/epoch under serialization before hooks; recheck epoch, invocation lifetime and unowned message reservations at final admission. Strict identity remains optional; host context is never read from JSON. */
+  const prompt = Effect.fn("Session.prompt")(
+    (sessionID: SessionSchema.ID, input: PromptRequest, host?: SessionSubmission.Admission) =>
+      Effect.suspend(() => {
         const messageID = input.id ?? SessionMessage.ID.create()
-        const admitted = yield* Effect.gen(function* () {
-          const existing = yield* admission.reconcile({
-            id: messageID,
-            sessionID: session.id,
-            type: "user",
-            delivery: input.delivery ?? "steer",
-          })
-          if (existing) return existing
-          const item = yield* restore(
-            SessionPrompt.prepare({ session, messageID, input }).pipe(
-              Effect.provideService(Instance.Service, instances),
-              Effect.provideService(FSUtil.Service, fs),
-            ),
-          )
-          // Commit a staged revert only after preparation succeeds, before admitting new work.
-          if (session.revert) yield* SessionRevert.commit(bus, session)
-          return yield* admission.admit({
-            id: messageID,
-            sessionID: session.id,
-            item,
-          })
-        }).pipe(
-          Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
+        return Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const owner = yield* SessionInbox.serialized(
+              sessionID,
+              Effect.gen(function* () {
+                const session = yield* get(sessionID)
+                const epoch = submissions.read(sessionID).epoch
+                if ((host?.epoch !== undefined && host.epoch !== epoch) || host?.active?.() === false)
+                  return yield* SessionSubmission.conflict()
+                if (host?.strict && !submissions.available(host.requestID)) return yield* SessionSubmission.conflict()
+                yield* submissions.checkMessage(messageID)
+                const existing = yield* admission.reconcile({
+                  id: messageID,
+                  sessionID: session.id,
+                  type: "user",
+                  delivery: input.delivery ?? "steer",
+                })
+                if (existing) {
+                  if (host?.strict) return yield* SessionSubmission.conflict()
+                  if (input.resume !== false) yield* execution.wake(sessionID)
+                  return { session, epoch, existing }
+                }
+                yield* submissions.reserveMessage(messageID, host)
+                return { session, epoch, existing: undefined }
+              }),
+            )
+            const admitted =
+              owner.existing ??
+              (yield* Effect.gen(function* () {
+                const item = yield* restore(
+                  SessionPrompt.prepare({ session: owner.session, messageID, input }).pipe(
+                    Effect.provideService(Instance.Service, instances),
+                    Effect.provideService(FSUtil.Service, fs),
+                  ),
+                )
+                return yield* SessionInbox.serialized(
+                  sessionID,
+                  Effect.gen(function* () {
+                    if (owner.epoch !== submissions.read(sessionID).epoch || host?.active?.() === false)
+                      return yield* SessionSubmission.conflict()
+                    const session = yield* get(sessionID)
+                    if (host?.strict && !submissions.available(host.requestID))
+                      return yield* SessionSubmission.conflict()
+                    if (!host?.strict) yield* submissions.checkMessage(messageID)
+                    const existing = yield* admission.reconcile({
+                      id: messageID,
+                      sessionID,
+                      type: "user",
+                      delivery: input.delivery ?? "steer",
+                    })
+                    if (existing) {
+                      if (host?.strict) return yield* SessionSubmission.conflict()
+                      if (input.resume !== false) yield* execution.wake(sessionID)
+                      return existing
+                    }
+                    // Hooks may admit nested prompts; only the final commit holds the inbox lock.
+                    if (session.revert) yield* SessionRevert.commit(bus, session)
+                    const admitted = yield* admission.admit({ id: messageID, sessionID, item })
+                    submissions.admitted(
+                      sessionID,
+                      messageID,
+                      host && !session.parentID ? host : { origin: "internal", original: {} },
+                    )
+                    if (input.resume !== false) yield* execution.wake(sessionID)
+                    return admitted
+                  }),
+                )
+              }))
+            return admitted
+          }).pipe(
+            Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
+          ),
         )
-        if (input.resume !== false) yield* execution.wake(sessionID)
-        return admitted
       }),
-    ),
   )
   const shell = Effect.fn("Session.shell")(function* (
     sessionID: SessionSchema.ID,
@@ -283,33 +342,41 @@ export const make = Effect.fn("Session.make")(function* () {
       },
     ) =>
       Effect.uninterruptible(
-        Effect.gen(function* () {
-          yield* get(sessionID)
-          const inputID = input.id ?? SessionMessage.ID.create()
-          const admittedInput = {
-            type: "synthetic",
-            payload: SessionInbox.SyntheticPayload.make({
-              text: input.text,
-              description: input.description,
-              metadata: input.metadata,
-            }),
-            delivery: SessionInbox.Delivery.make(input.delivery ?? "steer"),
-          } satisfies SessionInbox.Item
-          const admitted = yield* admission
-            .admit({
-              id: inputID,
-              sessionID,
-              item: admittedInput,
-            })
-            .pipe(
-              Effect.catchTag(
-                "SessionInbox.LifecycleConflict",
-                () => new SyntheticConflictError({ sessionID, inputID }),
-              ),
-            )
-          if (input.resume !== false && !(yield* get(sessionID)).revert) yield* execution.wake(sessionID)
-          return admitted
-        }),
+        SessionInbox.serialized(
+          sessionID,
+          Effect.gen(function* () {
+            yield* get(sessionID)
+            const inputID = input.id ?? SessionMessage.ID.create()
+            yield* submissions
+              .checkMessage(inputID)
+              .pipe(
+                Effect.catchTag("Session.SubmissionConflict", () => new SyntheticConflictError({ sessionID, inputID })),
+              )
+            const admittedInput = {
+              type: "synthetic",
+              payload: SessionInbox.SyntheticPayload.make({
+                text: input.text,
+                description: input.description,
+                metadata: input.metadata,
+              }),
+              delivery: SessionInbox.Delivery.make(input.delivery ?? "steer"),
+            } satisfies SessionInbox.Item
+            const admitted = yield* admission
+              .admit({
+                id: inputID,
+                sessionID,
+                item: admittedInput,
+              })
+              .pipe(
+                Effect.catchTag(
+                  "SessionInbox.LifecycleConflict",
+                  () => new SyntheticConflictError({ sessionID, inputID }),
+                ),
+              )
+            if (input.resume !== false && !(yield* get(sessionID)).revert) yield* execution.wake(sessionID)
+            return admitted
+          }),
+        ),
       ),
   )
   const interrupt = Effect.fn("Session.interrupt")(

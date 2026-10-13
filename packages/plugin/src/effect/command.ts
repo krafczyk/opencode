@@ -5,12 +5,31 @@ import type { SessionInbox } from "@opencode/schema/session-inbox"
 import type { Effect } from "effect"
 import type { Transform } from "./registration.js"
 
+/** Native callback invocation; the optional continuation is host-local and cannot be serialized. */
 export interface CommandInvocation {
   readonly sessionID: Session.ID
   readonly prompt: PromptInput.Prompt
   readonly delivery: SessionInbox.Delivery
+  /**
+   * One-use expansion owned by this invocation and exact Session. Explicitly call
+   * `prompt` to admit the expanded input with original host provenance. Wrong
+   * Session, removed/recreated owner, reuse, and use after callback settlement
+   * fail without admission, including settlement during asynchronous preparation.
+   * Returns void after native admission; preparation failures propagate. No child
+   * or unrelated prompt inherits this authority. Omitted for internal callbacks.
+   */
+  readonly submission?: {
+    readonly prompt: (
+      input: PromptInput.Prompt & {
+        readonly sessionID: Session.ID
+        readonly delivery?: SessionInbox.Delivery
+        readonly resume?: boolean
+      },
+    ) => Effect.Effect<void, unknown>
+  }
 }
 
+/** Register a named native callback receiving explicit invocation context. Execution resolves void or fails; effects and expansion admission belong to the callback. */
 export interface CommandDefinition {
   readonly name: string
   readonly description?: string

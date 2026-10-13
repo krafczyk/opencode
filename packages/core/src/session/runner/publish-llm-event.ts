@@ -14,6 +14,7 @@ import { Money } from "@opencode/schema/money"
 import { SessionUsage } from "../usage.js"
 import { contentFilterError } from "../to-session-error.js"
 import type { Tool } from "../../tool.js"
+import { AssistantObservation } from "../assistant-observation.js"
 
 type Input = {
   readonly sessionID: SessionSchema.ID
@@ -65,6 +66,11 @@ const hostedContent = (result: ToolResultValue): NonEmptyContent => {
 
 /**
  * Persist one step without executing tools or starting a continuation step.
+ * `bus` publishes canonical durable facts and `input` supplies the exact Session,
+ * assistant ID, resolved serving model and optional start snapshot. Returns the
+ * step writer/record accessors; publication errors and interruption propagate.
+ * After Step.Started projection, an optional host-local drain observer captures
+ * this ID for exact serving correlation. No prior-assistant lookup is performed.
  *
  * Concurrency invariant: the provider loop and each owned tool fiber call these methods
  * concurrently without a lock. Two rules keep that safe, and every method must preserve
@@ -112,6 +118,8 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
       snapshot,
       started: input.started,
     })
+    const observer = yield* Effect.serviceOption(AssistantObservation.Service)
+    if (observer._tag === "Some") yield* observer.value.started(assistantMessageID, input.model)
     return assistantMessageID
   })
   const currentAssistantMessageID = () =>

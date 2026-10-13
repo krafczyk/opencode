@@ -242,6 +242,20 @@ const withScanner = <A, E, R>(
         )
         return yield* withSession(fixture.active, (registry) =>
           Effect.gen(function* () {
+            const sessions = yield* Session.Service
+            const environment = yield* sessions.environment({ sessionID })
+            // Zsh uses TMPPREFIX rather than TMPDIR for heredocs and process substitution.
+            yield* sessions.environment({
+              sessionID,
+              variables: {
+                ...(environment ??
+                  Object.fromEntries(
+                    Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+                  )),
+                TMPDIR: tmp.path,
+                TMPPREFIX: path.join(tmp.path, "zsh"),
+              },
+            })
             const selection = yield* ShellSelect.Service
             yield* selection.transform((editor) => editor.configure(shell))
             const agents = yield* Agent.Service

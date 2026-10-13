@@ -1,7 +1,7 @@
 export * as Shell from "./shell.js"
 
 import path from "path"
-import { Context, Deferred, Duration, Effect, Fiber, Latch, Layer, Schema, Schedule, Stream } from "effect"
+import { Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Latch, Layer, Schema, Schedule, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { produce } from "immer"
 import { Shell } from "@opencode/schema/shell"
@@ -22,6 +22,7 @@ import { SessionSchema } from "./session/schema.js"
 import { Config } from "./config.js"
 import { ToolOutput } from "./tool-output.js"
 import { ShellResult } from "./shell/result.js"
+import { NativeResources } from "./session/native-resources.js"
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Shell.NotFoundError", {
   id: Shell.ID,
@@ -58,8 +59,12 @@ type Active = {
  * file, and returns an ID. Clients poll `get` for status and `output` for
  * file-backed output by cursor. No session, message, or permission state lives
  * here; callers (e.g. `ShellTool`) own that association and store the shell ID.
+ * An optional inherited native attempt retains the independently scoped process's
+ * actual closure plus output/exit/timeout fiber lifetimes. It does not change
+ * ordinary background behavior or grant execution/permission authority.
  */
 export interface Interface {
+  /** Spawn authorized caller input after native hooks and optional before callback; returns running Info or native spawn/callback failure. Under inherited attempt ownership, retain successful actual process-scope and auxiliary-fiber closure gates before returning; terminal Info alone is never settlement. No scratch cleanup occurs. */
   readonly create: <E = never, R = never>(
     input: CreateInput,
     before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
@@ -255,6 +260,21 @@ const layer = () =>
         input: CreateInput,
         before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
       ) {
+        const owner = yield* Effect.serviceOption(NativeResources.Service)
+        const fork = (effect: Effect.Effect<void>) => {
+          const fiber = runFork(effect)
+          if (owner._tag === "Some")
+            owner.value.retain(
+              Fiber.await(fiber).pipe(
+                Effect.flatMap((exit) =>
+                  Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+                    ? Effect.failCause(exit.cause)
+                    : Effect.void,
+                ),
+              ),
+            )
+          return fiber
+        }
         const sessionID = input.metadata?.sessionID
         const baseEnv =
           location.workspaceID !== undefined
@@ -293,6 +313,8 @@ const layer = () =>
         // the managing fiber keeps its scope open until the command terminates (it awaits `done` at the
         // end). `create` returns once `ready` resolves with the registered command.
         const ready = Deferred.makeUnsafe<Active, AppProcess.AppProcessError>()
+        const closed = Deferred.makeUnsafe<void, AppProcess.AppProcessError>()
+        if (owner._tag === "Some") owner.value.retain(Deferred.await(closed).pipe(Effect.orDie))
         runFork(
           Effect.scoped(
             Effect.gen(function* () {
@@ -319,6 +341,7 @@ const layer = () =>
                 done: Deferred.makeUnsafe<Info, NotFoundError>(),
               }
               commands.set(id, command)
+              const finished = Deferred.makeUnsafe<void>()
 
               const stream = createWriteStream(file)
               const outputDone = Latch.makeUnsafe()
@@ -333,7 +356,7 @@ const layer = () =>
                   }),
                 ),
               )
-              runFork(
+              fork(
                 Effect.gen(function* () {
                   yield* pump.pipe(Effect.catch(() => Effect.void))
                   yield* Effect.promise(
@@ -384,6 +407,7 @@ const layer = () =>
                   const timeoutFiber = command.timeoutFiber
                   command.timeout = undefined
                   command.timeoutFiber = undefined
+                  yield* Deferred.succeed(finished, undefined)
                   if (timeoutFiber) yield* Fiber.interrupt(timeoutFiber)
                 })
 
@@ -392,7 +416,7 @@ const layer = () =>
                   if (command.timeoutFiber) yield* Fiber.interrupt(command.timeoutFiber)
                   command.timeoutFiber = undefined
                   if (duration === 0 || command.info.status !== "running") return
-                  command.timeoutFiber = runFork(
+                  command.timeoutFiber = fork(
                     Effect.sleep(Duration.millis(duration)).pipe(
                       Effect.flatMap(() =>
                         finish(
@@ -401,13 +425,18 @@ const layer = () =>
                           handle.kill({ forceKillAfter: Duration.seconds(3) }).pipe(Effect.catch(() => Effect.void)),
                         ),
                       ),
+                      Effect.onExit((exit) =>
+                        Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+                          ? Deferred.failCause(finished, exit.cause)
+                          : Effect.void,
+                      ),
                     ),
                   )
                 })
 
               yield* command.timeout(invocation.timeout)
 
-              runFork(
+              fork(
                 handle.exitCode.pipe(
                   Effect.flatMap((code) => finish("exited", code)),
                   Effect.catch((error) =>
@@ -418,6 +447,9 @@ const layer = () =>
                       error.cause instanceof CrossSpawnSpawner.KilledBySignal ? error.cause.signal : undefined,
                     ),
                   ),
+                  Effect.onExit((exit) =>
+                    Exit.isFailure(exit) ? Deferred.failCause(finished, exit.cause) : Effect.void,
+                  ),
                 ),
               )
 
@@ -425,9 +457,18 @@ const layer = () =>
               yield* Deferred.succeed(ready, command)
               // Hold the handle's scope open until the command terminates; closing it earlier would
               // release (kill) the process before its exit is observed.
-              yield* Deferred.await(command.done).pipe(Effect.catch(() => Effect.void))
+              const terminal = yield* Deferred.await(command.done).pipe(
+                Effect.as(true),
+                Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(false)),
+              )
+              if (owner._tag === "Some" && terminal) yield* Deferred.await(finished)
             }),
-          ).pipe(Effect.catchTag("AppProcessError", (error) => Deferred.fail(ready, error))),
+          ).pipe(
+            Effect.onExit((exit) =>
+              Deferred.done(closed, Exit.isSuccess(exit) ? Exit.void : Exit.failCause(exit.cause)),
+            ),
+            Effect.catchTag("AppProcessError", (error) => Deferred.fail(ready, error)),
+          ),
         )
 
         const command = yield* Deferred.await(ready)

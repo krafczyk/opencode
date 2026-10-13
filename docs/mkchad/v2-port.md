@@ -1,4 +1,4 @@
-# MkChad pinned-v2 source, execution and local packaging boundary (U1–U3)
+# MkChad pinned-v2 source, execution, packaging and U8 host boundary
 
 This document establishes **source provenance, a testable compatibility policy
 seam, and isolated deterministic execution**. U1 traces R1, R8, R20 and R22;
@@ -152,10 +152,11 @@ mapping also covers the customization subjects in preserved v1 history.
   with full managed diagnostics (`efe0077d59`, `ca4153b49e`); a managed suffix
   alone is not a capability identity. U3 proves the small native-v2 plugin's
   installed loading; CE entrypoint and final release qualification remain pending.
-- **Metadata execution — U8, U11–U12 (pending replacement):** replace the
-  executed plugin metadata bridge (`d53bb5acc0`) with awaited progress.
-- **Prompt input — U8, U11, U28 (pending):** qualify/port native-v2 prompt
-  resolution (`6e17419cc5`), references and attachments.
+- **Metadata execution — U8, U11–U12:** U8's host boundary uses awaited
+  progress in place of the executed plugin metadata bridge (`d53bb5acc0`);
+  CE consumer integration remains U11–U12. See the current U8 contract below.
+- **Prompt input — U8, U11, U28:** U8 supplies native-v2 reference/attachment
+  host seams (`6e17419cc5`); CE consumers and migration remain U11/U28.
 - **CE child rendering — U11, U22 (pending):** routed child-session task
   cards in TUI/App and CE role labels (`254ed08da2`, `a14eac77ed`,
   `632078fd23`); use native-v2 CE and protect the separate v1 entrypoint.
@@ -230,7 +231,8 @@ paid-provider checks and live activation need separate authorization.
 OpenCode in the supervisor. `createFixture(root: string)` requires a new absolute
 directory beneath `/tmp/mkchad-v1/opencode-v2-port/u2/` with an existing parent.
 U3 also admits the explicitly declared `/tmp/mkchad-v1/opencode-v2-port/u3/`
-task root and installed executable paths. Adjacent task names and noncanonical
+task root and installed executable paths. U8 additionally admits the explicitly
+authorized `/data1/matthew/mkchad-v1-v2/u8/` data-volume prefix. Adjacent task names and noncanonical
 paths remain refused. An existing, relative or out-of-scope root is refused. Creation supplies minimal
 native-v2 `opencode.json`, an empty model catalog and a loopback deterministic
 OpenAI-chat provider. It reads no inherited environment or stored credentials.
@@ -601,3 +603,410 @@ This changes only the suite supervisor's optional configuration override; the
 candidate fixture still supplies and validates its complete frozen environment.
 The five service/configuration failures observed with the override passed as a
 focused group after this correction, followed by the passing full package suite.
+
+## U8 host boundary: current contract and installed evidence
+
+U8 implements the native host seams for R4–R7/F2, AE3–AE4 and KTD4–KTD6, under
+[the owning plan](../../../docs/plans/2026-10-11-001-feat-opencode-v2-port-plan.md).
+The selected mechanism is **constrained native Promise-subagent wrapping plus
+narrow native host extensions** for strict admission, delivery, child inputs and
+exact resource settlement. **U8 is accepted for the Linux x64 boundary below:**
+coordinator installed qualification, affected package suites, generated-client
+equivalence, root checks and review followup passed. U9–U12 consume this mechanism
+and own the remaining CE routing policy and filesystem cleanup.
+Manifest evidence remains source-only U1 and advertises no U8 routing capability.
+
+### Native mechanism, trust and activation lifetime
+
+Plugins capture the preceding executor inside `editor.update`, or capture
+`editor.get("subagent")` and `editor.add` a wrapped `ce_task` alongside `ce_task_prepare`.
+Reload replays transforms against preceding native definitions; captured executors
+never recursively look up overrides/aliases. Direct provider tools and CodeMode
+are supported. CodeMode uses its outer `execute` call ID: one tracked dispatch per
+canonical invocation, without invented inner IDs or multiple dispatch authorities.
+
+Core requires canonical `ToolInvocation` Session/assistant/tool-call context and
+producer-marked native Subagent function identity. Its WeakSet grants provenance,
+not permission or an executable registry. Promise additionally requires capture
+from that activation's editor and carries runtime by invocation-object identity;
+raw/copied/mismatched contexts and foreign executors refuse. No second executor,
+registry or catalog authorizer is added. Leaves own agent/model/depth/child resolution
+and inherited child permissions. Action `subagent` uses the actual parent assistant/
+tool-call source; `context.progress` is awaited before native prompt preparation/admission.
+
+Captured native Effect failures cross Promise in a private rejection carrier;
+rethrowing restores the original Cause, including typed tool errors, exact permission
+decline defects and interruption. Ordinary Promise rejections remain defects;
+wrappers replacing rejections own their replacement semantics. Awaited progress
+replaces the old metadata bridge.
+
+Authorized Server `Session.userPrompt`/`userCommand` sink entries supply direct
+eligibility for top-level operator clients/scripts. Core/PluginHost paths are
+internal; parentage overrides eligibility, and synthetic/control/child inputs never
+mint it. JSON origin/generation/correlation is not authority. The workspace trusts
+explicit local tools/cooperative same-user processes: no physical-human or same-user
+cryptographic attestation is claimed. Embedders without password enforcement own
+external access control.
+
+Promise/Effect `ctx.mkchad` accessors and unused wrappers/bindings fail/reject after
+unload, including a held binding returning afterward. Registration disposal changes
+future snapshots but leaves captured wrappers valid within activation. Consumed
+attempts, frozen bindings, receipts and Session facts outlive activation; new
+activations can observe them without dispatch authority. Durable-only embedders
+without the native owner fail rather than fabricate receipts.
+
+### Strict submission, message reservations and command expansion
+
+Prompt/command Protocol/generated clients accept optional `request: { id: string,
+retry?: boolean }`, with 1–128 character IDs scoped across one host database. First
+ownership omits retry or uses false; retry=true refuses unknown ownership. Without
+opt-in, ordinary first-admission-wins ignores retried prompt payload/mode, and equal
+unowned command text can execute twice. CE opt-in/retry policy remains U10-owned.
+
+`SessionSubmission` binds exact Session, detached original payload, effective delivery,
+prompt/command kind and server/internal entry **before reconciliation/callbacks**.
+Object key order is immaterial; content, metadata, IDs and mode bind. Concurrent
+identical calls join a per-ID lock and return the saved native Exit, including
+failure/interruption, without repeating preparation/callback/admission/wakeup.
+Conflicts, invalid ownership IDs, unknown retries and capacity yield payload-free
+typed `Session.SubmissionConflict` (HTTP 409); failures/interruption are not retried
+automatically. Wire schemas also validate request shape.
+
+Native KV digest tombstones precede strict side effects; message-ID markers refuse
+unowned reuse after cancellation/restart. Unowned prompts recheck at final serialized
+admission after async preparation, before reconciliation/revert/admission: a later
+strict reservation wins over preparing unowned work. Strict callers retain their
+own reservations. Minimal refusal facts persist without transcript/payload replay;
+fresh database services refuse old identities even with retry=false. Restart never
+reconstructs delivery authority from inbox/history or grants replay through this seam.
+
+At most **4096 live-Session owned operations** (in-flight/cached) are retained; capacity
+refuses before work instead of evicting facts. Removal frees result slots, invalidates
+held operations/pending/delivery facts and rotates epoch, retaining tombstones.
+Successful Deleted projection, invalidation and aggregate removal share admission
+serialization with recreation/result reads. Notifications follow outside the lock;
+interruption cannot preserve authority. Failed projection preserves the owner; old
+callbacks cannot restore removed/recreated results. This is admission invalidation,
+not execution/resource retirement.
+
+Commands receive optional opaque `invocation.submission.prompt`, an **explicit one-use host
+closure** independent of strict identity, binding original request, invocation,
+exact Session epoch and delivery mode. Cross-Session, removed/recreated, repeated
+and post-settlement use refuses. Built-in init/review/MCP/config callbacks explicitly
+forward it for same-Session expansion; config children and unrelated
+`ctx.session.prompt` stay internal. Custom Promise/Effect callbacks must call it.
+Prompts capture validated ownership under serialization and recheck epoch after
+interruptible preparation. Promise expansion retains invocation context/cancellation
+signal; callback completion cancels escaped preparation and final admission rechecks
+lifetime, preventing post-settlement fire-and-forget admission. Strict retries return
+the original Exit without another callback/provider request. No wire/ambient context
+transfers one-use direct origin.
+
+### Separate native delivery and retained direct facts
+
+`ctx.mkchad.delivery({ sessionID: string })` returns detached `{ epoch: string,
+generation: number, batch: DeliveryFact[], direct: { generation: number,
+deliveryGeneration: number, batch: readonly DeliveryFact[] } }`.
+
+Facts carry `messageID`, user/synthetic `type`, direct/internal `origin` and original
+host input/request ID when available. `SessionInbox.promote` publishes the complete
+ordered accepted batch after projection, serialized/uninterruptible and before
+runner/model/tool work. Native generation advances only on nonempty accepted batches,
+not empty/queued/rejected/cancelled work. Delayed events, model-visible handles and
+transcript scans never supply authority.
+
+`direct` retains the complete latest **direct-bearing batch**, including internal
+entries in that batch. Its generation advances only for accepted direct-bearing
+batches; `deliveryGeneration` identifies the corresponding native batch. Internal,
+synthetic and background-only promotions can advance native generation without
+erasing direct facts. Both cursors share the Session ownership epoch; zero means
+no corresponding local fact. Removal clears both; restart reconstructs neither.
+Malformed/unknown Session reads and unloaded accessors fail/reject without mutation,
+admission, wakeup, provider work or authority reconstruction.
+
+### Tracking, exact observations and bounded retention
+
+`ctx.mkchad.trackSubagent(execute, binding)` wraps the captured native leaf. The
+callback receives canonical `Tool.Context` and returns `{ requestID: string,
+request: Record<string, JSON>, delivery: { epoch: string, generation: number },
+direct?: { epoch: string, generation: number }, child?: SubagentChild }`.
+Request IDs are 1–128 characters; generation inputs are positive integers. `request`
+is the consumer-owned frozen attempt payload.
+
+The host validates/detaches the binding, requires current native delivery and,
+when supplied, current direct generation, reserves bounded ownership, then invokes
+the native leaf. Claim consumption follows **all native subagent, placement and
+reference permissions**, rechecking activation and epoch immediately before child
+side effects. With `direct`, internal-only intervening promotions leave an unused
+binding valid; new direct input invalidates it. Without `direct`, native generation
+is the consumption fence. Consumed attempts retain their frozen request/delivery/
+direct/child options. Host facts do not interpret role, carrier or candidate policy.
+
+Duplicate request/invocation claims, malformed/stale bindings, competing tracked
+children and already-active native children refuse before another child admission.
+Tracking ownership failures are typed `Tool.Error`; native leaf failures retain
+their Cause. Minimal native KV digest markers bind request and canonical invocation
+before dispatch and survive acknowledgement/restart. They cannot reconstruct a
+capability, execution or retained receipt; no unknown work is replayed by this seam.
+
+- `reconcileSubagent({ parentSessionID, messageID, toolCallID, requestID })` returns
+  read-only retained facts by exact correlation after response loss; malformed or
+  unknown correlations return `{ state: "unknown" }`.
+- `observeSubagent(reference)` uses the host-issued reference with those four fields
+  plus UUID `id`, actual `childSessionID` and owned `inputMessageID`. Every field must
+  match; UUID identity is independent of reused child/Job IDs and timestamps.
+- Known observations return `{ state: "unsettled" | "settled", reference, binding,
+  jobGeneration?, drainGeneration?, info?, serving }`. Generation facts can be absent
+  before their stage starts. `info` is native status/output/error, not cleanup proof.
+  Wrong/malformed/lost/acknowledged references return `{ state: "unknown" }`.
+- `retireSubagent(reference)` returns `{ state: "retired" }` only for exact settlement,
+  releases its retained record and matching native Job slot/history, and thereafter
+  observation/reconciliation becomes unknown. Unknown/unsettled releases nothing.
+  Unload fails/rejects all three accessors. They never wait on execution, cancel,
+  wake, resume, dispatch, call a provider or remove filesystem scratch.
+
+There are **256 Subagent reservations** and **256 unacknowledged tracked Job slots**
+(`Job.TRACKED_LIMIT`); running and settled entries count, and capacity refuses before
+work rather than evicting facts. Pre-Job failed claims release their reservation;
+started tracked facts require exact settled acknowledgement. Ordinary untracked
+Jobs/Subagents allocate no receipt slots and remain admissible at tracked capacity.
+
+Native `Job.startTracked(StartInput)` returns visible `info`, exact
+`execution: { id, generation }` and generation-pinned terminal `completion` Effect;
+duplicate-running-ID/capacity refusal is typed `Job.TrackingConflict`.
+`observeExecution(execution)` returns detached unknown or unsettled/settled Info.
+`retireExecution(execution)` acknowledges only settled ownership and consumes only
+its matching native history, returning `{ state: "retired" }`; unknown/unsettled
+returns that state without release. No wait/cancel/wake/provider work or filesystem
+cleanup occurs. The **25-entry consumed-history** policy and notification lifecycle
+remain separate; history eviction and `completeBackground` cannot erase retained
+facts. Same-ID replacements have independent generations, including late finalizers.
+Unknown always means retain resources and refuse fallback.
+
+### Global owners, cancellation and nested resource settlement
+
+Server's application graph **pins the existing `SubagentJob.node`** alongside native
+Job/Session execution owners. Global tagging alone, with only Location consumers,
+could lose the shared receipt map on reload after completed drains released their
+Location references while Job finalizers stayed held. Application-lifetime acquisition
+now retains it across that reload, adding no owner/registry. Application shutdown/
+process loss supplies no durable receipt; plugins do not own consumed attempts.
+
+Native Bun SQLite bootstrap establishes the existing **5000 ms connection-local
+busy timeout before initial WAL setup**, with handle cleanup already registered.
+This accommodates short lock overlap during native close/replacement while retaining
+the application pin and downstream database tuning. Persistent contention still
+fails boot with the original native `SQLITE_BUSY`; there is no application retry
+loop or whole-bootstrap deadline. Bun's native wait is synchronous, and SQLite can
+refuse some lock conflicts without invoking its busy handler. This adds no local-
+filesystem restriction to the supported HPC/NFS/Lustre/GPFS disposition. The runtime
+change requires fresh **build-qualification-05** and coordinator qualification;
+build04's installed evidence below does not qualify this changed bootstrap.
+
+`SubagentJob.startTracked` acquires exclusive `SessionExecution.startOwned` before
+child admission, parks its exact drain behind an admission gate, admits once with
+`resume: false`, then releases the gate. Each coordinator busy period has a UUID and
+resource Scope spanning coalesced drains. Run/ensuring finalizers and successful
+Scope closure resolve its resource gate. Job supplies its own Scope to run/admission
+and awaits that exact child gate and serving collection before its own successful
+closure can mark settlement. Initial pre-drain interruption also resolves the gate
+only with proof that no drain resource Scope was acquired.
+
+Visible completed/cancelled status, provider answer, terminal wait/completion, cancel
+acknowledgement, idle state and notification acknowledgement are **not settlement**.
+Running `Job.cancel(id, generation?)` awaits shared closure; terminal cancel returns
+Info without awaiting remaining finalizers. Both require exact observation/retirement.
+Repeated `Scope.close` cannot mint settlement; owner shutdown remains unsettled even
+after overlapping cancel finishes. Failed closure retains original Cause/ownership.
+Old Session handles cannot interrupt successors; Job block/background/cancel pin
+generation. Ordinary/tracked block cleanup unregisters only its captured Scope's
+waiter, leaving successors intact.
+
+The tracked drain carries host-local `NativeResources` through Shell, global Jobs,
+notifications and descendant drains. Background shells retain actual process-Scope
+closure and output/exit/timeout fiber gates. Ordinary descendant Jobs retain shared
+actual closure without extra tracked slots. Nested **tracked** Jobs carry only the
+caller's optional resource owner into global launch, never activation Scope/Claim/
+Location context; their successful Job closure also belongs to the ancestor. Each
+child keeps independent drain ownership/UUID/receipt/acknowledgement. Inner receipts
+cannot substitute for ancestor settlement.
+
+Notification admission/acknowledgement can schedule more work, so the root stays
+owned through its notification doorbell/new descendant gates. Foreground return or
+background notification cannot bypass held admission finalizers; partial release
+keeps both nested receipts unsettled, final successful closure permits independent
+acknowledgement, and defective closure leaves both unsettled. PID/status/history
+never proves retirement. Failed/interrupted attempts suppress only their automatic
+wakes; external input keeps ordinary semantics. Joining a stopping descendant returns
+the exact Exit without implicit retry. Child interruption cannot prove background
+resource closure: live/unproven work retains receipts and blocks cleanup/fallback.
+
+### Native references, placement and local environment
+
+`SubagentChild` optionally supplies host-selected `directory: string`, string-map
+`environment` overlay, `resolveReferences: boolean`, and canonical
+`PromptInput.Prompt` `files`/`agents`. Only the binding callback supplies these
+validated/detached options; model tool arguments do not supply them. Omission
+preserves ordinary native prompt strings, placement and independent snapshots.
+
+`PromptReference` resolves whitespace-delimited `@path`, `@"path with spaces"`,
+`@'path with spaces'` and `@agent` into typed native attachments. Existing paths
+precede agent IDs; unknown mentions stay literal. Relative paths use selected child
+Location `FileAccess`. Read/external-directory permission uses canonical parent
+context before admission. File URI authorization uses normalized schemes, including
+mixed-case/leading whitespace, stripping query/hash; original URIs materialize.
+Inline data keeps native decoding/size/image rules. Agent attachments are context
+hints, not permission/selection authority. Required `agent` selects execution:
+`general` is explicit; missing/unknown/primary agents refuse. Inherited/agent-default/
+explicit model/variant, continuation and depth rules retain native semantics.
+Native input is `{ agent, description, prompt, model?, sessionID?, background? }`;
+selectors use `providerID/modelID#variant` (variant optional). New children prefer
+explicit model, agent default, then parent model; continuation keeps native switching.
+Output is `{ sessionID, status: "completed" | "running", output }`. Foreground failure/
+cancellation surfaces native tool errors; background return is not settlement.
+
+Native `Session.prompt`/`SessionPrompt.prepare` materializes actual bytes/listings
+into projected child input and provider requests. Unsupported/malformed attachments
+fail with native typed errors without external URL fetch or model input admission.
+A created child can retain an idle interruption record on preparation failure;
+that is neither admitted user input nor serving evidence.
+
+Directory selection requires an existing implicit-local directory and native
+external-directory approval; continuing children must already have that placement.
+Host-only `Session.create.childLocation` preserves ordinary location/parentID
+exclusivity and wire create inputs. Native execution discovers the actual child
+Location for tools, instructions and shell cwd. Explicit-workspace child options
+refuse rather than claiming remote placement/environment support.
+
+Child environment is an **overlay** on the effective parent's snapshot for new
+children or the continuing child's own; absent snapshots use defined host values.
+The complete merged map replaces child environment before progress/admission/execution;
+sibling/global values stay independent, with no environment logging/persistence.
+`ctx.mkchad.environment({ sessionID: string, variables?: Record<string, string> })`
+separately reads a detached effective map or **replaces the full snapshot**. Omission
+reads; empty maps erase inherited values. Merge the read map before adding scratch.
+Standalone access does not automatically copy parent snapshots. Malformed IDs/values,
+unknown Sessions and unload fail/reject without mutation; unload retains snapshots.
+No provider work, wakeup, durable environment write or resource cleanup occurs.
+
+### Serving truth and consumer responsibilities
+
+`AssistantObservation` follows exact `Step.Started` projection, collecting only
+assistant IDs in that drain generation after owned-input delivery. Only exact
+projected completed non-error records qualify: no latest scan, reused-child history,
+requested selector, worker text or timestamp substitutes. Serving carries assistant
+ID, native `model { providerID, id, variant? }`, child delivery epoch/generation,
+`evidence: "native-assistant"` and `physicalProvider: "unverified"`. Present native
+variants are `host-observed`; absent variants stay `unverified`. These host facts
+are not physical-provider/proxy attestation.
+
+Scratch is consumer-owned in frozen request/child environment, correlated by exact
+reference/input/Job/drain UUIDs. Background processes can access it after final answer
+or cancel acknowledgement; cleanup waits for exact successful settlement. U12 must
+retain verified facts and perform exact CE-owned deletion; host retirement acknowledges
+ownership only and leaves scratch intact. Unknown/unsettled blocks cleanup/fallback.
+Actual CE registration, routing/catalog/role/candidate policy, carrier parsing/
+ambiguity, frozen handles, ordered fallback and scratch deletion remain U9–U12;
+fixture CE names do not implement that consumer.
+
+### Accepted installed identities, verification and limits
+
+The [installed qualification guide](u8-installed-qualification.md) owns commands,
+coverage, deadlines and teardown: fresh offline/script-free installation,
+uninstrumented compiled Bun/embedded web, production MkChad/Java CA-validated TLS,
+synthetic authentication and deterministic provider calls. Isolated HOME/all XDG/
+config/cache/tmp/service roots, empty catalog and explicit DB precede Bun/preloads.
+Environment `mkchad-v1` authorizes quota-override `/data1/matthew/mkchad-v1-v2/u8`;
+the established executable is `/usr/sbin/bun` 1.4.2. Node/npm is for offline install
+only. Native discovery/replacement/resume is not adopted; accepted U7 evidence is
+a prerequisite, not a new outer-SIF proof.
+
+Accepted candidate `build-qualification-05`, including the native SQLite bootstrap
+correction, has independently recorded identities:
+
+| Fact | Identity |
+| --- | --- |
+| Baseline commit | `65dcc70b6c4d1fd534a448d0ba5367756fba2996` |
+| Frozen snapshot tree | `1a25c2f71850d0a4f11f86f63ea5c2e07d190638` |
+| Tarball SHA-256 | `db356548a0d3ca6000e6cb36b082f6887e884fc8b631d9f6b2c11bc7ff6d1c62` |
+| Installed binary SHA-256 | `29b6061612240c907a651b0a2fe23b4af4b0e18717afad6e7e3ed346e4304389` |
+| Embedded web archive SHA-256 | `f6f76f850da653a8843febcfc8fc57226c581f8cf9720a6d890a12316ce89abb` |
+| Bun version/revision | `1.4.2` / `744846f844374847c902b5e7fd59b4342a51ef99` |
+
+Coordinator `r-661c41` / install `q-851bc693` / runtime `t-rcuv7idc/proof.json`
+passed **33 installed cases**. Coordinator facts:
+**103 provider calls**, no provider errors, cancelled child counts **[2, 2]**, all
+roles captured/all captured dead, state/control absent, no residual signaling and
+empty cleanup failures. Facts bind to frozen inventory/artifacts; later prose/commit
+identity neither changes runtime nor renames that tree. Version equality alone is
+not source/capability proof.
+
+Durable task evidence is under [the U8 task root][u8-task]; each `r-*` keeps exact
+argv/cwd/exit in `command.json` and full logs. Compact navigation:
+
+| Evidence | Task-relative location |
+| --- | --- |
+| Freeze, package and coordinator proof | `build-qualification-05/source-identity.json`, `q-851bc693/installed-identity.json`, `r-661c41/command.json`, `t-rcuv7idc/proof.json` |
+| Current coordinator gate roll-up and review dispositions | `final-acceptance.md`, `fullcheck/coordinator-accepted-20261013/verification.json` |
+| Final installed handback and discriminating controls | `final-installed-proof-fixes.md`, `final-installed-receipt.json`, `final-installed-negative-controls.json` |
+| Application-lifetime owner reproduction | `final-installed-owner-reproduction.md` |
+| Nested ownership, waiter and reservation fixes | `final-nested-owner-fix.md`, `final-job-waiter-fix.md`, `final-reservation-fix.md` |
+| Native SQLite contention cause, regression and lifecycle recovery | `native-lock-cause.md`, `sqlite-bootstrap-fix.md`, `native-lock-fixed-final/`, `r-208998/` |
+| Test isolation and pinned Client contract repairs | `zsh-test-isolation.md`, `client-verification-fixes.md` |
+| Earlier source characterization/generation/owner/reference evidence | `retry-delivery-notes.md`, `retirement-notes.md`, `subagent-owner-notes.md`, `reference-interface-notes.md` |
+| Historical reviews and retained transport dispositions | `review-u8-20261012/`, `review-u8-final-20261013/`, `coordinator-transport-disposition.md` |
+
+Current coordinator verification passed serially in the private frozen-dependency
+workspace. The source ledger preserves canonical symlinks; the compiled snapshot
+materializes regular-file links and records that representation separately.
+
+| Gate | Result | Task-relative receipt |
+| --- | --- | --- |
+| Core custom package runner | 6712 passed, 33 existing host/optional skips | `fullcheck/r-c8cfe62a` |
+| Server package | 86 passed, 1 existing skip | `fullcheck/r-99a2707d` |
+| Plugin package | 9 passed | `fullcheck/r-1f19b69c` |
+| Client package | 224 passed | `fullcheck/r-07611612` |
+| CLI package | 375 passed, 11 existing platform/native-opt-in skips | `fullcheck/r-33c743b1` |
+| Native lifecycle neighbors | 7 passed | `fullcheck/r-5604285d` |
+| Client generate / check:generated | Both passed; canonical outputs match | `fullcheck/r-5dfa24b1`, `fullcheck/r-bb80733f` |
+| Root lint and package typechecks | 36/36 tasks; 0 lint errors, 1488 warnings | `fullcheck/r-f4a34294` |
+| Python qualification guards | 4 passed | `fullcheck/r-117c36dc` |
+
+The original full-suite failures remain recorded. Zsh tests now provide their own
+`TMPPREFIX` as well as `TMPDIR`; Client fixture drift was reproduced on exact
+pre-U8 HEAD before repair, with strict request transport assertions strengthened.
+Native SQLite contention has real-lock red/green and bounded-refusal proof plus
+uninstrumented native replacement/crash recovery. Review findings were resolved
+with targeted regressions; historical review artifacts retain their original
+verdicts. Earlier build04/root evidence does not qualify the SQLite change.
+
+Core SessionSubmission/admission/inbox, Job/SubagentJob/
+SessionExecution/NativeResources and the Subagent leaf own runtime; plugin public
+contracts are `packages/plugin/src/{promise,effect}/mkchad.ts`. Server pins the graph;
+Protocol/generated clients carry strict inputs without Client→Core/Server imports.
+
+Retained **unresolved, non-blocking P2 observations** remain distinct:
+
+- Original TLS loss `r-dbe73c` is not causally explained by later successful probes
+  or proofs; no failed mutation replay or transport fix is claimed.
+- Incomplete broker-stop observations include live negatives `r-8a8841` and
+  `r-9b3c4d`: their exact pidfd tail proves captured exits, but normal managed cleanup
+  qualification failed and stale fixture metadata was retained. Expected-red guards
+  do not make those runs passing installed qualifications; later normal stop success
+   does not fix or explain them.
+  Build05's first attempt `r-0ea6ac` / `t-xnh8ukmn` also failed its pre-restart
+  stop response. Its separate cleanup stop succeeded with all captured exits,
+  state/control absent and no residual signalling. The one fresh successful
+  qualification is distinct; `coordinator-build05-stop-disposition.md` records
+  the bounded decision and preserves the failed attempt without a causal-fix claim.
+- Original restored-password readiness refusal remains unresolved.
+- `td-tmdu_j8l` compiler-launch termination is unproven; missing identity/empty
+  capture is not cleanup. Retain evidence without adopting/signaling historical PIDs.
+
+Scope is **native glibc Linux x64 CPU with a deterministic local provider**.
+No physical-provider, ARM64/GPU, outer-SIF, publication, live activation, private-data
+migration or actual scratch-deletion proof is claimed. No all-attempts-clean claim
+is supported. Acceptance retains these limits; later architecture, consumer and
+deployment gates remain independently required.
+
+[u8-task]: /data1/matthew/mkchad-v1-v2/u8/

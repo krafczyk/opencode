@@ -1,8 +1,8 @@
 import { Tool } from "@opencode/schema/tool"
 import type { Rpc } from "@opencode/schema/rpc"
 import type { RpcCallOptions, RpcEventPayload } from "@opencode/client/promise/api"
-import { Effect, Schema, SchemaAST, Stream } from "effect"
-import type { Scope } from "effect"
+import { Context, Effect, Exit, Schema, SchemaAST, Stream } from "effect"
+import type { Cause, Scope } from "effect"
 import { HttpApiEndpoint, HttpApiSchema } from "effect/http-api"
 import { define } from "../effect/plugin.js"
 import type { Plugin } from "./plugin.js"
@@ -41,6 +41,16 @@ class ReturnedRpcError extends Error {
     super(message)
   }
 }
+
+class NativeToolExit extends Error {
+  constructor(readonly failure: Cause.Cause<Tool.Error>) {
+    super("Captured native tool execution failed")
+  }
+}
+
+// Each Promise invocation carries its native fiber context by object identity. A
+// copied/serialized context cannot restore invocation authority or drain ownership.
+const invocationContexts = new WeakMap<object, Context.Context<never>>()
 
 const makeStreams = Effect.fn("Plugin.Event.makeStreams")(function* () {
   const context = yield* Effect.context<Scope.Scope>()
@@ -212,6 +222,16 @@ function compileEndpoint(endpoint: HttpApiEndpoint.Top) {
  * scope, so unloading the plugin disposes them. The captured fiber context
  * preserves boot-time batching, so Promise-plugin transforms still coalesce
  * into one reload per domain.
+ * Captured native tool executors preserve their typed errors, defects and
+ * interruption when a Promise wrapper rethrows their rejection. Other Promise
+ * tool rejections remain defects. The host-local MkChad domain uses native
+ * validation and activation lifetime rather than a generated HTTP endpoint.
+ * Command expansion uses the native invocation context and cancellation signal;
+ * its host continuation also refuses admission after callback settlement.
+ *
+ * @param plugin Native Promise plugin definition, including setup and cleanup.
+ * @returns An Effect plugin definition; setup failure is reported by the host,
+ * and cleanup and registrations are released when its activation scope closes.
  */
 export function fromPromise(plugin: Plugin) {
   return define({
@@ -247,17 +267,23 @@ export function fromPromise(plugin: Plugin) {
           }))
 
         const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromiseWith(runtime)(effect)
+        const nativeExecutors = new WeakMap<Info["execute"], Tool.Info["execute"]>()
 
-        const promiseExecutor =
-          (execute: Tool.Info["execute"]): Info["execute"] =>
-          (input, context) =>
-            Effect.runPromiseWith(runtime)(
+        const promiseExecutor = (execute: Tool.Info["execute"]): Info["execute"] => {
+          const adapted: Info["execute"] = (input, context) =>
+            Effect.runPromiseExitWith(invocationContexts.get(context) ?? runtime)(
               execute(input, {
                 ...context,
                 progress: (update) => Effect.promise(() => context.progress(update)),
               }),
               { signal: context.signal },
-            )
+            ).then((exit) => {
+              if (Exit.isFailure(exit)) throw new NativeToolExit(exit.cause)
+              return exit.value
+            })
+          nativeExecutors.set(adapted, execute)
+          return adapted
+        }
 
         const adaptApiMethod = <PromiseMethod>(
           endpoint: HttpApiEndpoint.Top,
@@ -290,6 +316,31 @@ export function fromPromise(plugin: Plugin) {
 
         const context2: PromiseContext = {
           app: host.app,
+          mkchad: {
+            trackSubagent: (execute, binding) => {
+              const native = nativeExecutors.get(execute)
+              if (!native) throw new Error("Subagent tracking requires a captured native executor")
+              return promiseExecutor(
+                host.mkchad.trackSubagent(native, (context) =>
+                  Effect.gen(function* () {
+                    const current = yield* Effect.context<never>()
+                    return yield* Effect.promise((signal) =>
+                      binding({
+                        ...context,
+                        signal,
+                        progress: (update) => Effect.runPromiseWith(current)(context.progress(update), { signal }),
+                      }),
+                    )
+                  }),
+                ),
+              )
+            },
+            observeSubagent: (reference) => run(host.mkchad.observeSubagent(reference)),
+            reconcileSubagent: (correlation) => run(host.mkchad.reconcileSubagent(correlation)),
+            retireSubagent: (reference) => run(host.mkchad.retireSubagent(reference)),
+            environment: (input) => run(host.mkchad.environment(input)),
+            delivery: (input) => run(host.mkchad.delivery(input)),
+          },
           location: host.location,
           options: host.options,
           agent: {
@@ -314,7 +365,30 @@ export function fromPromise(plugin: Plugin) {
                       editor.add({
                         ...definition,
                         execute: (input) =>
-                          Effect.tryPromise({ try: () => definition.execute(input), catch: (cause) => cause }),
+                          Effect.context<never>().pipe(
+                            Effect.flatMap((current) =>
+                              Effect.tryPromise({
+                                try: (signal) => {
+                                  const controller = new AbortController()
+                                  const lifetime = AbortSignal.any([signal, controller.signal])
+                                  return definition
+                                    .execute({
+                                      ...input,
+                                      submission: input.submission
+                                        ? {
+                                            prompt: (expanded) =>
+                                              Effect.runPromiseWith(current)(input.submission!.prompt(expanded), {
+                                                signal: lifetime,
+                                              }),
+                                          }
+                                        : undefined,
+                                    })
+                                    .finally(() => controller.abort())
+                                },
+                                catch: (cause) => cause,
+                              }),
+                            ),
+                          ),
                       }),
                   }),
                 ),
@@ -622,10 +696,23 @@ function attempt<A>(evaluate: (signal: AbortSignal) => PromiseLike<A>) {
 type RuntimeSchema = Schema.Codec<unknown, unknown>
 
 const executePromiseTool = (tool: Info, input: any, context: Tool.Context) =>
-  Effect.promise((signal) =>
-    tool.execute(input, {
-      ...context,
-      signal,
-      progress: (update) => Effect.runPromise(context.progress(update), { signal }),
-    }),
-  )
+  Effect.context<never>()
+    .pipe(
+      Effect.flatMap((current) =>
+        Effect.tryPromise({
+          try: (signal) => {
+            const invocation = {
+              ...context,
+              signal,
+              progress: (update: Tool.Metadata) => Effect.runPromiseWith(current)(context.progress(update), { signal }),
+            }
+            invocationContexts.set(invocation, current)
+            return tool.execute(input, invocation)
+          },
+          catch: (error) => error,
+        }),
+      ),
+    )
+    .pipe(
+      Effect.catch((error) => (error instanceof NativeToolExit ? Effect.failCause(error.failure) : Effect.die(error))),
+    )

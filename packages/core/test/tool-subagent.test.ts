@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
 import { LanguageModel } from "@opencode/ai"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { TestLLM } from "@opencode/ai/testing"
@@ -36,6 +36,7 @@ import { PluginSupervisor } from "@opencode/core/plugin/supervisor"
 import { Permission } from "@opencode/core/permission"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
 import { Tool } from "@opencode/core/tool"
+import { fromPromise } from "@opencode/plugin/promise/adapter"
 import { tmpdir } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
@@ -208,6 +209,112 @@ const withSubagent = (location: Location.Ref) =>
   })
 
 describe("SubagentTool", () => {
+  it.live("wraps the captured native executor through Promise without recursive interception", () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      const sessions = yield* Session.Service
+      const parent = yield* sessions.create({
+        location: Location.Ref.make({ directory: AbsolutePath.make(dir.path) }),
+        model: parentModel,
+        permissions: [{ action: "read", resource: "*", effect: "deny" }],
+      })
+      yield* withSubagent(parent.location)
+      const locations = yield* LocationServiceMap.Service
+      const registry = yield* Tool.Service.pipe(Effect.provide(locations.get(parent.location)))
+      const calls: string[] = []
+      const wrapped = yield* registerToolPlugin(
+        fromPromise({
+          id: "test.mkchad-native-wrapper",
+          async setup(ctx) {
+            await ctx.tool.transform((editor) => {
+              editor.update("subagent", (tool) => {
+                const execute = tool.execute
+                tool.execute = async (input, context) => {
+                  calls.push(context.id)
+                  return execute(input, context)
+                }
+              })
+            })
+          },
+        }),
+      ).pipe(Effect.provideService(Tool.Service, registry), Effect.forkScoped({ startImmediately: true }))
+      yield* Fiber.join(wrapped)
+      yield* registry.reload()
+      const gate = yield* Deferred.make<void>()
+      const progressing = yield* Deferred.make<Session.ID>()
+      const running = yield* executeTool(registry, {
+        sessionID: parent.id,
+        ...toolIdentity,
+        progress: (update) =>
+          Deferred.succeed(progressing, outputSessionID(update)).pipe(Effect.andThen(Deferred.await(gate))),
+        call: {
+          type: "tool-call",
+          id: "call-promise-native",
+          name: "subagent",
+          input: { agent: "fallback", description: "wrapped", prompt: "@file @dir @reviewer" },
+        },
+      }).pipe(Effect.forkScoped({ startImmediately: true }))
+      const childID = yield* Deferred.await(progressing)
+      expect(yield* sessions.inbox(childID)).toEqual([])
+      expect((yield* sessions.get(childID)).permissions).toEqual(parent.permissions)
+      yield* Deferred.succeed(gate, undefined)
+      expect(yield* Fiber.join(running)).toMatchObject({
+        status: "completed",
+        metadata: { sessionID: childID, status: "completed" },
+      })
+      expect(calls).toEqual(["call-promise-native"])
+      const child = yield* sessions.get(childID)
+      expect(child).toMatchObject({ location: parent.location, model: parentModel, agent: "fallback" })
+      const admitted = (yield* sessions.inbox(childID))[0]
+      expect(admitted?.type).toBe("user")
+      if (admitted?.type === "user") {
+        expect(admitted.payload.text).toBe("You are a subagent spawned by another session.\n@file @dir @reviewer")
+        expect(admitted.payload.files).toBeUndefined()
+        expect(admitted.payload.agents).toBeUndefined()
+      }
+      const invalid = yield* executeTool(registry, {
+        sessionID: parent.id,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: "call-wrapped-unknown",
+          name: "subagent",
+          input: { agent: "missing", description: "invalid", prompt: "never run" },
+        },
+      }).pipe(Effect.exit)
+      expect(Exit.isSuccess(invalid)).toBe(true)
+      if (Exit.isSuccess(invalid))
+        expect(invalid.value).toMatchObject({
+          status: "error",
+          error: { type: "tool.execution", message: "Unknown agent: missing" },
+        })
+      expect((yield* sessions.list({ parentID: parent.id })).data).toHaveLength(1)
+      yield* sessions.setPermissions({
+        sessionID: parent.id,
+        permissions: [{ action: "subagent", resource: "fallback", effect: "deny" }],
+      })
+      expect(
+        yield* executeTool(registry, {
+          sessionID: parent.id,
+          ...toolIdentity,
+          call: {
+            type: "tool-call",
+            id: "call-wrapped-denied",
+            name: "subagent",
+            input: { agent: "fallback", description: "denied", prompt: "never run" },
+          },
+        }),
+      ).toMatchObject({
+        status: "error",
+        error: { type: "permission.rejected", message: "Permission denied: subagent" },
+      })
+      expect((yield* sessions.list({ parentID: parent.id })).data).toHaveLength(1)
+    }),
+  )
+
   completionIt.live("admits one durable completion across live delivery and restart replay", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),

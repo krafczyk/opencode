@@ -1,10 +1,13 @@
+/** Process-global native Job owner, visible history and opt-in exact execution retirement. */
 export * as Job from "./job.js"
 
 import { Array, Cause, Clock, Context, Deferred, Effect, Exit, Layer, Schema, Scope, SynchronizedRef } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import { randomUUID } from "node:crypto"
 import { KV } from "./kv.js"
 import { SessionMessage } from "./session/message.js"
 import { SessionSchema } from "./session/schema.js"
+import { NativeResources } from "./session/native-resources.js"
 
 const Background = Schema.Struct({
   id: Schema.String,
@@ -37,6 +40,29 @@ const decodeBackground = Schema.decodeUnknownResult(Background)
 const backgroundPrefix = "job.background/"
 const COMPLETED_LIMIT = 25
 
+/** Maximum unacknowledged opt-in executions, including settled ones. Ordinary Jobs do not use these slots. */
+export const TRACKED_LIMIT = 256
+
+/** Exact process-local Job generation, allocated by its native owner rather than a clock or caller. Not durable authority. */
+export const Execution = Schema.Struct({ id: Schema.String, generation: Schema.String })
+export type Execution = typeof Execution.Type
+
+/** Tracked admission refused before starting work: a running ID is already owned or retention is full. */
+export class TrackingConflict extends Schema.TaggedError<TrackingConflict>()("Job.TrackingConflict", {}) {}
+
+/** Unknown never proves quiescence; settled records successful owner-managed run/resource closure. Owner-initiated shutdown never grants settlement. */
+export type ExecutionObservation = { state: "unknown" } | { state: "unsettled" | "settled"; info: Info }
+
+/** Acknowledgement removes only proven settled retention; it never cancels, waits for, or starts execution. */
+export type Retirement = { state: "unknown" | "unsettled" | "retired" }
+
+type Tracked = {
+  execution: Execution
+  info: Info
+  settled: boolean
+  scope: Scope.Closeable
+}
+
 export type Info = {
   id: string
   type: string
@@ -55,21 +81,24 @@ type Active = {
   done: Deferred.Deferred<Info>
   backgrounded: Deferred.Deferred<Info>
   scope: Scope.Closeable
+  close: Effect.Effect<void>
   blockingSessions: Map<SessionSchema.ID, number>
   isBackgrounded: boolean
   consumed: boolean
   recovery?: Recovery
+  tracking?: Tracked
 }
 
 type State = {
   jobs: SynchronizedRef.SynchronizedRef<Map<string, Active>>
   scope: Scope.Scope
+  executions: Map<string, Tracked>
 }
 
 type FinishResult = {
   info?: Info
   done?: Deferred.Deferred<Info>
-  scope?: Scope.Closeable
+  close?: Effect.Effect<void>
   generation?: Scope.Closeable
 }
 
@@ -78,7 +107,7 @@ type BackgroundResult = {
   backgrounded?: Deferred.Deferred<Info>
 }
 
-type StartResult = { info: Info } | { info: Info; scope: Scope.Closeable }
+type StartResult = { info: Info; scope?: Scope.Closeable; tracking?: Tracked; done?: Deferred.Deferred<Info> }
 
 type BlockWait = {
   done: Deferred.Deferred<Info>
@@ -92,6 +121,7 @@ type BlockStart =
   | { type: "backgrounded"; info: Info }
   | { type: "wait"; wait: BlockWait }
 
+/** Native Job input. `run` receives a Job-owned resource Scope; its failures remain visible native outcomes. An inherited native attempt retains the generation's shared successful closure gate without allocating an opt-in Job slot. */
 export type StartInput = {
   id: string
   type: string
@@ -99,7 +129,7 @@ export type StartInput = {
   metadata?: Record<string, unknown>
   recovery?: Recovery
   notificationID?: SessionMessage.ID
-  run: Effect.Effect<string, unknown>
+  run: Effect.Effect<string, unknown, Scope.Scope>
 }
 
 export type WaitInput = {
@@ -115,6 +145,8 @@ export type WaitResult = {
 export type BlockInput = {
   id: string
   sessionID: SessionSchema.ID
+  /** Optional host-issued generation pins the waiter to this native execution, including after same-ID history replacement. Wrong references return no result. */
+  execution?: Execution
 }
 
 export type BlockResult = { type: "finished"; info: Info } | { type: "backgrounded"; info: Info }
@@ -124,18 +156,52 @@ export type BackgroundAllInput = {
   type?: string
 }
 
+/** Native process-local owner and observational history API. Tracked admission is opt-in; only exact settled acknowledgement releases retained execution facts. */
 export interface Interface {
   readonly get: (id: string) => Effect.Effect<Info | undefined>
+  /** Start native work or join an already-running ID. Returns visible Info without awaiting completion. The owner provides the run's resource Scope; run failures become native terminal outcomes. Ordinary history needs native consumption, not tracked acknowledgement. */
   readonly start: (input: StartInput) => Effect.Effect<Info>
+  /**
+   * Start through the same native owner with opt-in retention. Returns the visible
+   * Info, exact generated Execution, and a native terminal completion Effect pinned
+   * to that generation (terminal is not resource settlement). Refuses duplicate running IDs/capacity with
+   * TrackingConflict before provider/resource work. Retention outlives caller Scope
+   * and normal history eviction until retireExecution acknowledges settlement.
+   */
+  readonly startTracked: (
+    input: StartInput,
+  ) => Effect.Effect<{ info: Info; execution: Execution; completion: Effect.Effect<Info> }, TrackingConflict>
+  /** Detached exact-generation observation. Unknown/wrong/malformed references return unknown, never quiescence. No wakeup or wait. */
+  readonly observeExecution: (execution: Execution) => Effect.Effect<ExecutionObservation>
+  /** Acknowledge settled retention and consume the matching native history entry. Unknown/unsettled references retain ownership. No cancel, wakeup, execution wait or filesystem cleanup; notification acknowledgement remains separate. */
+  readonly retireExecution: (execution: Execution) => Effect.Effect<Retirement>
   readonly wait: (input: WaitInput) => Effect.Effect<WaitResult>
+  /**
+   * Wait for native foreground completion or background handoff for `id` and blocking
+   * `sessionID`. Optional `execution` pins exact tracked ownership after same-ID history
+   * replacement; wrong/retired references return undefined. Returns BlockResult and
+   * consumes only the matching terminal history. Cleanup unregisters only the captured
+   * native generation's waiter, including for ordinary calls; interruption does not
+   * itself cancel work or alter a same-ID successor's blocking registration.
+   */
   readonly block: (input: BlockInput) => Effect.Effect<BlockResult | undefined>
-  readonly background: (id: string) => Effect.Effect<Info | undefined>
+  /** Mark the current native Job backgrounded. Optional tracked generation refuses same-ID successors without mutation. */
+  readonly background: (id: string, generation?: string) => Effect.Effect<Info | undefined>
   readonly backgroundAll: (input: BackgroundAllInput) => Effect.Effect<Info[]>
-  readonly cancel: (id: string) => Effect.Effect<Info | undefined>
+  /**
+   * Cancel a running Job and await its generation's shared resource closure, including
+   * closure already initiated by owner shutdown; closure defects retain their native
+   * Cause. An already-terminal Job returns visible Info without awaiting outstanding
+   * finalizers. Missing IDs or a mismatched optional tracked generation return undefined
+   * without cancelling a same-ID successor. The result is not a settlement receipt:
+   * tracked callers must use observeExecution/retireExecution for exact cleanup proof.
+   */
+  readonly cancel: (id: string, generation?: string) => Effect.Effect<Info | undefined>
   readonly pendingBackground: Effect.Effect<readonly Background[]>
   readonly completeBackground: (notificationID: SessionMessage.ID) => Effect.Effect<void>
 }
 
+/** Global Job service; its host Scope owns execution and finalizer lifetime, independently of callers and plugins. */
 export class Service extends Context.Service<Service, Interface>()("@opencode/Job") {}
 
 function snapshot(job: Active): Info {
@@ -174,12 +240,21 @@ function decrementSession(input: Map<SessionSchema.ID, number>, sessionID: Sessi
  * Unconsumed results survive the start-to-wait handoff. Foreground block/cancel
  * and non-recoverable wait results enter a 25-entry consumed history. Recoverable
  * wait results stay available for background registration and acknowledgment.
+ * Opt-in startTracked uses a separate bounded retention read model over these same
+ * executions, not another executor. Visible outcomes can precede resource Scope
+ * closure; only observeExecution reports that exact settlement. Owner-initiated
+ * shutdown never marks settlement, and process loss supplies no cleanup receipt.
+ * No plugin owns this lifecycle.
+ * An optional inherited NativeResources owner retains this same actual closure
+ * gate for ordinary descendant Jobs too. Shutdown/failed closure cannot authorize
+ * the enclosing attempt's retirement; history replacement cannot replace the gate.
  */
 export const make = Effect.gen(function* () {
   const kv = yield* KV.Service
   const state: State = {
     jobs: yield* SynchronizedRef.make(new Map()),
     scope: yield* Scope.Scope,
+    executions: new Map(),
   }
 
   const consume = (id: string, generation: Scope.Closeable) =>
@@ -232,13 +307,14 @@ export const make = Effect.gen(function* () {
             ...(Exit.isFailure(exit) ? { error: errorText(exit.cause) } : {}),
           },
         }
+        if (job.tracking) job.tracking.info = snapshot(next)
         if (status !== "cancelled") yield* persistBackground(next)
-        return [{ info: snapshot(next), done: job.done, scope: job.scope }, new Map(jobs).set(id, next)]
+        return [{ info: snapshot(next), done: job.done, close: job.close }, new Map(jobs).set(id, next)]
       }),
     )
     if (result.info && result.done) yield* Deferred.succeed(result.done, result.info)
-    if (result.scope) {
-      yield* Scope.close(result.scope, Exit.void).pipe(Effect.forkIn(state.scope, { startImmediately: true }))
+    if (result.close) {
+      yield* result.close.pipe(Effect.forkIn(state.scope, { startImmediately: true }))
     }
     return result.info
   })
@@ -249,7 +325,8 @@ export const make = Effect.gen(function* () {
     return snapshot(job)
   })
 
-  const start: Interface["start"] = Effect.fnUntraced(function* (input) {
+  const startNative = Effect.fnUntraced(function* (input: StartInput, tracked: boolean) {
+    const resourceOwner = yield* Effect.serviceOption(NativeResources.Service)
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const started_at = yield* Clock.currentTimeMillis
@@ -257,44 +334,134 @@ export const make = Effect.gen(function* () {
         const backgrounded = yield* Deferred.make<Info>()
         const result = yield* SynchronizedRef.modifyEffect(
           state.jobs,
-          Effect.fnUntraced(function* (jobs): Effect.fn.Return<readonly [StartResult, Map<string, Active>]> {
+          Effect.fnUntraced(function* (jobs): Effect.fn.Return<
+            readonly [StartResult, Map<string, Active>],
+            TrackingConflict
+          > {
             const existing = jobs.get(input.id)
             if (existing?.info.status === "running") {
+              if (tracked) return yield* new TrackingConflict({})
               return [{ info: snapshot(existing) }, jobs]
             }
-            const scope = yield* Scope.fork(state.scope, "parallel")
-            const job = {
-              info: {
-                id: input.id,
-                type: input.type,
-                title: input.title,
-                status: "running" as const,
-                started_at,
-                metadata: input.metadata,
-                ...(input.notificationID ? { notificationID: input.notificationID } : {}),
-              },
+            if (tracked && state.executions.size >= TRACKED_LIMIT) return yield* new TrackingConflict({})
+            const owner = yield* Scope.fork(state.scope)
+            const scope = yield* Scope.make("parallel")
+            const closed = yield* Deferred.make<void>()
+            let receipt = false
+            if (resourceOwner._tag === "Some")
+              resourceOwner.value.retain(
+                Deferred.await(closed).pipe(
+                  Effect.andThen(
+                    Effect.suspend(() => (receipt ? Effect.void : Effect.die("Native Job shutdown is not settlement"))),
+                  ),
+                ),
+              )
+            const info: Info = {
+              id: input.id,
+              type: input.type,
+              title: input.title,
+              status: "running",
+              started_at,
+              metadata: input.metadata,
+              ...(input.notificationID ? { notificationID: input.notificationID } : {}),
+            }
+            const tracking: Tracked | undefined = tracked
+              ? {
+                  execution: { id: input.id, generation: randomUUID() },
+                  info: { ...info, ...(info.metadata ? { metadata: { ...info.metadata } } : {}) },
+                  settled: false,
+                  scope,
+                }
+              : undefined
+            let closing = false
+            const close = (exit: Exit.Exit<unknown, unknown>, shutdown = false): Effect.Effect<void> =>
+              Effect.gen(function* () {
+                if (closing) return yield* Deferred.await(closed)
+                closing = true
+                // Parent teardown may be waiting on an earlier finalizer before it
+                // reaches this Job. Closed here suppresses receipts, never proves cleanup.
+                receipt = !shutdown && state.scope.state._tag !== "Closed"
+                // Scope.close itself is not a completion barrier once another caller
+                // has marked it Closed. Only this operation closes the resource Scope.
+                const result = yield* Scope.close(scope, exit).pipe(Effect.exit)
+                if (Exit.isSuccess(result) && receipt && tracking) tracking.settled = true
+                yield* Deferred.done(closed, result)
+                // Detach the parent registration after completion, so ordinary Job
+                // history does not accumulate shutdown finalizers. Its callback shares
+                // the completed gate; the original resource Exit remains authoritative.
+                yield* Scope.close(owner, Exit.void).pipe(Effect.exit)
+                return yield* result
+              }).pipe(Effect.uninterruptible)
+            yield* Scope.addFinalizerExit(owner, (exit) => close(exit, true))
+            const job: Active = {
+              info,
               done,
               backgrounded,
               scope,
-              blockingSessions: new Map<SessionSchema.ID, number>(),
+              close: close(Exit.void),
+              blockingSessions: new Map(),
               isBackgrounded: false,
               consumed: false,
               recovery: input.recovery,
+              tracking,
             }
-            return [{ info: snapshot(job), scope }, new Map(jobs).set(input.id, job)]
+            if (tracking) state.executions.set(tracking.execution.generation, tracking)
+            return [{ info: snapshot(job), scope, tracking, done }, new Map(jobs).set(input.id, job)]
           }),
         )
-        if ("scope" in result)
+        if (result.scope) {
+          const scope = result.scope
           yield* restore(input.run).pipe(
+            Effect.provideService(Scope.Scope, scope),
             Effect.exit,
-            Effect.flatMap((exit) => settle(input.id, result.scope, exit)),
+            Effect.flatMap((exit) => settle(input.id, scope, exit)),
             Effect.asVoid,
-            Effect.forkIn(result.scope, { startImmediately: true }),
+            Effect.forkIn(scope, { startImmediately: true }),
           )
-        return result.info
+        }
+        return result
       }),
     )
   })
+
+  const start: Interface["start"] = (input) =>
+    startNative(input, false).pipe(
+      Effect.map((result) => result.info),
+      Effect.orDie,
+    )
+  const startTracked: Interface["startTracked"] = (input) =>
+    startNative(input, true).pipe(
+      Effect.map((result) => {
+        if (!result.tracking || !result.done) throw new Error("Tracked native start lost its generation")
+        return {
+          info: result.info,
+          execution: { ...result.tracking.execution },
+          completion: Deferred.await(result.done),
+        }
+      }),
+    )
+  const lookup = (execution: Execution) => {
+    if (!Schema.is(Execution)(execution)) return undefined
+    const tracked = state.executions.get(execution.generation)
+    return tracked?.execution.id === execution.id ? tracked : undefined
+  }
+  const observeExecution: Interface["observeExecution"] = (execution) =>
+    Effect.sync(() => {
+      const tracked = lookup(execution)
+      return tracked
+        ? { state: tracked.settled ? "settled" : "unsettled", info: structuredClone(tracked.info) }
+        : { state: "unknown" }
+    })
+  const retireExecution: Interface["retireExecution"] = (execution) =>
+    Effect.gen(function* () {
+      const tracked = lookup(execution)
+      if (!tracked) return { state: "unknown" as const }
+      if (!tracked.settled) return { state: "unsettled" as const }
+      state.executions.delete(execution.generation)
+      const job = (yield* SynchronizedRef.get(state.jobs)).get(execution.id)
+      if (job?.tracking === tracked) yield* consume(execution.id, job.scope)
+      return { state: "retired" as const }
+    }).pipe(Effect.uninterruptible)
 
   const wait: Interface["wait"] = Effect.fn("Job.wait")(function* (input) {
     const job = (yield* SynchronizedRef.get(state.jobs)).get(input.id)
@@ -314,10 +481,10 @@ export const make = Effect.gen(function* () {
     )
   })
 
-  const removeBlock = Effect.fnUntraced(function* (input: BlockInput) {
+  const removeBlock = Effect.fnUntraced(function* (input: BlockInput, generation: Scope.Closeable) {
     yield* SynchronizedRef.update(state.jobs, (jobs) => {
       const job = jobs.get(input.id)
-      if (!job || job.info.status !== "running" || job.isBackgrounded) return jobs
+      if (!job || job.scope !== generation || job.info.status !== "running" || job.isBackgrounded) return jobs
       return new Map(jobs).set(input.id, {
         ...job,
         blockingSessions: decrementSession(job.blockingSessions, input.sessionID),
@@ -328,6 +495,10 @@ export const make = Effect.gen(function* () {
   const block: Interface["block"] = Effect.fnUntraced(function* (input) {
     const result = yield* SynchronizedRef.modify(state.jobs, (jobs): readonly [BlockStart, Map<string, Active>] => {
       const job = jobs.get(input.id)
+      const tracked = input.execution ? lookup(input.execution) : undefined
+      if (input.execution && (!tracked || input.execution.id !== input.id)) return [{ type: "missing" }, jobs]
+      if (tracked && job?.tracking !== tracked)
+        return [{ type: "finished", info: structuredClone(tracked.info), generation: tracked.scope }, jobs]
       if (!job) return [{ type: "missing" }, jobs]
       if (job.info.status !== "running") return [{ type: "finished", info: snapshot(job), generation: job.scope }, jobs]
       if (job.isBackgrounded) return [{ type: "backgrounded", info: snapshot(job) }, jobs]
@@ -350,7 +521,7 @@ export const make = Effect.gen(function* () {
       Deferred.await(result.wait.backgrounded).pipe(Effect.map((info) => ({ type: "backgrounded" as const, info }))),
     ).pipe(
       Effect.tap((outcome) => (outcome.type === "finished" ? consume(input.id, result.wait.generation) : Effect.void)),
-      Effect.ensuring(removeBlock(input)),
+      Effect.ensuring(removeBlock(input, result.wait.generation)),
     )
   })
 
@@ -368,11 +539,12 @@ export const make = Effect.gen(function* () {
     return next
   })
 
-  const background: Interface["background"] = Effect.fn("Job.background")(function* (id) {
+  const background: Interface["background"] = Effect.fn("Job.background")(function* (id, generation) {
     const result = yield* SynchronizedRef.modifyEffect(
       state.jobs,
       Effect.fnUntraced(function* (jobs): Effect.fn.Return<readonly [BackgroundResult, Map<string, Active>]> {
         const job = jobs.get(id)
+        if (generation !== undefined && job?.tracking?.execution.generation !== generation) return [{}, jobs]
         // Recoverable work may finish before the caller backgrounds it.
         if (!job || (job.info.status !== "running" && !job.recovery)) return [{}, jobs]
         if (job.isBackgrounded) return [{ info: snapshot(job) }, jobs]
@@ -408,12 +580,13 @@ export const make = Effect.gen(function* () {
     return result.map((item) => item.info)
   })
 
-  const cancel: Interface["cancel"] = Effect.fn("Job.cancel")(function* (id) {
+  const cancel: Interface["cancel"] = Effect.fn("Job.cancel")(function* (id, generation) {
     const completed_at = yield* Clock.currentTimeMillis
     const result = yield* SynchronizedRef.modifyEffect(
       state.jobs,
       Effect.fnUntraced(function* (jobs): Effect.fn.Return<readonly [FinishResult, Map<string, Active>]> {
         const job = jobs.get(id)
+        if (generation !== undefined && job?.tracking?.execution.generation !== generation) return [{}, jobs]
         if (!job) return [{}, jobs]
         if (job.info.status !== "running") return [{ info: snapshot(job), generation: job.scope }, jobs]
         const next = {
@@ -425,15 +598,16 @@ export const make = Effect.gen(function* () {
             completed_at,
           },
         }
+        if (job.tracking) job.tracking.info = snapshot(next)
         yield* persistBackground(next)
         return [
-          { info: snapshot(next), done: job.done, scope: job.scope, generation: job.scope },
+          { info: snapshot(next), done: job.done, close: job.close, generation: job.scope },
           new Map(jobs).set(id, next),
         ]
       }),
     )
     if (result.info && result.done) yield* Deferred.succeed(result.done, result.info)
-    if (result.scope) yield* Scope.close(result.scope, Exit.void)
+    if (result.close) yield* result.close
     if (result.generation) yield* consume(id, result.generation)
     return result.info
   })
@@ -465,6 +639,9 @@ export const make = Effect.gen(function* () {
   return Service.of({
     get,
     start,
+    startTracked,
+    observeExecution,
+    retireExecution,
     wait,
     block,
     background,
