@@ -1,10 +1,11 @@
-/** Native Subagent leaf: permission/depth/model/child resolution precedes native Job dispatch; optional tracking adds owner facts without changing model input. */
+/** Native Subagent leaf: parent/placement/reference permission and claim consumption precede native child side effects. Trusted optional Session rules replace new-child inheritance; provided continuation rules compare against a child reloaded after approvals/consumption and fail ToolFailure on mismatch before switching/progress/admission. Continuation decisions use that fresh record. Omission preserves native inheritance and continuation. Native Job dispatch, cancellation, result/Cause and settlement stay unchanged; no model permission carrier or consumer policy engine is added. */
 export * as SubagentTool from "./subagent.js"
 
 import { ToolFailure } from "@opencode/ai"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Effect, Predicate, Schema } from "effect"
+import { isDeepStrictEqual } from "node:util"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
 import { Job } from "../../job.js"
@@ -154,7 +155,7 @@ export const Plugin = {
                 })
                 .pipe(Effect.mapError((error) => new ToolFailure({ message: `Subagent denied: ${agent.id}`, error })))
 
-              const existing =
+              const previous =
                 input.sessionID === undefined
                   ? undefined
                   : yield* sessions
@@ -165,21 +166,21 @@ export const Plugin = {
                             new ToolFailure({ message: `Subagent session not found: ${input.sessionID}`, error }),
                         ),
                       )
-              if (existing !== undefined && existing.parentID !== context.sessionID)
+              if (previous !== undefined && previous.parentID !== context.sessionID)
                 return yield* new ToolFailure({
-                  message: `Session ${existing.id} is not a child of the current session`,
+                  message: `Session ${previous.id} is not a child of the current session`,
                 })
               const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
               const options = yield* SubagentJob.childInput(context)
               if (
                 options &&
-                (parent.location.workspaceID !== undefined || existing?.location.workspaceID !== undefined)
+                (parent.location.workspaceID !== undefined || previous?.location.workspaceID !== undefined)
               )
                 return yield* new ToolFailure({
                   message: "Tracked child input binding requires implicit-local placement",
                 })
               const text =
-                existing === undefined
+                previous === undefined
                   ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
                   : input.prompt
               const prepared =
@@ -193,7 +194,7 @@ export const Plugin = {
                         ? Effect.fail(new ToolFailure({ message: "Native child preparation is unavailable" }))
                         : references.value.prepare({
                             parent: parent.location,
-                            existing: existing?.location,
+                            existing: previous?.location,
                             directory: options.directory,
                             prompt: { text, files: options.files, agents: options.agents },
                             references: options.resolveReferences,
@@ -204,8 +205,24 @@ export const Plugin = {
                         (error) => new ToolFailure({ message: "Failed to prepare native subagent input", error }),
                       ),
                     )
-                  : { location: existing?.location ?? parent.location, prompt: { text } }
-              const tracking = yield* subagents.prepare(context, existing?.id)
+                  : { location: previous?.location ?? parent.location, prompt: { text } }
+              const tracking = yield* subagents.prepare(context, previous?.id)
+              const existing =
+                previous === undefined || options?.permissions === undefined
+                  ? previous
+                  : yield* sessions.get(previous.id).pipe(
+                      Effect.mapError(
+                        (error) => new ToolFailure({ message: `Subagent session not found: ${previous.id}`, error }),
+                      ),
+                    )
+              if (
+                existing !== undefined &&
+                options?.permissions !== undefined &&
+                !isDeepStrictEqual(options.permissions, existing.permissions)
+              )
+                return yield* new ToolFailure({
+                  message: "Subagent child permissions do not match the existing session",
+                })
               // Continuing with a different agent switches the child, mirroring create semantics
               // where an explicit model wins over the agent's configured model, which wins over the inherited one.
               if (existing !== undefined) {
@@ -231,6 +248,7 @@ export const Plugin = {
                     title: input.description,
                     agent: Agent.ID.make(input.agent),
                     model,
+                    ...(options?.permissions === undefined ? {} : { permissions: options.permissions }),
                   })
                   .pipe(
                     Effect.mapError(

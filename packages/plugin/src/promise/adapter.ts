@@ -238,6 +238,12 @@ function compileEndpoint(endpoint: HttpApiEndpoint.Top) {
  * supplies it, registers through that host and forwards each invocation's
  * AbortSignal. Projection rejection/interruption propagates without raw fallback;
  * it cannot fabricate capability by registering an unknown Session hook key.
+ * The readonly MkChad subagentPermissions flag is forwarded only when the Effect
+ * host supplies true. It performs no negotiation or work and never infers child
+ * rule support from trackSubagent presence or a managed version.
+ * subagentScratch is likewise forwarded only when actually true; native scratch
+ * state and restoration stay owned by the exact execution Scope, not Promise
+ * callback completion or plugin cleanup. No filesystem deletion is added.
  */
 export function fromPromise(plugin: Plugin) {
   return define({
@@ -323,6 +329,8 @@ export function fromPromise(plugin: Plugin) {
         const context2: PromiseContext = {
           app: host.app,
           mkchad: {
+            ...(host.mkchad.subagentPermissions === true ? { subagentPermissions: true as const } : {}),
+            ...(host.mkchad.subagentScratch === true ? { subagentScratch: true as const } : {}),
             ...(host.mkchad.projectText
               ? {
                   projectText: (callback) =>

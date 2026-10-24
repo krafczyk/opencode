@@ -1,7 +1,9 @@
-/** Effect interfaces for scoped host-local operations, including transient text projection; failures propagate without inventing delivery authority. */
+/** Effect interfaces for scoped host-local operations, transient text projection and trusted child Session rules; native validation/authorization failures propagate without inventing delivery or dispatch authority. */
 import type { Effect, Scope } from "effect"
 import type { Tool } from "@opencode/schema/tool"
 import type { PromptInput } from "@opencode/schema/prompt-input"
+import type { Permission } from "@opencode/schema/permission"
+export { Permission } from "@opencode/schema/permission"
 import type { Registration } from "./registration.js"
 import type { SessionTextProjection } from "./session.js"
 
@@ -23,6 +25,10 @@ export interface SubagentChild {
   readonly resolveReferences?: boolean
   readonly files?: PromptInput.Prompt["files"]
   readonly agents?: PromptInput.Prompt["agents"]
+  /** Trusted host-selected Session rules in exact last-match order, validated/detached with native Permission.Rule. Replaces full parent inheritance only for a new child, after native parent/placement/reference approvals and claim consumption, before progress/admission/provider work. Omission preserves native inheritance/continuation; [] supplies no Session rules. Continuation requires structural equality with existing Session rules, including array order, or fails Tool.Error before agent/model/environment mutation or progress/admission. Never a model argument or a subset policy: the trusted consumer owns derivation, while native leaves remain the authorizer. Requires mkchad.subagentPermissions === true on the actual host. */
+  readonly permissions?: Permission.Ruleset
+  /** Opt-in consumer-owned scratch directory, never a model/wire field. Requires subagentScratch === true. Native acquires TMPDIR/TMP/TEMP inside the exact exclusive child Scope before admission/provider work, restores owned keys after descendant/background closure before successor ownership, and retains environment-state proof. Persistent environment omission/behavior stays unchanged; native never allocates or deletes this directory. Only exact settled scratch.environment released (or unapplied with consumer allocation proof) can support consumer cleanup; retained cannot. */
+  readonly scratch?: { readonly directory: string }
 }
 
 /** Exact host-issued reference. Every field must match; UUID id is independent of reused Session/Job IDs and timestamps. */
@@ -64,6 +70,8 @@ export type SubagentObservation =
         readonly error?: string
       }
       readonly serving: readonly SubagentServing[]
+      /** Optional exact native scratch-scope fact. Active/retained do not authorize deletion; omission is not support. Directory ownership/deletion remains consumer responsibility. */
+      readonly scratch?: { readonly directory: string; readonly environment: "unapplied" | "active" | "released" | "retained" }
     }
 
 /** One projected batch entry; original input is host-captured, never transcript-inferred. */
@@ -89,6 +97,10 @@ export interface DeliverySnapshot {
 
 /** Host-only additions; no existing Effect client method is redefined. */
 export interface MkChadDomain {
+  /** Optional host-local feature flag for validated/detached child.permissions and immutable continuation checks in trackSubagent's native leaf. True only with the native owner available; absent on older/durable-only hosts. Check === true before registering a consumer that requires these rules; trackSubagent presence/version alone is insufficient because older hosts discard unknown binding fields. This readonly fact performs no work and grants no dispatch authority; unload still invalidates operations. */
+  readonly subagentPermissions?: true
+  /** Optional truthful native scratch-scope capability. Check === true before a consumer requires child.scratch: old hosts discard that field. No directory allocation/deletion or dispatch authority is granted; exact native observation and consumer ownership still gate cleanup. */
+  readonly subagentScratch?: true
   /**
    * Optional native pre-flattening capability: register a callback in the existing
    * Session hook chain. Edits only transient source-correlated user text, never
@@ -100,7 +112,7 @@ export interface MkChadDomain {
   readonly projectText?: (
     callback: (event: SessionTextProjection) => Effect.Effect<void, unknown>,
   ) => Effect.Effect<Registration, unknown, Scope.Scope>
-  /** Wrap the producer-marked native Subagent executor in the existing registry, including registration as ce_task or a CodeMode tool. Binding runs per canonical invocation; detached JSON/native child options are validated before admission. `delivery` must be current at preparation. Optional `direct` fences unused claims on direct generation rather than subsequent internal-only batches; omission retains native-generation fencing. Returns unchanged native result/Cause/progress/permissions. Non-native executor/invocation, missing/mismatched context, duplicate ownership, malformed/stale binding, inflight child or capacity fails with Tool.Error before admission. Unload invalidates unused wrappers; consumed attempts stay frozen and outlive activation. */
+  /** Wrap the producer-marked native Subagent executor in the existing registry, including registration as ce_task or a CodeMode tool. Binding runs per canonical invocation; detached JSON/native child options (including optional ordered Permission.Ruleset) are validated before native child side effects. `delivery` must be current at preparation. Optional `direct` fences unused claims on direct generation rather than subsequent internal-only batches; omission retains native-generation fencing. Returns unchanged native result/Cause/progress and parent authorization. Child rule derivation belongs to the trusted callback; omission retains native inheritance, while continuation mismatches fail before switching/admission. Non-native executor/invocation, missing/mismatched context, duplicate ownership, malformed/stale binding, inflight child or capacity fails with Tool.Error before admission. Unload invalidates unused wrappers; consumed attempts stay frozen and outlive activation. */
   readonly trackSubagent: (
     execute: Tool.Info["execute"],
     binding: (context: Tool.Context) => Effect.Effect<SubagentBinding, unknown>,

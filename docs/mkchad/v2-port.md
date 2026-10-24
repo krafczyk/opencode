@@ -1108,3 +1108,249 @@ races, unload, composition and callback failure. Its original `Not ready` report
 remains in `review-native-projection-20261013/`; `review-fix.md` records the applied
 disposition. `install-attempt-disposition.md` and `installed-disposition.md`
 preserve failed fixture attempts separately from final acceptance.
+
+## U11 narrow native child-permission prerequisite
+
+The installed U11 p02 reproduction demonstrated a CE consumer-extension gap:
+older hosts discard an unknown `child.permissions` binding field and native
+children inherit the complete parent Session rules. A full parent allow can
+override the general agent's explicit recursion deny; the filtered-parent
+negative control preserves that deny. This is ordinary native inheritance,
+not a native-baseline vulnerability finding. CE U11 remains staged/blocked
+pending its own implementation and qualification.
+
+Both plugin APIs now expose optional readonly
+`ctx.mkchad.subagentPermissions?: true`. A trusted consumer requiring child
+rules must check `ctx.mkchad.subagentPermissions === true` **before registering
+its required dispatch tools or preparing/dispatching work**, and refuse clearly
+otherwise. The flag is host-local and absent on older hosts and durable-only
+embedders without the native Subagent owner. The scoped host and Promise adapter
+forward it only when true; they never infer support from `trackSubagent`
+presence, package/managed version, an unknown hook or a wire marker. It grants
+no execution authority and does not override unload invalidation.
+
+The existing trusted `trackSubagent(execute, binding)` callback may supply
+`child: { permissions?: Permission.Ruleset }`. The exact canonical type is
+`readonly Permission.Rule[]`, with string `action` and `resource` and
+`effect: "allow" | "deny" | "ask"`; both MkChad entrypoints re-export the
+canonical `Permission` namespace, and Promise re-exports Effect's exact
+`SubagentChild` type. The host validates with native `Permission.Rule`/`Ruleset`
+and detaches the array and entries before invoking the native leaf. Malformed,
+non-array, invalid-field and v1-shaped input fails with native tracking
+`Tool.Error` before child creation, progress, admission or provider work.
+Consumed owner facts and detached observations retain these ordered rules.
+
+After native parent `subagent`, placement and reference approvals and tracking
+claim consumption, the native leaf passes supplied rules to the existing
+`Session.create` boundary before progress/admission. This replaces only new-child
+Session inheritance. **Omission preserves full parent inheritance**; an explicit
+empty array means no Session rules. Native configured policy still merges agent
+rules before Session rules with last-match semantics. CE owns exact derivation,
+selection and translation; this seam adds no subset/intersection engine or
+independent authorizer. Native leaves still perform all actual authorization.
+The model-visible subagent input and public wire inputs acquire no permission
+carrier. Model arguments cannot substitute rules for the trusted binding.
+
+For continuation, provided rules must be structurally equal to the existing
+child's Session rules, including exact array order (object key order is immaterial).
+The leaf reloads the child after native approvals and claim consumption, compares
+that fresh record, and uses it for subsequent continuation decisions. A child
+permission update during an interruptible reference approval cannot make the
+comparison use the earlier snapshot. Omitted rules retain the original path.
+Mismatch returns native `ToolFailure`/`Tool.Error` with
+`Subagent child permissions do not match the existing session`, after approvals
+and claim consumption but before any agent/model/environment mutation, progress,
+admission or provider work. Existing authority is never changed. Omitted rules
+retain ordinary native continuation. Parent permission declines retain their
+original Cause; depth, references, cwd, environment, cancellation and exact Job/
+drain settlement continue through their existing native owners.
+
+Source/service evidence belongs to
+`packages/core/test/subagent-permissions.test.ts` and the existing native
+interface/retirement/lifetime and plugin suites. It uses the actual captured
+native executor, native Permission service, tool catalogs and Session execution
+with deterministic provider responses. Evidence is retained under
+`/data1/matthew/mkchad-v1-v2/u11/native-permissions/`. Coordinator qualification
+below establishes the installed native primitive, not CE-derived policy/executor
+implementation, U11 acceptance or integrated routing qualification.
+
+### Native child-permission qualification
+
+The coordinator tested and compiled working-overlay tree
+`f15e1ec99bec577eb0d15380b7bfb80e9e13ddd7`, based on native commit
+`7a0ffc22f7c7507f9f29ce19433c1a3a29fe1fb3`, using authorized Bun 1.4.2 and the
+approved locked dependency snapshot. The final documentation changes are the
+only later source difference; they do not relabel the tested/compiled tree.
+
+| Identity / gate | Observed result |
+| --- | --- |
+| Local tarball SHA-256 | `fbec2fe574adc3fe80368a84f502fd8f77985abaa5c414a7fb850967ee1d7fa8` |
+| Installed binary SHA-256 | `b2a73e9c46075c0154aa3051f0a6b858eba72dfe46b6f22aaf1106ecfae8c6a8` |
+| Embedded web archive SHA-256 | `6b07e3ca3b71516a5eee73e0163e91741acb1723a7a555c927ec3a0691c035de` |
+| Native permission / MkChad host tests | 39 passed |
+| Uninstrumented npm subsystem | 17 passed |
+| Full Core custom runner | 6767 passed, 39 existing CI-profile skips, 0 failed |
+| Plugin package | 9 passed |
+| Root lint/typechecks | 36 successful tasks, 1488 existing warnings, 0 errors |
+
+`build01/installed-identity.json` binds the exact source, tarball, installed binary,
+embedded web and toolchain. Installation used an offline local tarball, scripts
+disabled, existing Node/npm and an explicit private prefix. No dependency or
+runtime substitution occurred.
+
+Installed proof `i02/proof.json` records **11 passed cases and 26 deterministic
+provider requests**, with no provider errors, under production MkChad TLS and
+synthetic authentication. The actual Promise host flag is true. Explicit,
+filtered and empty Session rules preserve the effective general-agent recursion
+deny, hide native `subagent` and create no nested child. Omission inherits the
+complete parent rules and permits an actual nested native child as the control.
+Forged model-input rules cannot replace the host binding. Ordered continuation
+mismatch leaves the child and input/provider state unchanged; a fresh matching
+continuation recovers with distinct exact execution ownership and settlement.
+Parent denial retains native `permission.rejected`, and malformed host rules
+refuse without child work. Exact retained observations start no provider work.
+
+All captured owned processes are terminal; state, pending state and managed
+control are absent, with no cleanup errors. The synthetic consumer does not
+implement CE U11. Held-approval concurrent rule updates, exact consumed-claim
+replay fencing, unload/cancellation and held-finalizer settlement are covered by
+native-service tests rather than counted as installed passes. Physical-provider,
+ARM64/GPU and live-adoption qualification remain outside this proof.
+
+The original review's P1 continuation-freshness finding was reproduced before
+the reload fix and verified by deterministic held-approval and recovery tests;
+its historical `Not ready` report remains unchanged. `review-fix.md` and the
+coordinator acceptance ledger record the resolution. The first installed run
+`i01` remains failed because its fixture expected the wrong parent-denial message;
+`installed-attempt-disposition.md` records the corrected exact native expectation.
+Earlier full/focused npm timeouts remain unexplained and retained. The authorized
+fresh uninstrumented subsystem/full gates passed at unchanged deadlines; this is
+current qualification evidence, not a causal timeout fix or an all-attempts-pass
+claim. See `coordinator-gates.md` and `npm-paired-disposition.md` for that limit.
+
+## U12 narrow native scoped-scratch prerequisite
+
+Installed characterization `u12/p01/proof.json` demonstrated that the existing
+`child.environment` overlay remains in a child after exact old-job settlement.
+Removing its private temp directory then breaks an ordinary later native Shell
+operation that uses the declared TMPDIR. This is the documented persistent
+environment behavior, not a native-baseline vulnerability. CE U12 therefore needs
+an opt-in execution-scoped temp contract before performing scratch deletion.
+
+Both native plugin APIs now expose optional readonly
+`ctx.mkchad.subagentScratch?: true`. A consumer requiring scoped scratch must check
+`=== true` before registration/preparation. Old hosts silently discard unknown
+binding fields; versions, tracking presence and the earlier child-permission flag
+are not support evidence. Durable-only hosts leave the flag absent. Scoped/Promise
+adaptation forwards it only when actually true, with ordinary unload invalidation.
+
+The trusted native binding may supply
+`child: { scratch: { directory: string } }`, where directory is an absolute local
+path selected/owned by the consumer. Native validates/detaches that field before
+child work. There is no model argument or wire carrier. Omission preserves the
+existing persistent `environment` overlay exactly. Native allocates or deletes no
+directory and grants no filesystem cleanup instruction from the path alone.
+
+The tracked owner acquires TMPDIR/TMP/TEMP in the exact exclusive child execution
+Scope before admission/provider work. A readiness gate observes early owned-drain
+failure rather than stranding admission if interruption beats initial startup.
+The restoration finalizer follows actual descendant/background resource closure,
+but completes before that Scope releases the child to a successor. It atomically
+restores only keys still equal to its directory; unrelated concurrent variables,
+newer explicit temp choices, and explicit snapshot clear are preserved.
+
+New nested scratch-bound children restore unscoped parent temp values instead of retaining an
+ancestor's disposable scratch directory, unless the caller explicitly selected a
+persistent temp override. Existing children retain their own baseline. Full host
+inheritance and defined parent variables remain native-owned. Same-child overlapping
+temp leases refuse before mutation; one exact Scope owns one overlay.
+
+Retained native observations optionally include
+`scratch: { directory, environment: "unapplied" | "active" | "released" | "retained" }`.
+Released means no effective TMPDIR/TMP/TEMP still aliases that directory. An
+explicit baseline alias is retained and cannot authorize consumer deletion.
+Unapplied means no scoped overlay was acquired; it is not directory ownership
+proof. CE must combine exact settled Job/drain identity, released/unapplied scratch
+state and its own allocation proof before exact deletion/acknowledgment. Unknown,
+unsettled, active or retained facts never authorize cleanup or fallback.
+
+Source/service evidence lives in `test/session-scratch.test.ts` and the actual
+native binding tests in `test/subagent-permissions.test.ts`. It is recorded under
+`/data1/matthew/mkchad-v1-v2/u12/native-scratch/`. The acquisition and restoration
+registration form one uninterruptible handoff; cancellation before the initial
+drain leaves no leased environment. The candidate below has actual installed
+scratch support. The earlier U11 binary does not acquire this capability merely
+because its version string matches. CE U12 consumer lifecycle/retirement is not
+implemented by this native prerequisite.
+
+### Native scoped-scratch qualification
+
+The coordinator tested and compiled overlay tree
+`cc244c8cd9827299deaa938ba62c53e4f25b119c`, based on native commit
+`7a0ffc22f7c7507f9f29ce19433c1a3a29fe1fb3`. Later changes affect only this
+qualification prose, not runtime/test/build inputs. Authorized Bun 1.4.2 and the
+approved locked dependency donor were used; no dependency or runtime substitution
+occurred. The local Linux x64 candidate includes the embedded web archive and was
+installed offline with scripts disabled under an explicit private prefix.
+
+| Identity / gate | Observed result |
+| --- | --- |
+| Local tarball SHA-256 | `d92f4cb0b3b1ee7ed2bfd9fdeb253cdd25e8380d9e47634c3b17bdc80feb0b30` |
+| Installed binary SHA-256 | `4f9bc8212c1afeca2be8387b72f8380b94fb4e951e4c140eef8eacfa5ac57897` |
+| Embedded web archive SHA-256 | `6b07e3ca3b71516a5eee73e0163e91741acb1723a7a555c927ec3a0691c035de` |
+| Focused scratch/environment/native-host tests | 56 passed, 482 assertions |
+| Core package typecheck | Passed |
+| Plugin package | 9 passed |
+| Root lint/typechecks | 36 successful tasks, 1488 warnings, 0 errors |
+| Current full Core custom runner | 6783 passed, 39 existing CI-profile skips, 0 failures; 108484 assertions across 272 files |
+| Earlier full Core run, retained | **Failed**: 6781 passed, 39 existing CI-profile skips, 2 timed-out tests, 1 between-test error |
+| Fresh observability subsystem | 6 passed at unchanged deadlines; timeout cause unresolved |
+| Authorized npm + observability recovery run | **Failed**: 22 passed, npm fixture timed out at unchanged 5000 ms deadline |
+
+Installed `s01/proof.json` passed **7 cases with 28 deterministic provider
+requests**, no provider errors, production MkChad CA-validated TLS and synthetic
+authentication. The actual native leaf uses scoped temp keys and preserves parent
+and child canaries/cwd. After exact release and removal of only its newly owned
+empty directory, ordinary later native Shell work succeeds using the restored
+baseline; the old exact receipt remains unchanged. An actual completed assistant
+does not release scratch while its background process remains held. Exact closure
+restores temp keys while preserving a cooperative update. Concurrent children
+have independent scratch roots/lifetimes, and an explicit persistent alias is
+reported retained without deletion. All captured processes are terminal, managed
+state/pending/control are absent, and cleanup errors are empty.
+
+**The native scoped-scratch prerequisite is accepted for the recorded Linux x64
+boundary; CE U12 consumer lifecycle/retirement remains separate and pending.** The
+earlier full Core run timed out in the existing npm reification and OTLP initialization
+fixtures. The OTLP timeout also produced a later assertion error after its child
+exited 143. A fresh six-test observability run passed, but no causal repair is
+claimed. With explicit user authorization, one fresh combined npm/observability
+run passed the other 22 tests but again timed out in npm reification. The conditional
+full rerun was therefore not performed. No test deadline, fixture or runtime was
+changed to silence these failures. `coordinator-blocker.md` and
+`coordinator-verification.json` retain the exact failures, source/artifact binding
+and historical bounded disposition. U11 acceptance evidence remains its separate
+historical boundary.
+
+A separately authorized two-run timing investigation subsequently passed the
+untouched single npm fixture and the phase-instrumented fixture at unchanged
+deadlines. Current storage capacity/inodes were ample; host-wide I/O pressure was
+observed without CPU saturation or swap traffic during the probes. Dependency-load
+and shared-cache timing are plausible, but instrumentation/cache warming confound
+comparison, and the earlier slow failure was not reproduced. No attribution to
+other work or causal fix follows. `npm-diagnostic-disposition.json` and the appended
+blocker disposition preserve metrics and exact teardown separately from the failed
+gate. These two diagnostic passes do not replace full Core qualification.
+
+The user then explicitly authorized another full Core gate. Fresh
+`runs/scratch-core-full02` passed the complete custom package runner at unchanged
+test deadlines, with no test filters, npm phase instrumentation, dependency/runtime
+substitution or behavioral changes. Passive aggregate host metrics are retained
+alongside its receipt/log; collection reported no errors. The runner completed in
+184.97 seconds, and the supervisor confirmed exact child teardown with no timeout
+or remaining child handles. The passing gate qualifies the same tested/compiled
+tree above, with current canonical runtime/test/build inputs unchanged. It does
+not prove that disk contention caused the earlier failures or that a timing defect
+was fixed. `coordinator-acceptance.json` and `final-acceptance.md` bind the current
+passing gates, source/artifact identity, installed proof and historical limits;
+the earlier blocked ledger, failed runs and timing evidence remain unchanged.

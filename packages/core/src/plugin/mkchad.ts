@@ -1,4 +1,4 @@
-/** Scoped MkChad host operations; native execution remains owned by Core. */
+/** Scoped MkChad host operations and observable native child-rule support; native validation, authorization and execution remain owned by Core. Unload invalidates operations without clearing consumed facts. */
 export * as PluginMkChad from "./mkchad.js"
 
 import type { MkChadDomain } from "@opencode/plugin/effect/mkchad"
@@ -31,6 +31,10 @@ const EnvironmentInput = Schema.Struct({
  * the existing Session registry. Callback errors become derivation defects;
  * registration owns no authority, provider work or persistent input mutation.
  * Omission leaves the optional capability absent.
+ * The readonly subagentPermissions/subagentScratch flags are true only when
+ * `subagents` is supplied. They advertise validated child rules and exact native
+ * scoped-temp restoration/retained proof, not dispatch or deletion authority.
+ * They are not wire/version capabilities; durable-only hosts leave them absent.
  */
 export function make(
   sessions: Session.Interface,
@@ -38,6 +42,8 @@ export function make(
   hooks?: PluginHooks.Interface,
 ): MkChadDomain {
   return {
+    ...(subagents ? { subagentPermissions: true as const } : {}),
+    ...(subagents ? { subagentScratch: true as const } : {}),
     ...(hooks
       ? {
           projectText: (callback) =>
@@ -83,6 +89,8 @@ export function make(
  * finishes after activation closure is disposed and fails. Each callback receives
  * a detached text-only draft; completion after unload fails before copying edits
  * into the hook chain. Absent host capabilities remain absent.
+ * Optional readonly child-rule and scoped-scratch flags are forwarded only when
+ * true; reading them performs no work and cannot bypass activation invalidation.
  */
 export const scoped = Effect.fn("PluginMkChad.scoped")(function* (host: MkChadDomain) {
   const activationScope = yield* Scope.Scope
@@ -93,6 +101,8 @@ export const scoped = Effect.fn("PluginMkChad.scoped")(function* (host: MkChadDo
     }),
   )
   return {
+    ...(host.subagentPermissions === true ? { subagentPermissions: true as const } : {}),
+    ...(host.subagentScratch === true ? { subagentScratch: true as const } : {}),
     ...(host.projectText
       ? {
           projectText: (callback) =>

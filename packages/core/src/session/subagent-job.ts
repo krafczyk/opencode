@@ -1,4 +1,4 @@
-/** Global native Subagent Job owner and opt-in correlation over exact child drain, native background/descendant resources, and their actual closure lifetime. */
+/** Global native Subagent Job owner: validate/detach trusted rules/scratch inputs and retain exact child/Job/resource closure facts. Scoped temp overlays are acquired before admission and restored inside the exact child Scope before successor ownership. Native never deletes consumer scratch. Malformed bindings fail Tool.Error before the leaf; authorization remains leaf-owned. */
 export * as SubagentJob from "./subagent-job.js"
 
 import { Context, Deferred, Effect, Exit, Layer, Schema, Scope, Semaphore } from "effect"
@@ -25,7 +25,11 @@ import { Tool } from "../tool.js"
 import { ToolInvocation } from "../tool/invocation.js"
 import { KV } from "../kv.js"
 import { PromptInput } from "@opencode/schema/prompt-input"
+import { Permission } from "@opencode/schema/permission"
 import { NativeResources } from "./native-resources.js"
+import { SessionEnvironment } from "./environment.js"
+import { AbsolutePath } from "../schema.js"
+import path from "node:path"
 
 type Recovery = Extract<Job.Recovery, { kind: "subagent" }>
 
@@ -41,13 +45,13 @@ export interface Interface {
     generation?: string,
     notificationID?: SessionMessage.ID,
   ) => Effect.Effect<void>
-  /** Wrap one preceding native executor; binding validation/reservation happens before the native leaf can admit child work. Returns unchanged native Tool result; typed failures remain Tool.Error. */
+  /** Wrap one preceding native executor; callback returns SubagentBinding whose optional child.permissions is validated/detached with native Permission.Rule in exact order and retained with owner facts. Binding validation/reservation happens before the native leaf can create/admit child work. No derived/subset policy is added. Returns unchanged native Tool result/Cause; malformed bindings and ownership failures remain Tool.Error. */
   track: MkChadDomain["trackSubagent"]
   /** Consume optional canonical tracking once, refusing inflight children before native side effects. Ordinary invocations return undefined and allocate no retention. */
   prepare: (context: Tool.Context, childID?: Session.ID) => Effect.Effect<ClaimState | undefined, Tool.Error>
   /** Bind the native-created child before publishing progress. Refuses competing tracked ownership; never admits or resumes. */
   bindChild: (claim: ClaimState, childID: Session.ID) => Effect.Effect<void, Tool.Error>
-  /** Start one tracked native Job with admit-only input then one exclusive child drain. Carry only the caller's optional native resource owner into global Job launch, retaining this Job's actual successful closure in its ancestor without inheriting activation Scope. Each child drain keeps its own owner/UUID for independent Shell/Job/notification resources and receipts. Job finalization observes that exact drain's actual resource closure, even after cancellation; failed closure remains unsettled. Errors refuse admission or surface as native Job outcomes. */
+  /** Start one tracked native Job with admit-only input then one exclusive child drain. Optional child.scratch acquires temp keys in that exact Scope before admission; its restoration finalizer follows descendant/background closure but precedes successor ownership. An early owned-drain failure cannot strand admission waiting for scratch readiness. Carry only the caller's optional native resource owner into global launch, never activation Scope. Retain exact Job/drain and scratch-state facts through unload/cancellation; failed closure remains unsettled. No filesystem cleanup occurs. Errors refuse admission or preserve native Job/Cause outcomes. */
   startTracked: (
     recovery: Recovery,
     claim: ClaimState,
@@ -74,10 +78,12 @@ export type ClaimState = {
   drain?: SessionRunCoordinator.Owned<SessionRunner.RunError>
   serving: SubagentServing[]
   childID?: Session.ID
+  newChild?: boolean
+  scratch?: SessionEnvironment.ScratchLease
 }
 class Claim extends Context.Service<Claim, ClaimState>()("@opencode/SubagentJob/Claim") {}
 
-/** Read validated host child options for the canonical native leaf without consuming dispatch ownership. Returns undefined for ordinary calls; mismatched/already-consumed contexts fail Tool.Error. The leaf must call prepare after all placement/reference permissions finish to recheck lifetime and generations before side effects. No admission, mutation or model work occurs. */
+/** Read validated/detached SubagentChild, including ordered native Session rules, for the supplied canonical Tool.Context without consuming dispatch ownership. Returns undefined for ordinary calls; mismatched/already-consumed contexts fail Tool.Error. The leaf must call prepare after all parent/placement/reference permissions finish to recheck lifetime and generations before side effects, then apply new-child rules or refuse unequal continuation rules. No admission, mutation or model work occurs here. */
 export const childInput = Effect.fn("SubagentJob.childInput")(function* (context: Tool.Context) {
   const optional = yield* Effect.serviceOption(Claim)
   if (optional._tag === "None") return undefined
@@ -116,6 +122,8 @@ const Binding = Schema.Struct({
       resolveReferences: Schema.optionalKey(Schema.Boolean),
       files: PromptInput.Prompt.fields.files,
       agents: PromptInput.Prompt.fields.agents,
+      permissions: Schema.optionalKey(Permission.Ruleset),
+      scratch: Schema.optionalKey(Schema.Struct({ directory: AbsolutePath.check(Schema.makeFilter((directory: string) => path.isAbsolute(directory))) })),
     }),
   ),
 })
@@ -150,6 +158,7 @@ const make = Effect.gen(function* () {
   const jobs = yield* Job.Service
   const executions = yield* SessionExecution.Service
   const kv = yield* KV.Service
+  const environments = yield* SessionEnvironment.Service
   const scope = yield* Scope.Scope
   // Jobs and their completion observers outlive the plugin that launched them.
   // Fork with the global context too, rather than retaining the caller's location.
@@ -172,6 +181,8 @@ const make = Effect.gen(function* () {
         drainGeneration: claim.drain?.generation,
         info: job ? { status: job.info.status, output: job.info.output, error: job.info.error } : undefined,
         serving: claim.serving,
+        ...(claim.binding.child?.scratch ? { scratch: { directory: claim.binding.child.scratch.directory,
+          environment: claim.scratch ? yield* claim.scratch.state : "unapplied" as const } } : {}),
       })
     })
   const lookup = (reference: SubagentReference) => {
@@ -322,6 +333,7 @@ const make = Effect.gen(function* () {
         )
           return yield* failure()
         claim.used = true
+        claim.newChild = childID === undefined
         for (const marker of markers) yield* kv.set(marker, true)
         return claim
       }).pipe(claims.withPermit, Effect.uninterruptible),
@@ -349,6 +361,7 @@ const make = Effect.gen(function* () {
             run: Effect.gen(function* () {
               const assistants: Array<{ id: SessionMessage.ID; delivery: SubagentServing["delivery"] }> = []
               const admitted = yield* Deferred.make<void>()
+              const scratchReady = claim.binding.child?.scratch ? yield* Deferred.make<void>() : undefined
               let accepted = false
               const collect = Effect.gen(function* () {
                 const completed = yield* Effect.forEach(assistants, (item) =>
@@ -392,7 +405,13 @@ const make = Effect.gen(function* () {
               )
               const owned = yield* executions.startOwned!(childID, (drain, generation) => {
                 const resources = NativeResources.make(generation)
-                return Effect.addFinalizer(() => resources.await).pipe(
+                const scratch = claim.binding.child?.scratch
+                const acquire = scratch ? environments.scratch({ sessionID: childID, parentID: recovery.parentSessionID,
+                  directory: scratch.directory, newChild: claim.newChild === true, persistent: claim.binding.child?.environment,
+                }).pipe(Effect.tap((lease) => Effect.sync(() => { claim.scratch = lease })), Effect.asVoid) : Effect.void
+                return acquire.pipe(
+                  Effect.andThen(Effect.addFinalizer(() => resources.await)),
+                  Effect.andThen(scratchReady ? Deferred.succeed(scratchReady, undefined) : Effect.void),
                   Effect.andThen(Deferred.await(admitted)),
                   Effect.andThen(drain),
                   Effect.onExit((exit) => (Exit.isFailure(exit) ? Effect.sync(resources.stop) : Effect.void)),
@@ -418,6 +437,7 @@ const make = Effect.gen(function* () {
               })
               if (!owned) return yield* failure()
               claim.drain = owned
+              if (scratchReady) yield* Deferred.await(scratchReady).pipe(Effect.raceFirst(owned.completion))
               yield* admit
               yield* Deferred.succeed(admitted, undefined)
               yield* owned.completion
@@ -492,5 +512,5 @@ const make = Effect.gen(function* () {
 export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.global> = Node.makeGlobalNode({
   service: Service,
   layer: Layer.effect(Service, make),
-  deps: [Session.node, Job.node, SessionExecution.node, KV.node],
+  deps: [Session.node, Job.node, SessionExecution.node, KV.node, SessionEnvironment.node],
 })

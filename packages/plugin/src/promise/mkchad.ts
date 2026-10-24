@@ -1,4 +1,4 @@
-/** Host-local MkChad seams; registration/reads do not call the HTTP client, admit input or execute work. Failures reject without inventing authority. */
+/** Host-local MkChad seams, including trusted native child Session rules; registration/reads do not call the HTTP client, admit input or execute work. Native validation/authorization failures reject without inventing authority. */
 import type {
   DeliverySnapshot,
   SubagentBinding,
@@ -9,9 +9,15 @@ import type {
 import type { Info, ToolContext } from "./tool.js"
 import type { Registration } from "./registration.js"
 import type { SessionTextProjection } from "./session.js"
+export type { SubagentChild } from "../effect/mkchad.js"
+export { Permission } from "@opencode/schema/permission"
 
 /** Additional host-local operations available to native Promise plugins. */
 export interface MkChadDomain {
+  /** Optional actual-host feature flag, forwarded only when native support exists: trackSubagent validates/detaches child.permissions as native Permission.Ruleset and refuses continuation rule mismatches before switching/admission. Check === true before registering a rules-requiring consumer; old trackSubagent presence or managed version cannot prove support. Absent on older/durable-only hosts. Reading this readonly fact has no side effects or dispatch authority; operations still reject after unload. */
+  readonly subagentPermissions?: true
+  /** Optional actual-host support for child.scratch's exact execution-scoped TMPDIR/TMP/TEMP lease. Check === true before preparing scratch-dependent work; old hosts discard unknown fields. Native restores owned keys before successor ownership and retains released/retained proof, but never deletes the consumer's directory. No dispatch/cleanup authority follows from the flag alone. */
+  readonly subagentScratch?: true
   /**
    * Optional native pre-flattening capability: register a callback in the existing
    * Session hook chain. Edit only transient source-correlated user `text`; stored
@@ -25,7 +31,7 @@ export interface MkChadDomain {
   readonly projectText?: (
     callback: (event: SessionTextProjection, context: { readonly signal: AbortSignal }) => Promise<void> | void,
   ) => Promise<Registration>
-  /** Wrap the captured producer-marked native Subagent executor, including registration as ce_task or a CodeMode tool. Rejects executors not captured from this activation's editor or lacking native provenance. Binding/native child options are detached per canonical invocation and checked against current delivery before admission. Optional direct epoch/generation fences unused claims across internal-only batches; omission retains native-generation fencing. Native result, Cause, permissions and awaited progress remain intact. Missing/mismatched context and duplicate/stale/malformed/inflight/capacity claims reject; unused wrappers expire at unload while consumed native owners outlive it with frozen bindings. */
+  /** Wrap the captured producer-marked native Subagent executor, including registration as ce_task or a CodeMode tool. Rejects executors not captured from this activation's editor or lacking native provenance. Binding/native child options are validated/detached per canonical invocation before native child side effects. Optional child.permissions is the exact native ordered Permission.Ruleset selected by this trusted callback, never model input; parent approvals remain native, omission preserves inheritance, and continuation mismatches reject before switching/admission. Require subagentPermissions === true when supplying rules. Optional direct epoch/generation fences unused claims across internal-only batches; omission retains native-generation fencing. Native result, Cause, parent authorization and awaited progress remain intact. Missing/mismatched context and duplicate/stale/malformed/inflight/capacity claims reject; unused wrappers expire at unload while consumed native owners outlive it with frozen bindings. */
   readonly trackSubagent: (
     execute: Info["execute"],
     binding: (context: ToolContext) => Promise<SubagentBinding>,

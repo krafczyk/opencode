@@ -19,6 +19,17 @@ import { executeTool, toolIdentity } from "../lib/tool"
 const it = testEffect(PluginTestLayer)
 
 describe("MkChad host environment", () => {
+  it.live("does not advertise native child permissions without the Subagent owner", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const host = PluginMkChad.make(sessions)
+      expect(host.subagentPermissions).toBeUndefined()
+      expect((yield* PluginMkChad.scoped(host)).subagentPermissions).toBeUndefined()
+      expect(host.subagentScratch).toBeUndefined()
+      expect((yield* PluginMkChad.scoped(host)).subagentScratch).toBeUndefined()
+    }),
+  )
+
   it.live("Effect projection independent caller Scope cannot outlive plugin unload", () =>
     Effect.gen(function* () {
       const plugins = yield* Plugin.Service
