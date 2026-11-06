@@ -137,6 +137,12 @@ remain separate from this configuration policy. This setting requires a build
 containing the configurable-ceiling change; `v1.18.35-mkchad.1` still uses a
 fixed 180K ceiling.
 
+#### Web UI Mathematics
+
+The V1 web UI supports inline `\(...\)` and `$...$` mathematics, and display
+`\[...\]` and `$$...$$` equations, including multiline streamed equations.
+See [Web UI mathematics](docs/web-ui-mathematics.md) for syntax and behavior.
+
 #### Release Administration
 
 The [1.18.35 MkChad port notes](docs/releases/1.18.35-mkchad.1.md) record the

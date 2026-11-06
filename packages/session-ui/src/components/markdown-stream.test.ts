@@ -1,8 +1,66 @@
 import { describe, expect, test } from "bun:test"
 import { canReusePendingBlock } from "./markdown-projection"
 import { project, stream } from "./markdown-stream"
+import { createMarkdownParser } from "@opencode-ai/ui/context/marked-parser"
 
 describe("markdown stream", () => {
+  const parser = createMarkdownParser((code) => `<pre>${code}</pre>`)
+
+  test.each(["$$", "\\["])("keeps multiline %s math together through streaming and completion", async (open) => {
+    const close = open === "$$" ? "$$" : "\\]"
+    const formula = `${open}\nT_{\\mathrm{transfer}} =\n\nN_{\\mathrm{commands}}\\,d_{\\mathrm{command}}\n+ B_{\\mathrm{transferred}}\\,d_{\\mathrm{byte}}.\n${close}`
+    const text = `Before\n\n${formula}\n\nAfter`
+    let projection = project(undefined, "", true)
+    for (let index = 1; index <= text.length; index++) {
+      projection = project(projection, text.slice(0, index), true)
+    }
+    expect(projection.blocks.map((block) => block.raw)).toEqual(["Before\n\n", `${formula}\n\n`, "After"])
+    for (const value of [projection, project(projection, text, false), project(undefined, text, false)]) {
+      const html = (await Promise.all(value.blocks.map((block) => Promise.resolve(parser.parse(block.src))))).join("")
+      expect(html).toContain('class="katex-display"')
+      expect(html).not.toContain("katex-error")
+      expect(html).not.toMatch(/<(?:ul|li|em|strong)>/)
+    }
+  })
+
+  test.each([
+    "$$\nx_{t+1} = w^{*}\n$$",
+    "\\[\nx_{t+1} = w^{*}\n\\]",
+    "Inline \\(x_{t+1} = w^{*}\\).",
+    "Inline $x_{t+1} = w^{*}$.",
+  ])("preserves TeX from Markdown healing in a live tail: %s", async (text) => {
+    const live = project(undefined, text, true)
+    const streamed = (await Promise.all(live.blocks.map((block) => Promise.resolve(parser.parse(block.src))))).join("")
+    expect(streamed).toBe(await parser.parse(text))
+    expect(streamed).toContain('class="katex')
+    expect(streamed).not.toContain("katex-error")
+  })
+
+  test.each([
+    "**Formula \\(x_{t+1} = w^{*}\\)",
+    "Formula $x_{t+1}$ and [docs](https://example.com/gu",
+    "Formula \\(x_{t+1}\\) and `\\(x_{t+1}\\)` and \\(x_{t+1}\\).",
+    "Literal \uE0000 and formula \\(x_{t+1}\\).",
+  ])("heals surrounding prose without altering math or literal code: %s", async (text) => {
+    const live = stream(text, true)
+    const html = (await Promise.all(live.map((block) => Promise.resolve(parser.parse(block.src))))).join("")
+    expect(html).toContain('class="katex"')
+    expect(html).not.toContain("katex-error")
+    expect(html).not.toContain("streamdown:incomplete-link")
+    if (text.startsWith("**")) expect(html).toContain("<strong>")
+    if (text.includes("`")) expect(html).toContain("<code>\\(x_{t+1}\\)</code>")
+    if (text.includes("\uE000")) expect(html).toContain("\uE0000")
+  })
+
+  test("renders a final equation delivered with the stream completion update", async () => {
+    const live = project(undefined, "Before\n\n\\[\nx_1", true)
+    const text = `${live.text}\n+ x_2\n\\]`
+    const final = project(live, text, false)
+    const html = (await Promise.all(final.blocks.map((block) => Promise.resolve(parser.parse(block.src))))).join("")
+    expect(html).toContain('class="katex-display"')
+    expect(html).not.toContain("<li>")
+  })
+
   test("heals incomplete emphasis while streaming", () => {
     expect(stream("hello **world", true)).toEqual([{ raw: "hello **world", src: "hello **world**", mode: "live" }])
     expect(stream("say `code", true)).toEqual([{ raw: "say `code", src: "say `code`", mode: "live" }])

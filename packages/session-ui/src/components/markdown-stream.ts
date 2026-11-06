@@ -1,5 +1,6 @@
-import { marked, type Tokens } from "marked"
+import { Marked, type Tokens } from "marked"
 import remend from "remend"
+import { markdownMath } from "@opencode-ai/ui/context/marked-math"
 import { completedProjection } from "./markdown-projection"
 
 export type Block = {
@@ -14,6 +15,13 @@ export type Projection = {
   text: string
   blocks: Block[]
 }
+
+// Equations must be recognized before ordinary Markdown can split their bodies into lists or paragraphs.
+const lexer = new Marked(markdownMath, {
+  // This lexer only projects raw blocks and finds math to protect during healing.
+  // Unfinished emphasis must not consume TeX's `*`/`_` before we find its delimiters.
+  tokenizer: { emStrong: () => undefined, del: () => undefined },
+})
 
 function refs(text: string) {
   if (!text.includes("]:")) return false
@@ -47,13 +55,31 @@ function closesFence(raw: string, suffix: string) {
 }
 
 function heal(text: string) {
-  return remend(text, { linkMode: "text-only" })
+  const math: string[] = []
+  let marker = "\uE000"
+  while (text.includes(marker)) marker += "\uE000"
+  let masked = text
+  void lexer.walkTokens(lexer.lexer(text), (token) => {
+    if (token.type !== "inlineKatex" && token.type !== "blockKatex") return
+    const placeholder = `\`${marker}${math.length}\``
+    math.push(token.raw)
+    masked = masked.replaceAll(token.raw, () => placeholder)
+  })
+  // remend understands code spans, but treats TeX scripts and bracket delimiters as unfinished Markdown.
+  const healed = remend(masked, { linkMode: "text-only" })
+  return math.reduce((value, raw, index) => value.replaceAll(`\`${marker}${index}\``, () => raw), healed)
 }
 
+/**
+ * Projects Markdown text into renderable blocks. Live projection shares the
+ * renderer's math syntax and heals unfinished prose without editing complete
+ * equations. Completed input is passed through as one full block. Returns new
+ * block descriptions without rendering HTML or modifying global Markdown state.
+ */
 export function stream(text: string, live: boolean): Block[] {
   if (!live) return completedProjection(text).blocks
   if (refs(text)) return [{ raw: text, src: heal(text), mode: "live" }] satisfies Block[]
-  const tokens = marked.lexer(text)
+  const tokens = lexer.lexer(text)
   const tail = tokens.findLastIndex((token) => token.type !== "space")
   if (tail < 0) return [{ raw: text, src: heal(text), mode: "live" }] satisfies Block[]
   const last = tokens[tail]
@@ -85,6 +111,12 @@ export function stream(text: string, live: boolean): Block[] {
   return [...result, { raw, src: openCode(code.raw), mode: "code", language: language(code.lang) }]
 }
 
+/**
+ * Updates a previous projection for the current text and streaming state.
+ * Append-only code updates reuse stable blocks; replacements are reprojected.
+ * Finishing a stream preserves complete blocks and finalizes its tail, while a
+ * fresh completed message uses the full-text parser path. No input is mutated.
+ */
 export function project(previous: Projection | undefined, text: string, live: boolean): Projection {
   if (!live) {
     const current =
