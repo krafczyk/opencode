@@ -28,6 +28,7 @@ const projectTerminalSnapshot = (draft: DraftAssistant, event: SessionEvent.Step
     }
 }
 
+/** Project a durable Session event through the supplied message adapter. Returns an Effect applying message changes; adapter/schema failures propagate. Direct-directory moves derive an instruction-reset marker and recorded predecessor placement for replay, while native moves retain their ordinary history semantics. */
 export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
   type DraftTool = WritableDraft<SessionMessage.AssistantTool>
   type DraftText = WritableDraft<SessionMessage.AssistantText>
@@ -118,15 +119,24 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
         }),
       "session.moved": (event) =>
         Effect.gen(function* () {
+          const previous = yield* adapter.getLocation()
           yield* adapter.appendMessage(
             SessionMessage.LocationSwitched.make({
               id: SessionMessage.ID.fromEvent(event.id),
               type: "location-switched",
-              metadata: event.metadata,
+              metadata: event.data.directoryControl ? { ...event.metadata, instructionReset: true } : event.metadata,
               location: event.data.location,
               projectID: event.data.projectID,
               subpath: event.data.subpath,
-              previous: yield* adapter.getLocation(),
+              // Adoption lives in the Project aggregate, so a Session-only replay
+              // may still expose its creation Project at this point.
+              previous: event.data.directoryControl
+                ? {
+                    ...previous,
+                    location: event.data.directoryControl.expectedSource,
+                    projectID: event.data.directoryControl.projectID,
+                  }
+                : previous,
               time: { created },
             }),
           )

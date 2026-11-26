@@ -8,12 +8,12 @@ import { Clock, Context, DateTime, Effect, Layer, Schema } from "effect"
 import { map } from "effect/Array"
 import path from "path"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
+import { FSUtil } from "@opencode/util/fs-util"
 import { App } from "../app.js"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { Location } from "../location.js"
 import { Project } from "../project.js"
-import { upsertProject } from "../project/sql.js"
 import { AbsolutePath, RelativePath } from "../schema.js"
 import { Session } from "../session.js"
 import { Slug } from "../util/slug.js"
@@ -35,6 +35,7 @@ export interface Interface {
     sessionID: Session.ID
     sanitize?: boolean
   }) => Effect.Effect<Data, Session.NotFoundError | Session.MessageDecodeError>
+  /** Import settled Data into the supplied Location.Ref, retaining exported Session identity/history. Project/subpath use the committed exact markerless binding or native persistent resolution. Publishes creation and imported messages atomically; returns projected Info. Existing identity fails ImportConflictError, missing parent fails NotFoundError; database defects propagate. */
   readonly import: (input: {
     data: Data
     location: Location.Ref
@@ -49,7 +50,7 @@ const layer = Layer.effect(
     const app = yield* App.Metadata
     const bus = yield* Bus.Service
     const { db } = yield* Database.Service
-    const projects = yield* Project.Service
+    const resolveLocation = yield* Location.resolver
     const sessions = yield* Session.Service
     const encodeMessage = Schema.encodeSync(SessionMessage.Info)
 
@@ -71,8 +72,7 @@ const layer = Layer.effect(
           .pipe(Effect.orDie)
         if (recorded) return yield* new ImportConflictError({ sessionID })
         if (input.data.info.parentID) yield* sessions.get(input.data.info.parentID)
-        const project = yield* projects.resolve(input.location.directory)
-        yield* upsertProject(db, project).pipe(Effect.orDie)
+        const project = yield* resolveLocation(input.location)
         const importedAt = yield* Clock.currentTimeMillis
         const messages = input.data.messages.filter(isSettled).map((message, index) => {
           const encoded = encodeMessage(message)
@@ -159,7 +159,7 @@ const layer = Layer.effect(
 export const node = makeGlobalNode({
   service: Service,
   layer,
-  deps: [App.node, Bus.node, Database.node, Project.node, Session.node],
+  deps: [App.node, Bus.node, Database.node, Project.node, FSUtil.node, Session.node],
 })
 
 function isSettled(message: SessionMessage.Info) {

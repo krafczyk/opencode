@@ -6,7 +6,7 @@ import { Event } from "./event.js"
 import { FinishReason } from "./llm.js"
 import { Content } from "./tool.js"
 import { Model } from "./model.js"
-import { NonNegativeInt, PositiveInt, RelativePath } from "./schema.js"
+import { AbsolutePath, NonNegativeInt, PositiveInt, RelativePath } from "./schema.js"
 import { SessionID } from "./session-id.js"
 import { SessionMetadata } from "./session-metadata.js"
 import { Location } from "./location.js"
@@ -94,6 +94,10 @@ export const Moved = Event.durable({
   schema: {
     ...Base,
     ...SessionInbox.MovePayload.fields,
+    /** Present only for confirmed MkChad directory control: replay asserts the source/project, registers root, and resets this Session's baseline atomically. Ordinary native queued moves retain their instruction epoch and registration policy. */
+    directoryControl: optional(
+      Schema.Struct({ expectedSource: Location.Ref, projectID: Project.ID, root: AbsolutePath }),
+    ),
   },
 })
 export type Moved = typeof Moved.Type

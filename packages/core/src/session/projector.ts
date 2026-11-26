@@ -24,6 +24,9 @@ import { Project } from "@opencode/schema/project"
 import { AbsolutePath, RelativePath } from "../schema.js"
 import type { SessionSchema } from "./schema.js"
 import { ProjectTable } from "../project/sql.js"
+import { WorktreeTable } from "../worktree/sql.js"
+import { KVTable } from "../kv/sql.js"
+import { directoryBindingKey } from "./mkchad-directory-state.js"
 
 type DatabaseService = Database.Interface["db"]
 type MessageEvent = Exclude<
@@ -474,6 +477,27 @@ const layer = Layer.effectDiscard(
     )
     yield* bus.project(SessionEvent.Moved, (event) =>
       Effect.gen(function* () {
+        const control = event.data.directoryControl
+        if (control) {
+          yield* db
+            .insert(WorktreeTable)
+            .values({ project_id: control.projectID, directory: control.root, time_created: event.created })
+            .onConflictDoNothing()
+            .run()
+            .pipe(Effect.orDie)
+          const value = { projectID: control.projectID, root: control.root }
+          yield* db
+            .insert(KVTable)
+            .values({
+              key: directoryBindingKey(event.data.location),
+              value,
+              time_created: event.created,
+              time_updated: event.created,
+            })
+            .onConflictDoUpdate({ target: KVTable.key, set: { value, time_updated: event.created } })
+            .run()
+            .pipe(Effect.orDie)
+        }
         yield* run(db, event)
         yield* db
           .update(SessionTable)
@@ -487,6 +511,7 @@ const layer = Layer.effectDiscard(
           .where(eq(SessionTable.id, event.data.sessionID))
           .run()
           .pipe(Effect.orDie)
+        if (control) yield* InstructionState.reset(db, event.data.sessionID)
       }),
     )
     // Sessions whose ownership came from the directory's previous resolution

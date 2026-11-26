@@ -95,6 +95,8 @@ export interface PublishOptions {
   readonly global?: boolean
   /** Local operational projection committed atomically with a new durable event. Not replayed or serialized. */
   readonly commit?: (seq: number) => Effect.Effect<void>
+  /** Publish-only predecessor assertion for a durable event, run before its projectors in the same immediate transaction. Failure rolls back publication. Not serialized or run by replay; durable facts must remain projector-owned. */
+  readonly beforeProject?: Effect.Effect<void>
   /** Host-only durable publication seam: capture observer notification after successful projection, without awaiting it under an admission lock. Caller must run the captured Effect after releasing its lock; it remains interruptible. No notification is captured on failed projection. */
   readonly deferNotification?: (notification: Effect.Effect<void>) => void
 }
@@ -293,6 +295,7 @@ export function configured(options?: Options) {
             readonly strictOwner?: boolean
           },
           commit?: (seq: number) => Effect.Effect<void>,
+          beforeProject?: PublishOptions["beforeProject"],
         ) {
           return Effect.gen(function* () {
             const durable = definition.durable
@@ -399,6 +402,7 @@ export function configured(options?: Options) {
                           durable: { aggregateID, seq, version: durable.version },
                         } as Event.Payload
                         const route = yield* prepareRoutes([committed])
+                        if (beforeProject) yield* beforeProject
                         for (const projector of list) {
                           yield* projector(committed)
                         }
@@ -454,24 +458,37 @@ export function configured(options?: Options) {
           event: Event.Payload<D>,
           commit?: PublishOptions["commit"],
           deferNotification?: PublishOptions["deferNotification"],
+          beforeProject?: PublishOptions["beforeProject"],
         ) {
           return Effect.gen(function* () {
-            if (!definition.durable && commit)
+            if (!definition.durable && (commit || beforeProject))
               return yield* Effect.die(
                 new InvalidDurableEventError({
                   type: event.type,
-                  message: "Local commit hooks require a durable event",
+                  message: beforeProject
+                    ? "Pre-projection assertions require a durable event"
+                    : "Local commit hooks require a durable event",
                 }),
               )
             if (definition.durable) {
               const aggregateID = (event.data as Record<string, unknown>)[definition.durable.aggregate]
               if (typeof aggregateID !== "string")
-                return yield* commitDurableEvent(definition, event as Event.Payload, undefined, commit).pipe(
-                  Effect.as(event),
-                )
+                return yield* commitDurableEvent(
+                  definition,
+                  event as Event.Payload,
+                  undefined,
+                  commit,
+                  beforeProject,
+                ).pipe(Effect.as(event))
               return yield* durableLocks.withLock(aggregateID)(
                 Effect.gen(function* () {
-                  const committed = yield* commitDurableEvent(definition, event as Event.Payload, undefined, commit)
+                  const committed = yield* commitDurableEvent(
+                    definition,
+                    event as Event.Payload,
+                    undefined,
+                    commit,
+                    beforeProject,
+                  )
                   if (!committed) return event
                   event = committed.event as Event.Payload<D>
                   if (deferNotification) deferNotification(notify(event as Event.Payload, true))
@@ -529,6 +546,7 @@ export function configured(options?: Options) {
               } as Event.Payload<D>,
               options?.commit,
               options?.deferNotification,
+              options?.beforeProject,
             )
           })
         }
@@ -557,6 +575,7 @@ export function configured(options?: Options) {
                   definition,
                   aggregateID,
                   commit: options?.commit,
+                  beforeProject: options?.beforeProject,
                   event: {
                     id: options?.id ?? Event.ID.create(),
                     created: yield* Clock.currentTimeMillis,
@@ -629,6 +648,7 @@ export function configured(options?: Options) {
                                 )
                             }
                             const event = queued[index]
+                            if (item.beforeProject) yield* item.beforeProject
                             for (const projector of projectors.get(
                               versionedType(item.definition.type, item.definition.durable.version),
                             ) ?? []) {

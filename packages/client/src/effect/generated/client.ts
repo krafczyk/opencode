@@ -107,6 +107,10 @@ import type {
   SessionEnvironmentOutput,
   SessionViewInput,
   SessionViewOutput,
+  SessionInspectInput,
+  SessionInspectOutput,
+  SessionChangeDirectoryInput,
+  SessionChangeDirectoryOutput,
   MessageListInput,
   MessageListOutput,
   ModelListInput,
@@ -790,6 +794,25 @@ const EndpointSessionView = (raw: RawClient["server.session"]) => (input: Sessio
     ),
   )
 
+const EndpointSessionInspect = (raw: RawClient["server.session"]) => (input: SessionInspectInput) =>
+  preserveEffect<SessionInspectOutput>()(
+    raw["session.inspect"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointSessionChangeDirectory = (raw: RawClient["server.session"]) => (input: SessionChangeDirectoryInput) =>
+  preserveEffect<SessionChangeDirectoryOutput>()(
+    raw["session.changeDirectory"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { expectedSource: input["expectedSource"], destination: input["destination"] },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   list: EndpointSessionList(raw),
   stats: EndpointSessionStats(raw),
@@ -844,6 +867,8 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   },
   environment: EndpointSessionEnvironment(raw),
   view: EndpointSessionView(raw),
+  inspect: EndpointSessionInspect(raw),
+  changeDirectory: EndpointSessionChangeDirectory(raw),
 })
 
 const EndpointMessageList = (raw: RawClient["server.message"]) => (input: MessageListInput) =>

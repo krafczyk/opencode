@@ -70,6 +70,23 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Project") {}
 
+/** Compare remote project identities without I/O. SSH/SCP and HTTPS share host/path identity; file, local, empty and malformed origins have no identity. This is cooperative project correctness, not authorization. */
+export function normalizeOrigin(input: string): string | undefined {
+  const value = input.trim()
+  if (!value) return undefined
+  const parts = (host: string, name: string) => {
+    const pathname = name
+      .replace(/^\/+/, "")
+      .replace(/\.git\/?$/, "")
+      .replace(/\/+$/, "")
+    return host && pathname ? `${host.toLowerCase()}/${pathname}` : undefined
+  }
+  const parsed = URL.parse(value)
+  if (parsed) return parsed.protocol === "file:" ? undefined : parts(parsed.hostname, parsed.pathname)
+  const scp = value.match(/^([^@/:]+@)?([^/:]+):(.+)$/)
+  return scp ? parts(scp[2], scp[3]) : undefined
+}
+
 function fromRow(row: typeof ProjectTable.$inferSelect): Info {
   const icon =
     row.icon_url || row.icon_url_override || row.icon_color
@@ -265,33 +282,10 @@ const layer = Layer.effect(
     const remote = Effect.fnUntraced(function* (repo: Git.Repository) {
       const origin = yield* git.remote.get(repo)
       if (!origin) return undefined
-      const normalized = url(origin)
+      const normalized = normalizeOrigin(origin)
       if (!normalized) return undefined
       return ID.make(Hash.fast(`git-remote:${normalized}`))
     })
-
-    function url(input: string) {
-      const value = input.trim()
-      if (!value) return undefined
-
-      const parsed = URL.parse(value)
-      if (parsed) {
-        if (parsed.protocol === "file:") return undefined
-        return parts(parsed.hostname, parsed.pathname)
-      }
-      const scp = value.match(/^([^@/:]+@)?([^/:]+):(.+)$/)
-      if (scp) return parts(scp[2], scp[3])
-      return undefined
-    }
-
-    function parts(host: string, name: string) {
-      const pathname = name
-        .replace(/^\/+/, "")
-        .replace(/\.git\/?$/, "")
-        .replace(/\/+$/, "")
-      if (!host || !pathname) return undefined
-      return `${host.toLowerCase()}/${pathname}`
-    }
 
     const rootCommit = Effect.fnUntraced(function* (repo: Git.Repository) {
       const root = (yield* git.history.rootCommits(repo))[0]

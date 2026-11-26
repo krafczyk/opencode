@@ -152,7 +152,7 @@ export interface Interface {
   readonly list: (input?: ListInput) => Effect.Effect<{
     readonly data: SessionSchema.Info[]
   }>
-  /** Create/adopt a native Session. Parent children inherit placement, metadata and permissions unless explicitly overridden by this host input; optional host-only childLocation selects placement at creation without waking or moving work. Ordinary location remains exclusive with parentID. Projection shares admission ordering with deletion; observer notification runs interruptibly outside the lock/claim. Returns projected Info; missing parent fails NotFoundError, and a conflicting MkChad fence fails InProgress before destination persistence or creation. childLocation is not a wire field. */
+  /** Create/adopt a native Session. Parent children inherit placement, metadata and permissions unless explicitly overridden by this host input; optional host-only childLocation selects placement at creation without waking or moving work. Project/subpath honor committed exact-Location markerless bindings, with native resolution otherwise. Ordinary location remains exclusive with parentID. Projection shares admission ordering with deletion; observer notification runs interruptibly outside the lock/claim. Returns projected Info; missing parent fails NotFoundError, and a conflicting MkChad fence fails InProgress before destination persistence or creation. childLocation is not a wire field. */
   readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError | MkChadControls.InProgress>
   /** Fork projected history through the latest message or before input.before into a new Session at the source placement. Returns its projected Info; missing/empty history retains native errors, and a MkChad fence refuses InProgress before publishing the fork. */
   readonly fork: (
@@ -334,7 +334,7 @@ const layer = Layer.effect(
     const database = yield* Database.Service
     const db = database.db
     const bus = yield* Bus.Service
-    const projects = yield* Project.Service
+    const resolveLocation = yield* Location.resolver
     const execution = yield* SessionExecution.Service
     const llm = yield* LLMClient.Service
     const transport = yield* SessionModelTransport.Service
@@ -466,7 +466,7 @@ const layer = Layer.effect(
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
         let notification = Effect.void
         const create = Effect.gen(function* () {
-          const project = yield* projects.resolve(location.directory)
+          const project = yield* resolveLocation(location)
           const created = yield* SessionInbox.serialized(
             sessionID,
             Effect.gen(function* () {

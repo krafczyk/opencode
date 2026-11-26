@@ -101,6 +101,10 @@ import type {
   SessionEnvironmentOutput,
   SessionViewInput,
   SessionViewOutput,
+  SessionInspectInput,
+  SessionInspectOutput,
+  SessionChangeDirectoryInput,
+  SessionChangeDirectoryOutput,
   MessageListInput,
   MessageListOutput,
   ModelListInput,
@@ -1114,6 +1118,29 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      inspect: (input: SessionInspectInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: SessionInspectOutput }>(
+          {
+            method: "GET",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/inspect`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      changeDirectory: (input: SessionChangeDirectoryInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: SessionChangeDirectoryOutput }>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/directory`,
+            body: { expectedSource: input["expectedSource"], destination: input["destination"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
     },
     message: {
       list: (input: MessageListInput, requestOptions?: RequestOptions) =>

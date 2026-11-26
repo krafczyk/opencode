@@ -45,6 +45,7 @@ import { EventLog } from "@opencode/schema/event-log"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { Form } from "@opencode/schema/form"
 import { PublicSessionMessage } from "./message.js"
+import { MkChadControls } from "@opencode/schema/mkchad-controls"
 
 const ParentIDFilter = Schema.Union([
   Session.ID,
@@ -917,6 +918,35 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           identifier: "session.view",
           summary: "View session",
           description: "Mark the idle transition observed by the viewer as viewed.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.get("session.inspect", "/api/session/:sessionID/inspect", {
+        params: { sessionID: Session.ID },
+        success: Schema.Struct({ data: MkChadControls.Inspection }),
+        error: SessionNotFoundError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "session.inspect",
+          summary: "Inspect selected session",
+          description:
+            "Read authoritative placement and privacy-safe aggregate counts/activity without transcript bodies, registration, execution or provider requests. Local activity is observational, not a mutation lease.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.changeDirectory", "/api/session/:sessionID/directory", {
+        params: { sessionID: Session.ID },
+        payload: Schema.Struct({ expectedSource: AbsolutePath, destination: AbsolutePath }),
+        success: Schema.Struct({ data: MkChadControls.ChangeDirectoryResult }),
+        error: SessionNotFoundError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "session.changeDirectory",
+          summary: "Change selected session directory",
+          description:
+            "Under Session and exact-Location ownership, check expected durable source and noop before blockers/discovery, then atomically register an eligible same-project root, change exact placement and reset only this Session's context baseline. Preserves identity/history and both working trees; creates no prompt/provider work. Returns confirmed completed/noop, refused or precommit_failed after admission reopens. Missing Session is typed not-found. Shared optional authentication and request-selected context retain native policy; project validation is cooperative correctness, not authorization/confinement. Never retry automatically after response/event loss; reconcile with an exact Session read.",
         }),
       ),
     )

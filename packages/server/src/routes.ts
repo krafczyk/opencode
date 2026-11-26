@@ -16,6 +16,8 @@ import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Project } from "@opencode/core/project"
 import { Worktree } from "@opencode/core/worktree"
 import { Session } from "@opencode/core/session"
+import { MkChadDirectory } from "@opencode/core/session/mkchad-directory"
+import { MkChadInspect } from "@opencode/core/session/mkchad-inspect"
 import { Instance } from "@opencode/core/instance/service"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { ShellSelect } from "@opencode/core/shell/select"
@@ -61,6 +63,8 @@ const applicationServiceNodes = [
   Project.node,
   Worktree.node,
   Session.node,
+  MkChadDirectory.node,
+  MkChadInspect.node,
   Instance.node,
   SessionTransfer.node,
   SdkPlugins.node,

@@ -5,6 +5,7 @@ import { Schema } from "effect"
 import { Location } from "./location.js"
 import { ProjectID } from "./project-id.js"
 import { SessionID } from "./session-id.js"
+import { Session } from "./session.js"
 import { AbsolutePath, NonNegativeInt, optional } from "./schema.js"
 
 /** An overlapping session/exact-location control refused work before admission. */
@@ -42,3 +43,32 @@ export const Inspection = Schema.Struct({
   control: Control,
 }).annotate({ identifier: "MkChadControls.Inspection" })
 export interface Inspection extends Schema.Schema.Type<typeof Inspection> {}
+
+/** Direct directory-control arguments. Expected durable source rejects delayed delivery; destination is exact placement, not a worktree operation. */
+export const ChangeDirectoryInput = Schema.Struct({
+  sessionID: SessionID,
+  expectedSource: AbsolutePath,
+  destination: AbsolutePath,
+}).annotate({ identifier: "MkChadControls.ChangeDirectoryInput" })
+export interface ChangeDirectoryInput extends Schema.Schema.Type<typeof ChangeDirectoryInput> {}
+
+/** Cooperative correctness refusals; these do not implement object ACLs or filesystem confinement. Missing Sessions use the native typed not-found error. */
+export const DirectoryRefusal = Schema.Literals([
+  "stale_source",
+  "blocked",
+  "missing_directory",
+  "not_directory",
+  "not_git",
+  "origin_missing",
+  "origin_mismatch",
+]).annotate({ identifier: "MkChadControls.DirectoryRefusal" })
+export type DirectoryRefusal = typeof DirectoryRefusal.Type
+
+/** Confirmed completion/noop includes the authoritative Session after admission restoration. Precommit failure changes nothing. Transport/event loss requires exact read, never automatic mutation retry; no durable deduplication is supplied. */
+export const ChangeDirectoryResult = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("completed"), session: Session.Info }),
+  Schema.Struct({ type: Schema.Literal("noop"), session: Session.Info }),
+  Schema.Struct({ type: Schema.Literal("refused"), reason: DirectoryRefusal }),
+  Schema.Struct({ type: Schema.Literal("precommit_failed") }),
+]).annotate({ identifier: "MkChadControls.ChangeDirectoryResult" })
+export type ChangeDirectoryResult = typeof ChangeDirectoryResult.Type

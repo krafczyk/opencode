@@ -160,6 +160,30 @@ export type FormExternalField = { key: string; type: "external"; url: string; ti
 
 export type FormValue = string | number | "Infinity" | "-Infinity" | "NaN" | boolean | Array<string>
 
+export type MkChadControlsClassification =
+  | "primary_worktree"
+  | "recognized_worktree"
+  | "registered_directory"
+  | "unregistered"
+
+export type MkChadControlsControl = {
+  activity: "idle" | "active" | "unknown"
+  control: "none" | "session" | "location"
+  claims: number
+  jobs: number
+  pendingInputs: { queue: number; steer: number }
+  pendingInteractions: { permission: number; form: number }
+}
+
+export type MkChadControlsDirectoryRefusal =
+  | "stale_source"
+  | "blocked"
+  | "missing_directory"
+  | "not_directory"
+  | "not_git"
+  | "origin_missing"
+  | "origin_mismatch"
+
 export type ModelReasoningField = "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
 
 export type ModelMaxTokensField = "max_completion_tokens" | "max_tokens"
@@ -1001,7 +1025,13 @@ export type SessionMoved = {
   type: "session.moved"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
-  data: { sessionID: SessionID; location: LocationRef; projectID: ProjectID; subpath?: RelativePath }
+  data: {
+    sessionID: SessionID
+    location: LocationRef
+    projectID: ProjectID
+    subpath?: RelativePath
+    directoryControl?: { expectedSource: LocationRef; projectID: ProjectID; root: AbsolutePath }
+  }
 }
 
 export type SessionRenamed = {
@@ -1429,6 +1459,15 @@ export type SessionUsageRecorded = {
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: { sessionID: SessionID; source: "title" | "compaction"; cost: MoneyUSD; tokens: TokenUsageInfo }
+}
+
+export type MkChadControlsInspection = {
+  session: { id: SessionID; location: LocationRef }
+  project: { id: ProjectID; primaryDirectory: AbsolutePath }
+  location: { classification: MkChadControlsClassification; root?: AbsolutePath }
+  directories: Array<{ directory: AbsolutePath; classification: MkChadControlsClassification }>
+  counts: { userPrompts: number; completedAssistantResponses: number }
+  control: MkChadControlsControl
 }
 
 export type LocationShutdown = {
@@ -2153,6 +2192,25 @@ export type SessionPermissions = {
   data: { sessionID: SessionID; permissions: PermissionRuleset }
 }
 
+export type SessionInfo1 = {
+  id: SessionID
+  parentID?: SessionID
+  fork?: { sessionID: SessionID; boundary: SessionForkBoundary }
+  projectID: ProjectID
+  agent?: AgentID
+  model?: ModelRef
+  cost: MoneyUSD
+  tokens: TokenUsageInfo
+  outcome?: "succeeded" | "failed" | "interrupted"
+  time: { created: number; updated: number; idle?: number; viewed?: number; archived?: number }
+  title?: string
+  location: LocationRef
+  subpath?: RelativePath
+  metadata?: SessionMetadata
+  permissions?: PermissionRuleset
+  revert?: SessionRevert
+}
+
 export type ConfigEntry =
   | {
       type: "document"
@@ -2386,6 +2444,12 @@ export type SessionsResponse = {
   data: Array<SessionInfo>
   cursor: { previous?: SessionsCursor | null; next?: SessionsCursor | null }
 }
+
+export type MkChadControlsChangeDirectoryResult =
+  | { type: "completed"; session: SessionInfo1 }
+  | { type: "noop"; session: SessionInfo1 }
+  | { type: "refused"; reason: MkChadControlsDirectoryRefusal }
+  | { type: "precommit_failed" }
 
 export type SessionInboxInfo = SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction | SessionInboxMove
 
@@ -5821,6 +5885,18 @@ export type SessionViewInput = {
 }
 
 export type SessionViewOutput = void
+
+export type SessionInspectInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type SessionInspectOutput = { data: MkChadControlsInspection }["data"]
+
+export type SessionChangeDirectoryInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly expectedSource: { readonly expectedSource: string; readonly destination: string }["expectedSource"]
+  readonly destination: { readonly expectedSource: string; readonly destination: string }["destination"]
+}
+
+export type SessionChangeDirectoryOutput = { data: MkChadControlsChangeDirectoryResult }["data"]
 
 export type MessageListInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]

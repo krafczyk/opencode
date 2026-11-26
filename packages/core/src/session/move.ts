@@ -40,7 +40,7 @@ export class DestinationUnavailableError extends Schema.TaggedError<DestinationU
 ) {}
 
 export interface Interface {
-  /** Native queued movement for a Session ID, directory and optional workspace/delivery mode. Resolves the destination (which may persist native registration), enqueues placement and wakes execution; success is not a confirmed direct directory-control commit. Native destination/not-found failures propagate. A conflicting MkChad source/destination fence refuses InProgress before resolution or placement side effects. */
+  /** Native queued movement for a Session ID, directory and optional workspace/delivery mode. Resolves the destination through committed exact-Location markerless bindings or native resolution (which may persist registration), enqueues placement and wakes execution; success is not a confirmed direct directory-control commit. Native destination/not-found failures propagate. A conflicting MkChad source/destination fence refuses InProgress before resolution or placement side effects. */
   readonly move: (input: {
     sessionID: Session.ID
     directory: AbsolutePath
@@ -63,7 +63,7 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const fs = yield* FSUtil.Service
     const global = yield* Global.Service
-    const projects = yield* Project.Service
+    const resolveLocation = yield* Location.resolver
     const locations = yield* LocationServiceMap.Service
     const store = yield* SessionStore.Service
     const execution = yield* SessionExecution.Service
@@ -92,7 +92,7 @@ const layer = Layer.effect(
           const info = yield* fs.stat(directory).pipe(Effect.orElseSucceed(() => undefined))
           if (!info) return yield* new DestinationNotFoundError({ directory })
           if (info.type !== "Directory") return yield* new DestinationNotDirectoryError({ directory })
-          const project = yield* projects.resolve(directory)
+          const project = yield* resolveLocation({ directory, workspaceID: input.workspaceID })
           const destination: SessionInbox.MovePayload = {
             location: Location.Ref.make({ directory, workspaceID: input.workspaceID }),
             projectID: project.id,

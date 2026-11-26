@@ -28,6 +28,7 @@ import type { Snapshot } from "@opencode/schema/snapshot"
 import type { Shell } from "@opencode/schema/shell"
 import type { Provider } from "@opencode/schema/provider"
 import type { Form } from "@opencode/schema/form"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 import type { Integration } from "@opencode/schema/integration"
 import type { Mcp } from "@opencode/schema/mcp"
 import type { Credential } from "@opencode/schema/credential"
@@ -502,6 +503,16 @@ export type SessionLogOutput =
             readonly location: { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
             readonly projectID: Project.ID
             readonly subpath?: RelativePath | undefined
+            readonly directoryControl?:
+              | {
+                  readonly expectedSource: {
+                    readonly directory: AbsolutePath
+                    readonly workspaceID?: Workspace.ID | undefined
+                  }
+                  readonly projectID: Project.ID
+                  readonly root: AbsolutePath
+                }
+              | undefined
           }
         }
       | {
@@ -1304,6 +1315,20 @@ export type SessionViewInput = { readonly sessionID: Session.ID; readonly idle: 
 export type SessionViewOutput = void
 export type SessionViewOperation<E = never> = (input: SessionViewInput) => Effect.Effect<SessionViewOutput, E>
 
+export type SessionInspectInput = { readonly sessionID: Session.ID }
+export type SessionInspectOutput = MkChadControls.Inspection
+export type SessionInspectOperation<E = never> = (input: SessionInspectInput) => Effect.Effect<SessionInspectOutput, E>
+
+export type SessionChangeDirectoryInput = {
+  readonly sessionID: Session.ID
+  readonly expectedSource: AbsolutePath
+  readonly destination: AbsolutePath
+}
+export type SessionChangeDirectoryOutput = MkChadControls.ChangeDirectoryResult
+export type SessionChangeDirectoryOperation<E = never> = (
+  input: SessionChangeDirectoryInput,
+) => Effect.Effect<SessionChangeDirectoryOutput, E>
+
 export interface SessionApi<E = never> {
   readonly list: SessionListOperation<E>
   readonly stats: SessionStatsOperation<E>
@@ -1358,6 +1383,8 @@ export interface SessionApi<E = never> {
   }
   readonly environment: SessionEnvironmentOperation<E>
   readonly view: SessionViewOperation<E>
+  readonly inspect: SessionInspectOperation<E>
+  readonly changeDirectory: SessionChangeDirectoryOperation<E>
 }
 
 export type MessageListInput = {

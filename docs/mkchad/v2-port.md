@@ -160,13 +160,14 @@ mapping also covers the customization subjects in preserved v1 history.
 - **CE child rendering — U11, U22 (pending):** routed child-session task
   cards in TUI/App and CE role labels (`254ed08da2`, `a14eac77ed`,
   `632078fd23`); use native-v2 CE and protect the separate v1 entrypoint.
-- **Session/project controls — U19 source/focused; U20–U24, U35 pending:**
-  scoped admission and aggregate inspection are implemented below routes. Atomic
-  directory control, selected context reload, guarded project reload and internal
-  move-registration intent remain with their later owners. Preserve control
-  semantics rather than recreate old runtime APIs.
+- **Session/project controls — U19/U20 source/focused; U21–U24, U35 pending:**
+  scoped admission, aggregate inspection and atomic selected-session directory
+  control are implemented. U20 exposes the direct directory/inspection routes and
+  replay-consistent registration intent described below. Selected context reload,
+  guarded Location reload and client presentation remain with their later owners.
+  Preserve control semantics rather than recreate old runtime APIs.
 - **Control consumers — U20–U24, U35 and U14–U17, U22–U24 (pending):**
-  published session control API, App selected controls, TUI reconciliation and
+  remaining session control API, App selected controls, TUI reconciliation and
   hardened control lifecycle; the latter group owns exact synchronization/recovery.
 - **App recovery — U14–U17, U22–U24 (pending):** confirmed resync
   completion, status reconciliation and stale-state recovery (`5256999e0d`,
@@ -2046,3 +2047,317 @@ ordering. Broader lifecycle-bracketing rewrites, shared completion abstractions 
 unmeasured performance changes were not adopted during this unit. The existing
 OpenCode security stance is unchanged; these additions enforce only the specified
 MkChad control ordering and its inspection/transport contract.
+
+## U20: atomic selected-session directory control
+
+U20 traces **R11/R13/R16, F4, AE8/AE10 and KTD8**, from U19 child HEAD
+`5faf7ef7390c6ef018c67cc28f57beee6748789d`. `behavior_changed: true`.
+This is deterministic source/service/HTTP evidence, not installed qualification.
+
+### Direct API and responsibility
+
+`@opencode/core/session/mkchad-directory` exports `MkChadDirectory.Service`
+and its process-global `node`. `change(input: MkChadControls.ChangeDirectoryInput)`
+accepts `{ sessionID: Session.ID, expectedSource: AbsolutePath,
+destination: AbsolutePath }`. Browser-safe contracts live in
+`@opencode/schema/mkchad-controls`; runtime ownership stays in Core.
+
+The operation acquires U19's Session fence, checks the current durable source,
+then checks canonical same-directory noop **before** inspecting blockers or the
+destination filesystem/Git repository. A missing Session is native typed
+`Session.NotFoundError`. A stale expected source refuses even if the requested
+destination would otherwise be noop. Same-directory noop needs neither idle state
+nor a discoverable source directory. Canonical comparison is lexical absolute-path
+normalization; it performs no filesystem discovery.
+
+For a non-noop, U19 aggregate inspection under ownership must report idle with no
+unknown observation, unresolved native execution claim, queued/steered input,
+running/closing Job or shell, permission or form. The operation does not load
+transcript or interaction bodies to evaluate eligibility. It checks that the
+destination exists and is a directory. A containing same-Project registered root
+(including the primary directory) is eligible without Git-origin validation.
+Otherwise read-only Git discovery must find a checkout/worktree whose normalized
+origin matches the selected Project's primary checkout. Missing/non-directory,
+non-Git, origin-less/file-origin and mismatched unregistered destinations refuse
+before persistence. `Project.normalizeOrigin(string)` exposes the unchanged native
+SSH/SCP/HTTPS host/path comparison policy; file/local/malformed remotes supply no
+identity. `Project.resolve` is never used as preflight.
+
+After preflight, compatible exact source/destination Location fences are acquired
+under the Session fence, outside admission claims and database transactions. They
+order inbound placement and destination controls without fencing the whole Project.
+One native `SessionEvent.Moved` publication commits registration, exact placement,
+the native location-switch history marker and deletion of **only this Session's**
+`InstructionState` baseline. Existing history/metadata/identity and unrelated
+Sessions remain intact. The next native instruction preparation establishes a new
+baseline; the control itself starts no instruction discovery graph or provider.
+
+The moved event's optional `directoryControl` payload records the expected source,
+same Project and registration root. A publish-only `Bus.PublishOptions.beforeProject`
+assertion checks the live Session/project/source before projection inside the native
+immediate transaction. Replay does not run that assertion: native Project adoption
+is a cross-aggregate fact that need not appear in a rebuilt Session stream. The
+projector registers the root with event creation time, updates placement and resets
+the baseline. The registration intent is durable
+and replayable, not a local commit hook. Registration or later projector failure
+rolls back the entire transition. Nested destinations keep exact placement and
+root-relative subpath. Ordinary native queued moves omit this payload and retain
+their existing admission/completion and instruction-epoch behavior.
+
+The direct move also derives `metadata.instructionReset: true` on its projected
+location-switch message. Runner history and model-context preview omit only
+instruction-update System notices preceding the latest such sequence. The stored
+messages and user-visible history retain those notices unchanged. Thus the next
+destination model request uses the fresh destination baseline without reactivating
+source policies; later destination updates remain chronological. Ordinary native
+queued moves derive no reset marker and keep their previous chronological refresh.
+The marker and the direct move's recorded predecessor Project are reconstructed
+from the existing durable control payload, without a new event or wire schema.
+
+The same projector transaction stores the explicit control's Project/root binding
+in native KV, keyed by exact destination directory and optional workspace identity
+(`mkchad.directory:` plus the JSON tuple). It works even when optional event
+archival is disabled, and event replay reproduces the binding. Markerless Location
+acquisition uses that binding and its existing Worktree/Project registration, so a
+registered plain root outside the primary checkout runs under the completed
+Session's Project rather than a new directory-hash Project. Under the exact
+destination fence, the control observes the existing owner before publication.
+An incompatible owner with resident Sessions, pending Forms/permissions or running
+shells refuses `blocked` before committing a binding, placement or baseline reset;
+an acquiring owner also refuses rather than being replaced without observation.
+An idle, empty incompatible graph is detached only after successful commit, and
+its replacement is acquired lazily. A matching Project/root graph is retained,
+including unrelated Sessions' Form owners. Cold acquisition also preserves native
+Sessions with an incompatible Project, while an existing same-Project binding may
+accept more Sessions before its first graph acquisition. Preflight never boots that graph. Marked
+directories retain native VCS resolution; placements without explicit control
+state retain native resolution. No ambiguity refusal or native identity/security
+policy is added.
+
+`Location.resolver` captures the native Project/filesystem/Database services and
+returns a resolver accepting an exact `Location.Ref`. Runtime graph acquisition,
+`Session.create` (including ordinary inherited subagent children), native queued
+movement destination resolution and `SessionTransfer.import` share it. Each call
+reads the current committed binding, so later admissions persist the same Project
+and registered-root-relative subpath used by runtime tools. Bound import reuses the
+existing Project without rewriting its VCS metadata; native fallback already
+persists its resolved Project. Direct-control preflight remains read-only and does
+not use this resolver.
+
+`MkChadControls.ChangeDirectoryResult` is a closed union:
+
+- `{ type: "noop", session: Session.Info }`: confirmed unchanged placement.
+- `{ type: "completed", session: Session.Info }`: authoritative post-commit Session.
+- `{ type: "refused", reason }`: `stale_source`, `blocked`, `missing_directory`,
+  `not_directory`, `not_git`, `origin_missing` or `origin_mismatch`.
+- `{ type: "precommit_failed" }`: native mutation/projection failed atomically.
+
+All confirmed results are returned after admission restoration. Observer notification
+is deferred until ownership releases. Notification/caller/transport loss after commit
+cannot undo committed state or justify a mutation retry. Native unexpected read or
+notification defects propagate; callers reconcile uncertainty with exact Session
+reads. There is no durable deduplication ledger or automatic retry.
+
+The existing Session HttpApi group exposes:
+
+- `POST /api/session/:sessionID/directory`, JSON `{ expectedSource, destination }`,
+  response `{ data: ChangeDirectoryResult }`; generated
+  `client.session.changeDirectory(input)` unwraps `data`.
+- `GET /api/session/:sessionID/inspect`, response `{ data: Inspection }`; generated
+  `client.session.inspect({ sessionID })` unwraps `data` and uses U19's read-only
+  aggregate contract. Inspection alone does not acquire a mutation lease.
+
+Missing Session maps to native HTTP 404 `SessionNotFoundError`; malformed payloads
+keep native HTTP 400 handling. `handlers/mkchad-controls.ts` forwards decoded input
+once from the existing Session handler. Native optional authentication and
+request-selected context are preserved. Same-project/directory checks are trusted-
+operator correctness guardrails, **not authorization, confinement, object ACLs,
+stronger credentials/permissions or malicious-same-user protection**. This unit adds
+no prompt, model-visible tool call, provider request, working-tree/index/branch change,
+worktree creation, context-reload action or Location reload.
+
+Session-scoped HTTP form creation reserves a short U19 admission claim **before**
+reading durable placement or selecting its native Form owner, and retains the claim
+through registration. An active Session or exact-Location fence returns the existing
+HTTP 400 `InvalidRequestError` with `kind: "control_in_progress"` and its native
+scope message. This prevents a directory change from completing with a concurrently
+registered form stranded in the old Location. Form list/get/reply/cancel remain
+available to settle existing interactions; ordinary form behavior is unchanged.
+
+### U20 verification and limits
+
+All Bun/formatter/generator checks ran serially with `/usr/sbin/bun` 1.4.2 through
+`/tmp/mkchad-v1/opencode-v2-port/u20/run.py`, using only the prepared
+`u19/source` snapshot/dependencies. Each label has fresh HOME/XDG/cache/tmp/service
+roots and explicit `OPENCODE_DB`, with receipts and logs under `u20/runs/`.
+
+- `red-core-01` witnessed the initially absent direct Core module after the first
+  real-Git/atomicity/refusal tests were authored. `red-server-01` witnessed the
+  absent routes (HTTP 404); one subsequent JSON parse failure in that run is fixture
+  fallout, not a separate behavioral red.
+- `focused-core-05`: **27 pass**, covering independent same-origin Git checkout and
+  real linked worktree, nested registered non-Git placement, dirty/staged/untracked/
+  ignored bytes and exact Git index preservation, branch/HEAD/worktree-list identity,
+  all refusal categories, actual active/retrying execution, pending categories,
+  baseline isolation, rollback, source/project assertions, replay, exact-Location
+  ordering and notification loss. Deferred gates and the native test clock replace
+  wall-clock race sleeps. `negative-atomic-replay-01` disabled only the new projector
+  branch in the disposable snapshot: five selected cases failed, one native
+  missing-Session case still passed. The branch was then restored.
+- `affected-core-01`: **178 pass, zero failures/skips**, across 12 files, including
+  the 27 new cases, unchanged U19 admission/inspection tests and native move,
+  projector, instruction-state/system-prompt/instructions, Project, Bus routing,
+  execution and retry tests.
+- `affected-server-final-01`: **30 pass, zero failures/skips**, across 12 files,
+  including five new handler cases. They exercise authenticated and optional-auth
+  routes, durable ID/source targeting with a different request-selected directory,
+  typed missing/malformed/refused/noop/precommit outcomes, aggregate inspection and
+  a generated Promise client whose response is discarded **after the real handler
+  commits**. It dispatches one mutation, then repairs through generated exact reads.
+- `affected-client-final-01`: **58 unchanged Promise/Effect client tests pass**.
+  Core, Schema, Protocol, Server and Client package typechecks pass in
+  `types-core-02`, `types-schema-01`, `types-protocol-final-01`,
+  `types-server-final-01` and `types-client-final-01`. Changed-file lint has zero
+  warnings/errors (`lint-changed-01`); pinned Prettier 3.6.2 formats the authored TS.
+- Finding #1's bounded form followup reproduces the actual HTTP race at Deferred-held
+  Git preflight and moved-event publication: `forms-red-01` observed create **200**,
+  post-move get **404**, and **one** pending form in the original native owner. Both
+  active fence scopes also admitted creation, and held registration had no claim.
+  `forms-green-02` passes **six** focused HTTP cases, including claims before the
+  durable placement read and through native registration, refusal at both fence
+  scopes, unchanged reads/reply/cancel, and successful fresh-owner create/get/cancel
+  after the move. These use real Git, Database, Form owners and HTTP handlers, not a
+  listening/installed server. Server typecheck passes in `forms-types-server-01`.
+  `forms-affected-server-01` passes **36 tests across 13 files**;
+  `forms-affected-core-01` passes **89 tests across five files**, including unchanged
+  native Form and move tests. Both have zero failures/skips. Changed-file lint and
+  pinned formatting pass in `forms-lint-01` and `forms-format-check-02`.
+- Finding #2's external markerless-root proof (`project-red-01`) completed under
+  Project `2106e13b43c42ee60aadce354ba58a892b4d7229`, then acquired runtime Project
+  `0535303ccb8880d9cc182d50e15b6f108772a111`; the actual native
+  `opencode.worktree_list` returned no worktrees. `project-red-cached-02` also
+  reproduced the mismatch with a previously acquired native graph. The strengthened
+  Core fixture now proves cold/cached owner agreement, exact nested placement,
+  no preflight graph/project creation, native worktree listing, binding replay,
+  binding/reset/registration rollback and zero-provider behavior. A matching-owner
+  regression (`project-red-matching-owner-01`) prevented unnecessary graph teardown
+  from closing another Session's Form owner. `project-green-matching-owner-01`
+  passes **30 U20 Core cases**. The HTTP test also verifies completion, inspection,
+  acquired runtime ownership and native worktree listing with event archival
+  disabled. Final affected runs pass **247 Core tests across 17 files**
+  (`project-affected-core-final-01`) and **37 Server tests across 13 files**
+  (`project-affected-server-final-01`), including all six preserved form-race cases;
+  both have zero failures/skips. Final Core/Server typechecks pass in
+  `project-types-core-final-02` / `project-types-server-final-01`; six-file lint
+  and pinned formatting pass in `project-lint-final-01` /
+  `project-format-check-final-02`. Exact attempts and paths are recorded in
+  `/tmp/mkchad-v1/opencode-v2-port/u20/project-result.md`. This fix changes no public
+  Protocol/event schema, generated output or native Project-resolution policy.
+- The serial integration followup reproduced a populated incompatible owner in
+  `project-integration-red-02`: an unrelated native Session and pending Form existed
+  at the external markerless destination before registration. Direct movement
+  completed, cancelled the Form, changed native Form GET to **404**, and left
+  inspection reporting zero pending Forms under a differently routed Project.
+  The precommit occupancy check now refuses `blocked`, preserves the native owner,
+  Project/history and pending Form, and leaves reply available through native HTTP
+  routing (`project-integration-green-server-01`: **1 pass**). Final affected runs
+  pass **261 Core tests across 18 files** and **38 Server tests across 13 files**
+  (`project-integration-affected-core-01` / `project-integration-affected-server-01`),
+  with no failures/skips. These include resident-only occupancy and a valid native
+  global Form without a resident Session, plus all six unchanged form-race cases.
+  Empty cold/cached and matching-owner fixtures remain supported. Core/Server
+  package types and narrow formatting pass. Exact attempts, fixture corrections
+  and final evidence are recorded in
+  `/tmp/mkchad-v1/opencode-v2-port/u20/project-integration-result.md`.
+- Findings #3/#4's paired replay/baseline correction confirms both behavioral reds
+  before production edits in `replay-baseline-red-03`: native Session-aggregate
+  replay after markerless/unborn/remote Project adoption fails the old predecessor
+  assertion; actual next destination requests include a source instruction-update
+  System notice alongside the fresh destination baseline, both live and replayed.
+  `replay-baseline-focused-core-01` passes **37 directory cases**, including adopted
+  aggregate replay, persisted/user-visible notice preservation, actual direct and
+  replayed next model requests, native queued movement retaining chronological
+  updates, later destination refresh, and rollback of a deliberate in-transaction
+  predecessor change. Final affected checks pass **371 Core tests across 21 files**
+  and **38 Server tests across 13 files**, zero failures/skips
+  (`replay-baseline-affected-core-01` / `replay-baseline-affected-server-01`). Existing
+  form races and occupied incompatible owner preservation remain green. Core/Server
+  types pass in `replay-baseline-types-core-02` / `replay-baseline-types-server-01`.
+  Exact attempts, fixture corrections and paths are recorded in
+  `/tmp/mkchad-v1/opencode-v2-port/u20/fix-replay-baseline-result.md`.
+- Review-02 finding #1's binding-admissions followup reproduced all five actual
+  caller mismatches before production edits (`binding-admissions-red-01`): ordinary
+  child, top-level creation, queued movement, import and the native subagent tool
+  persisted a directory-hash Project while runtime tools used the committed
+  Project. Inspection and Project-filtered listing disagreed. Six new directory
+  cases cover those callers and native marked-directory fallback after binding;
+  the subagent case uses a Deferred latch after real child creation, then releases
+  and completes through the native runner with one fixture model request. All
+  other new admission cases observe zero requests. The focused directory suite
+  passes **43 cases** (`binding-admissions-focused-core-01`); final affected runs
+  pass **389 Core tests across 22 files** and **38 Server tests across 13 files**
+  (`binding-admissions-affected-core-01` / `binding-admissions-affected-server-01`),
+  zero failures/skips. Existing native tests, replay/baseline corrections,
+  occupied-owner preservation and all six form-race tests remain intact. Core and
+  Server types, changed-file lint and pinned formatting pass. Exact attempts and
+  paths are recorded in
+  `/tmp/mkchad-v1/opencode-v2-port/u20/fix-binding-admissions-result.md`.
+
+Provider-boundary sentinels use actual native owners/database/events. Idle controls,
+refusals, replay and HTTP/client-loss cases observe **zero provider requests**;
+active/retrying cases deliberately create one existing request and confirm the
+control creates no successor. The native location-switch marker is retained, not
+misreported as a prompt/provider/tool call.
+
+`generate-final-01` ran `bun run generate` in `packages/client`. Generated outputs
+were copied faithfully from the snapshot (never hand-edited):
+`src/effect/api/api.ts`, `src/effect/generated/client.ts`,
+`src/promise/generated/client.ts`, `src/promise/generated/types.ts`. New endpoints
+are appended after native Session endpoints so generation preserves existing native
+type names. `check-generated-final-01` successfully regenerated the identical four
+files, but its final **Git clean-diff gate exits 1** because the snapshot's historical
+index does not include U20's uncommitted generated additions. Byte-for-byte equality
+against the transferred first-generation files was separately confirmed after this
+second generation. That worker result is not counted as a passing gate. The
+coordinator's candidate-index regeneration check is recorded below.
+
+Intermediate failures were new-fixture mistakes (native location-switch history
+expectation, omitted exposed test services, permission/form setup, event-version
+spelling, Server-only unavailable `drizzle-orm` import and Bun fetch typing), all
+corrected without changing native tests or installing dependencies. Exact attempts
+and dispositions are retained in `u20/result.md`. Every executed command receipt
+reports no timeout and no remaining child handles. Installed/compiled qualification,
+U21/U35 and client UI/reconciliation remain later gates;
+this unit makes no installed or live-adoption claim.
+
+### Authoritative U20 integration verification
+
+The initial nine-lens review and independent validation identified four functional
+defects. A targeted correctness/reliability followup identified one further binding
+integration defect; independent validation confirmed it. All five are fixed and
+covered by native-path regressions. The coordinator additionally reproduced and
+corrected occupied incompatible destination-owner teardown during integration.
+External cross-model review remained unavailable; the initial review completed its
+local adversarial fallback. These are cooperative correctness findings, not a
+broader native security stance.
+
+Final coordinator checks used the same sole prepared snapshot and isolated wrapper:
+
+| Check | Observed result | Receipt label |
+|---|---|---|
+| Affected Core, including all 43 directory cases and U19 regression coverage | **962 passed, 20 inherited skips, zero failures**, 47 files | `host-final-core-02` |
+| Affected Server, including direct controls, form races and existing routes | **38 passed, zero failures**, 13 files | `host-final-server-02` |
+| Existing Promise/Effect Client tests | **58 passed, zero failures**, two files | `host-final-client-01` |
+| Literal `bun run check:generated` | **Passed**, generated bytes unchanged | `host-check-generated-01` |
+| Root `bun run check` | **Passed**, all **36** typecheck tasks successful; **1488** inherited lint advisories, zero errors | `host-root-check-02` |
+
+The generation check used an explicit private candidate Git index under `u20/`,
+seeded from the snapshot baseline and containing only the four intended generated
+additions. Regeneration then produced no diff against those candidate bytes; it
+changed neither canonical nor default snapshot index state. Final canonical/snapshot
+equality also covers the generated files. The later binding fix changed no public
+contract or generated consumer, so that generation evidence remains applicable.
+The root check was repeated only after that material integration correction;
+previous green runs remain historical evidence. Final receipts report no timeout
+or remaining child handles. Source diff checks pass; existing native tests and the
+user's OpenCode security disposition remain unchanged.

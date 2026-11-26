@@ -2,11 +2,17 @@ import { Instance } from "@opencode/core/instance/service"
 import { LocationServiceMap } from "@opencode/core/location-services"
 import { Session } from "@opencode/core/session"
 import { LocationNotFoundError, InvalidRequestError, SessionNotFoundError } from "@opencode/protocol/errors"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { HttpRouter, HttpServerRequest } from "effect/http"
 import { HttpApiMiddleware } from "effect/http-api"
 import { locationErrors, requestRef, sessionInfo, type LocationServices } from "../location"
+import { controlInProgress } from "../handlers/mkchad-admission-error"
 
+/**
+ * Select the native Form owner. Session form creation claims fresh placement through
+ * registration and maps active MkChad fences to HTTP 400; reads/settlement and the
+ * global sentinel retain native routing.
+ */
 export class FormLocationMiddleware extends HttpApiMiddleware.Service<
   FormLocationMiddleware,
   { provides: LocationServices }
@@ -14,6 +20,7 @@ export class FormLocationMiddleware extends HttpApiMiddleware.Service<
   error: [InvalidRequestError, SessionNotFoundError, LocationNotFoundError],
 }) {}
 
+/** Build Session form routing from native services; placement and Form failures keep their existing HTTP mappings. */
 export const formLocationLayer = Layer.effect(
   FormLocationMiddleware,
   Effect.gen(function* () {
@@ -32,8 +39,19 @@ export const formLocationLayer = Layer.effect(
           return yield* effect.pipe(Effect.provide(locations.get(requestRef(request))), locationErrors)
         }
 
-        const session = yield* sessionInfo(sessions, route.params.sessionID)
-        return yield* effect.pipe(instances.provide(session), locationErrors)
+        const located = Effect.gen(function* () {
+          const session = yield* sessionInfo(sessions, route.params.sessionID)
+          return yield* effect.pipe(instances.provide(session), locationErrors)
+        })
+        const request = yield* HttpServerRequest.HttpServerRequest
+        if (request.method !== "POST" || route.params.formID !== undefined) return yield* located
+
+        const sessionID = yield* Schema.decodeUnknownEffect(Session.ID)(route.params.sessionID).pipe(
+          Effect.mapError(() => new InvalidRequestError({ message: "Invalid session ID", field: "sessionID" })),
+        )
+        return yield* sessions
+          .withAdmission({ sessionID }, located)
+          .pipe(Effect.catchTag("MkChadControls.InProgress", controlInProgress))
       }),
     )
   }),

@@ -26,6 +26,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { locationErrors } from "../location"
 import { failedMessageDecode, failedSnapshot, missingMessage, missingSession } from "./session-error"
 import { controlInProgress } from "./mkchad-admission-error"
+import { mkchadControls } from "./mkchad-controls"
 
 const DefaultSessionsLimit = 50
 
@@ -40,11 +41,14 @@ function missingForm(id: Form.ID) {
  * native errors. Mutations/admitted execution remain native-owned, not relay-owned.
  * Typed MkChad admission refusal maps to InvalidRequestError/control_in_progress
  * with the native session/location scope; other errors and defects keep their policy.
+ * Direct inspect/changeDirectory delegate once to the native control owner and
+ * return its typed disposition; they do not enqueue a native move or prompt.
  */
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
     const transfer = yield* SessionTransfer.Service
+    const controls = yield* mkchadControls
     const requireOwnedForm = Effect.fnUntraced(function* (sessionID: Form.Info["sessionID"], formID: Form.ID) {
       const form = yield* Form.Service
       const info = yield* form.get(formID).pipe(Effect.catchTag("Form.NotFoundError", () => missingForm(formID)))
@@ -67,6 +71,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
 
     return handlers
+      .handle("session.inspect", (ctx) => controls.inspect(ctx.params.sessionID).pipe(Effect.map((data) => ({ data }))))
+      .handle("session.changeDirectory", (ctx) =>
+        controls
+          .changeDirectory({ sessionID: ctx.params.sessionID, ...ctx.payload })
+          .pipe(Effect.map((data) => ({ data }))),
+      )
       .handle(
         "session.list",
         Effect.fn(function* (ctx) {
