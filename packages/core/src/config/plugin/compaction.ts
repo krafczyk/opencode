@@ -1,3 +1,4 @@
+/** Config-owned binding of normalized compaction policy to the native runtime state. */
 export * as ConfigCompactionPlugin from "./compaction.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
@@ -6,6 +7,7 @@ import { Config } from "../../config.js"
 import { SessionCompaction } from "../../session/compaction.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
 
+/** Bind normalized document policy to SessionCompaction; config updates reload the ordered overlays and restore defaults for removed fields. */
 export const Plugin = define({
   id: "opencode.config.compaction",
   effect: Effect.fn(function* (ctx) {
@@ -17,6 +19,7 @@ export const Plugin = define({
         if (entry.type !== "document" || !entry.info.compaction) continue
         editor.configure({
           ...(entry.info.compaction.auto === undefined ? {} : { auto: entry.info.compaction.auto }),
+          ...(entry.info.compaction.max_tokens === undefined ? {} : { max_tokens: entry.info.compaction.max_tokens }),
           ...(entry.info.compaction.buffer === undefined ? {} : { buffer: entry.info.compaction.buffer }),
           ...(entry.info.compaction.keep?.tokens === undefined ? {} : { keep: entry.info.compaction.keep.tokens }),
         })

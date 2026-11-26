@@ -1,3 +1,4 @@
+/** Native Session compaction and accounting with a configurable MkChad automatic-trigger ceiling. */
 export * as SessionCompaction from "./compaction.js"
 
 import {
@@ -38,15 +39,20 @@ import { toLLMMessages } from "./runner/to-llm-message.js"
 import { contentFilterError, toSessionError } from "./to-session-error.js"
 import { SessionUsage } from "./usage.js"
 
+/** Typed runtime policy applied by config/plugin overlays; token values are validated by their owning config boundary. */
 export type Settings = {
   auto: boolean
+  /** Positive automatic-trigger ceiling, default 180000. Only lowers known native capacity; does not size summary requests. */
+  max_tokens: number
   /** Tokens kept free below the model's limits before compacting. Unset keeps 10% free. */
   buffer?: number
   /** Tokens of recent conversation kept verbatim beside the summary. */
   keep: number
 }
 
+/** Compaction state editor. Updates merge into the active policy and are replayed on reload. */
 export type Editor = {
+  /** Merge typed settings without provider work or persistence; omitted fields retain their current values. */
   configure: (settings: Partial<Settings>) => void
 }
 
@@ -184,6 +190,7 @@ const NUDGE =
 /** Summaries written with the previous template carry this catch-all heading. */
 const LEGACY_HEADING = "## Additional Context"
 
+/** Provide Location-scoped compaction state with native dependencies and a default 180000-token auto ceiling. Provider requests and checkpoint writes occur on compact, not layer creation. */
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -197,7 +204,7 @@ export const layer = Layer.effect(
 
     const state = State.create<Settings, Editor>({
       name: "session-compaction",
-      initial: () => ({ auto: true, keep: 15_000 }),
+      initial: () => ({ auto: true, max_tokens: 180_000, keep: 15_000 }),
       editor: (settings) => ({
         configure: (update) => {
           Object.assign(settings, update)
@@ -214,8 +221,12 @@ export const layer = Layer.effect(
 
       // Only the user compacts when automatic compaction is off, overflow included.
       if (trigger.reason !== "manual" && !settings.auto) return { status: "skipped" }
-      if (trigger.reason === "auto" && !due(original, calculateCeiling(original.model.limit, settings.buffer)))
-        return { status: "skipped" }
+      if (trigger.reason === "auto") {
+        const ceiling = calculateCeiling(original.model.limit, settings.buffer)
+        // Unknown native capacity remains unknown rather than acquiring a synthetic window from the fork cap.
+        if (!due(original, Number.isFinite(ceiling) ? Math.min(ceiling, settings.max_tokens) : ceiling))
+          return { status: "skipped" }
+      }
       const context = {
         ...original,
         messages: yield* project(original.messages),

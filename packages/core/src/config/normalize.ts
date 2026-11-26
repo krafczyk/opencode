@@ -1,3 +1,4 @@
+/** Pure legacy/current configuration normalization with recoverable leaf diagnostics. */
 export * as ConfigNormalize from "./normalize.js"
 
 import { isDeepStrictEqual } from "node:util"
@@ -54,6 +55,12 @@ const unsupportedProvider = ["id", "whitelist", "blacklist"] as const
 const unsupportedModel = ["release_date", "attachment", "reasoning", "temperature", "experimental"] as const
 const LegacyAutoupdate = Schema.Literals([true, false, "notify"])
 
+/**
+ * Normalize an unknown legacy/current config into encoded current fields without
+ * I/O or mutation. Returns a rejected root or normalized fields with per-leaf
+ * invalid/unsupported/conflict diagnostics. Compaction ceilings must be positive
+ * integers; invalid leaves are omitted while valid sibling policy is retained.
+ */
 export function normalize(input: unknown): Result {
   if (!isRecord(input))
     return {
@@ -340,6 +347,15 @@ function normalizeCompaction(
       diagnostics,
     )
     if (value !== undefined) result.auto = value
+  }
+  if (own(input.compaction, "max_tokens")) {
+    const value = decodeEncoded(
+      ConfigCompaction.Info.fields.max_tokens,
+      input.compaction.max_tokens,
+      ["compaction", "max_tokens"],
+      diagnostics,
+    )
+    if (value !== undefined) result.max_tokens = value
   }
   const legacyTokens = own(input.compaction, "preserve_recent_tokens")
     ? decodeEncoded(

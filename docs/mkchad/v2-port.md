@@ -171,10 +171,11 @@ mapping also covers the customization subjects in preserved v1 history.
   completion, status reconciliation and stale-state recovery (`5256999e0d`,
   `8fe3978c9e`, `8fa31614fa`). Installed evidence must verify recovery, not
   just imports.
-- **Compaction — U18, U31 (pending):** V1 180K accounted-token ceiling,
-  continuation proof and configurable `compaction.max_tokens` from `.2`.
-  Preserve lower natural thresholds, accounting, disabled-auto behavior,
-  reserve and recent-history budget semantics.
+- **Compaction — U18 source/focused, U31 configuration adoption pending:**
+  configurable `compaction.max_tokens`, default 180K, caps the native automatic
+  trigger. See U18 below for configuration, accounting differences and focused
+  continuation evidence. Source success does not apply the Schumann override or
+  establish installed qualification.
 - **Database compatibility — U25–U28, U36–U37 (pending):** V1 databases
   without the transitional context-epoch table and V1/transitional/V2
   compatibility from semantic port fixes; require Bun and loss/recovery evidence.
@@ -1591,3 +1592,111 @@ publication, private migration and live activation retain their later gates and
 authorization. Private U14 command
 receipts, failed attempts and checkpoints are retained under
 `/data1/matthew/mkchad-v1-v2/u14/`.
+
+## U18 automatic-compaction ceiling
+
+U18 restores R17/F5/AE11/KTD9 at the public Schema → config normalizer → config
+plugin → native SessionCompaction due decision. The default ceiling is **180000**
+tokens. Set the Schumann override in the owning configuration to **500000**:
+
+```jsonc
+{
+  "compaction": {
+    "auto": true,
+    "max_tokens": 500000,
+    "buffer": 20000,
+    "keep": { "tokens": 8000 }
+  }
+}
+```
+
+| Setting | Contract |
+| --- | --- |
+| `max_tokens` | Optional positive integer; defaults to 180000 at runtime. Other positive integers are supported. Zero, negative, fractional, non-finite and non-numeric values are invalid. |
+| `buffer` | Native non-negative headroom below the known input/context window. Applied before the ceiling. An omitted buffer keeps native reserve policy. |
+| `keep.tokens` | Native non-negative recent-history budget, default 15000. Independent of the ceiling and headroom. |
+| `auto` | Defaults to true. False still disables both automatic due checks and provider-overflow recovery; explicit manual compaction remains available. |
+
+For a known window, the automatic trigger is
+`min(native buffered threshold, max_tokens)`, with an inclusive `>=` comparison.
+The native window is the model's input limit when known, otherwise its context
+limit. The cap cannot enlarge a lower threshold. With neither limit known, native
+automatic compaction remains disabled; the cap does not invent model capacity.
+Summary/native-provider request budgets, shrinking, manual requests and overflow
+recovery keep their native policy; the cap changes only the automatic due decision.
+
+### Compatibility with v1 configuration and accounting
+
+Existing fork `max_tokens` and `auto` keep their names. The normalizer accepts the
+legacy headroom/retention names and maps them to current fields:
+
+```jsonc
+// Legacy: { "compaction": { "max_tokens": 500000, "reserved": 20000, "preserve_recent_tokens": 8000 } }
+{ "compaction": { "max_tokens": 500000, "buffer": 20000, "keep": { "tokens": 8000 } } }
+```
+
+- If old and new leaves disagree, current `buffer` / `keep.tokens` wins with the
+  existing conflict diagnostic. Equal values do not conflict.
+- `prune` and `tail_turns` remain unsupported and are omitted with diagnostics;
+  v2 uses checkpoint compaction rather than v1 pruning. Remove those legacy fields.
+- The public config codec rejects an invalid ceiling. File normalization records
+  an invalid diagnostic and omits that leaf while preserving valid sibling policy;
+  ordinary config diagnostics remain authoritative. Config reload/removal uses
+  the existing ordered overlays and restores the default for an absent ceiling.
+- V1 preferred a reported truthy `tokens.total`, otherwise summed input, output
+  and cache read/write. V2 retains native measured-plus-estimated accounting:
+  the latest eligible same-provider assistant contributes input, cache read/write,
+  output and reasoning, with subsequent model-visible content estimated. Without
+  eligible usage, native request estimation applies. No new provider accounting
+  or billing guarantee is introduced.
+- Native provider-context compaction still uses the provider's existing mechanism.
+  Encrypted context remains locally unmeasurable; native provenance/fresh-usage
+  and just-completed-checkpoint guards still apply. Continuation rebuilds from the
+  checkpoint before another automatic decision.
+- V1's natural threshold used its output/reserved calculation and derived its
+  omitted retention budget from usable capacity. V2 keeps its native buffer rule
+  (10% with the existing 16000-token minimum where applicable) and independent
+  15000-token retention default. Explicit 20000/8000 budgets above preserve the
+  intended headroom/retention settings without pretending both runtimes account
+  identically.
+
+### Focused verification boundary
+
+Disposable source/dependencies and command receipts are under
+`/tmp/mkchad-v1/opencode-v2-port/u18/`, based on clean `5c5cbaf8e2` and authorized
+`/usr/sbin/bun` 1.4.2. Every command starts with fresh HOME/all XDG/cache/tmp/service
+roots and explicit `OPENCODE_DB` before Bun or preloads. Dependencies are copied
+from the accepted source donor while preserving relative workspace links to the
+fresh U18 production source.
+
+Proof-first tests observed dropped ceilings, missing invalid diagnostics and a
+large-window prompt running without the required checkpoint. After implementation,
+the six-file affected Core group passes **306 tests**, including the config codec,
+default/override/custom ceilings, lower/unknown limits, auto-off, buffer/retention,
+reload removal and a cap-triggered real Session runner checkpoint plus continuation
+without an immediate loop. Existing native-provider and transport tests run
+unchanged. The existing above-180K native threshold test explicitly selects a
+500K ceiling to preserve its original native assertions. No new native accounting,
+security or generic continuation conformance tests are introduced.
+
+Client shapes come from the real `packages/client` generator; Effect consumers
+continue to use the canonical Schema type. Schema/Core/Client typechecks, eight
+existing Schema config tests and 62 existing Client contract/import tests pass.
+Two generator runs produced identical bytes across all 11 generated files. The
+worker's initial literal `check:generated` returned 1 for the intended unstaged
+`max_tokens` DTO addition against the old index, not generator drift. The coordinator
+then added that genuine DTO output to the disposable snapshot's comparison index;
+`generated-authoritative` reran the real generator and `check:generated` passed.
+No generated file was hand-edited.
+
+Coordinator `core-authoritative` passed all 306 affected tests again. The canonical
+root `bun run check` passed in the isolated snapshot (`root-check-authoritative`):
+36 typecheck tasks succeeded, with zero errors. The root linter emitted 1488
+advisory warnings; changed-file lint reported zero warnings/errors. Two existing
+Prettier suggestions outside the changed logic remain untouched. This evidence
+does not claim a warning-free upstream repository.
+
+The unit is qualified at its source/config/continuation boundary. It does not build,
+install or adopt a new candidate, alter live configuration, or reopen U14–U17
+evidence. In particular, Checkpoint A's installed U14 binary is not evidence of
+this newly added ceiling; final candidate artifact qualification remains later work.

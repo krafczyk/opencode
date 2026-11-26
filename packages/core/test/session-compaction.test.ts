@@ -171,6 +171,8 @@ test("compaction prompts prohibit task execution", () => {
 it.effect("auto compaction estimates current content against the buffered prompt ceiling", () =>
   Effect.gen(function* () {
     const compaction = yield* SessionCompaction.Service
+    // Keep the inherited native threshold assertions below the configured fork ceiling.
+    yield* compaction.transform((editor) => editor.configure({ max_tokens: 500_000 }))
     const session = yield* insertSession(Session.ID.make("ses_input_limit"))
     const input = (tokens: number, limit: { context: number; input?: number; output: number }) => ({
       session,
