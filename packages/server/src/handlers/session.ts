@@ -32,6 +32,12 @@ function missingForm(id: Form.ID) {
   return new FormNotFoundError({ id, message: `Form not found: ${id}` })
 }
 
+/** Native Session HTTP handler layer. Requires the native Session/transfer graph;
+ * forwards decoded input and optional expectedPlacement to its serialized owner,
+ * preserving authenticated native authorization and direct-origin ownership.
+ * Admission mismatch maps to HTTP conflict; malformed/auth/location failures keep
+ * native errors. Mutations/admitted execution remain native-owned, not relay-owned.
+ */
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
@@ -320,6 +326,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 delivery: ctx.payload.delivery,
                 resume: ctx.payload.resume,
                 request: ctx.payload.request,
+                expectedPlacement: ctx.payload.expectedPlacement,
               })
               .pipe(
                 Effect.catchTag("Session.SubmissionConflict", () =>
@@ -358,6 +365,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               skills: ctx.payload.skills,
               delivery: ctx.payload.delivery,
               request: ctx.payload.request,
+              expectedPlacement: ctx.payload.expectedPlacement,
             })
             .pipe(
               Effect.catchTag("Session.SubmissionConflict", () =>
@@ -413,6 +421,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               sessionID: ctx.params.sessionID,
               text: ctx.payload.text,
               description: ctx.payload.description,
+              expectedPlacement: ctx.payload.expectedPlacement,
               metadata: ctx.payload.metadata,
               delivery: ctx.payload.delivery,
               resume: ctx.payload.resume,
@@ -435,8 +444,18 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.shell",
         Effect.fn(function* (ctx) {
           yield* session
-            .shell({ sessionID: ctx.params.sessionID, id: ctx.payload.id, command: ctx.payload.command })
-            .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+            .shell({
+              sessionID: ctx.params.sessionID,
+              id: ctx.payload.id,
+              command: ctx.payload.command,
+              expectedPlacement: ctx.payload.expectedPlacement,
+            })
+            .pipe(
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.SubmissionConflict", () =>
+                Effect.fail(new ConflictError({ message: "Submission ownership conflict or unavailable" })),
+              ),
+            )
           return HttpApiSchema.NoContent.make()
         }),
       )

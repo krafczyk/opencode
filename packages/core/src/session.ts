@@ -1,4 +1,7 @@
-/** Global native Session API. Controlled user entries add host-local submission ownership; ordinary internal calls never confer direct origin. */
+/** Global native Session API. Controlled user entries add host-local submission ownership;
+ * optional captured placement fences targeting, never authentication/authorization.
+ * Ordinary internal calls never confer direct origin.
+ */
 export * as Session from "./session.js"
 export * from "./session/schema.js"
 
@@ -68,6 +71,7 @@ import { SessionEnvironment } from "./session/environment.js"
 import { InstructionEntry } from "./session/instruction-entry.js"
 import { SessionSubmission } from "./session/submission.js"
 import type { DeliverySnapshot } from "@opencode/plugin/effect/mkchad"
+import type { ExpectedPlacement } from "@opencode/schema/session"
 
 // get project -> project.locations
 //
@@ -132,7 +136,7 @@ export interface Interface {
    * JSON origin/generation fields never establish authority. May admit and wake.
    */
   readonly userPrompt: Interface["prompt"]
-  /** Host-controlled command entry with opt-in strict identity and one-use expansion fenced to the exact Session epoch and callback lifetime, including after preparation. Native callback errors propagate; identical retries never rerun callbacks. */
+  /** Host-controlled command entry with opt-in strict identity and one-use expansion fenced to the exact Session epoch, optional expectedPlacement and callback lifetime, including after preparation. Native callback errors propagate; identical retries never rerun callbacks. */
   readonly userCommand: Interface["command"]
   /** Read detached latest ordered native batch and retained direct-bearing batch/cursor for an existing Session. Their generations are distinct; fails NotFoundError, never wakes or reconstructs authority. */
   readonly delivery: (sessionID: SessionSchema.ID) => Effect.Effect<DeliverySnapshot, NotFoundError>
@@ -220,6 +224,10 @@ export interface Interface {
    * reservations acquired during preparation, before reconciliation/revert/admission.
    * Removed/recreated Session epochs fail with SubmissionConflict after preparation,
    * independently of optional strict identity; same-epoch first admission wins.
+   * Optional expectedPlacement compares captured project/directory with fresh
+   * implicit-local placement before preparation and final serialized admission;
+   * mismatch fails SubmissionConflict without admitting or waking. It supplies
+   * targeting only. Omission preserves native and strict retry behavior.
    */
   readonly prompt: (
     input: Parameters<Session.Handle["prompt"]>[0] & {
@@ -232,7 +240,12 @@ export interface Interface {
     sessionID: SessionSchema.ID
     prompt: string
   }) => Effect.Effect<string, NotFoundError | SessionGenerate.Error>
-  /** Execute an internal native command. Optional identity is strict but confers no direct-input authority. */
+  /** Execute an internal native command. Optional identity is strict but confers no direct-input authority.
+   * expectedPlacement fences initial callback admission after activation and native
+   * one-use expansion after preparation; mismatch fails SubmissionConflict (or the
+   * native Command.ExecutionError when raised inside a callback). Omission follows
+   * the Session as usual; native authorization and callback ownership are unchanged.
+   */
   readonly command: (input: {
     sessionID: SessionSchema.ID
     command: string
@@ -242,6 +255,7 @@ export interface Interface {
     skills?: PromptInput.Prompt["skills"]
     delivery?: SessionInbox.Delivery
     request?: SessionSubmission.Request
+    expectedPlacement?: ExpectedPlacement
   }) => Effect.Effect<
     void,
     | NotFoundError
@@ -250,6 +264,11 @@ export interface Interface {
     | FileSystem.DirectoryNotFoundError
     | SessionSubmission.Conflict
   >
+  /** Start a native server-owned shell and join its result. expectedPlacement, when
+   * supplied, checks fresh placement before setup and at native create admission
+   * after hooks, failing SubmissionConflict before launch. A disconnected/bounded
+   * caller does not cancel admitted shell execution or completion recording.
+   */
   readonly shell: (
     input: Parameters<Session.Handle["shell"]>[0] & { sessionID: SessionSchema.ID },
   ) => ReturnType<Session.Handle["shell"]>
@@ -264,6 +283,10 @@ export interface Interface {
   readonly background: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   readonly resume: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | SessionRunner.RunError>
   readonly interrupt: (sessionID: SessionSchema.ID, options?: { readonly resume?: boolean }) => Effect.Effect<boolean>
+  /** Admit native synthetic context. Optional expectedPlacement checks fresh
+   * project/directory under admission serialization; mismatch is SyntheticConflictError.
+   * Omission preserves native behavior. May wake unless resume=false; grants no direct origin.
+   */
   readonly synthetic: (
     input: Parameters<Session.Handle["synthetic"]>[0] & { sessionID: SessionSchema.ID },
   ) => ReturnType<Session.Handle["synthetic"]>
@@ -333,6 +356,7 @@ const layer = Layer.effect(
             payload.sessionID,
             Effect.gen(function* () {
               const session = yield* result.get(payload.sessionID)
+              yield* SessionSubmission.checkPlacement(session, payload.expectedPlacement)
               return { session, epoch: submissions.read(payload.sessionID).epoch }
             }),
           )
@@ -356,7 +380,7 @@ const layer = Layer.effect(
                       return sessions
                         .forSession(payload.sessionID)
                         .prompt(
-                          { ...expanded, delivery: payload.delivery },
+                          { ...expanded, delivery: payload.delivery, expectedPlacement: payload.expectedPlacement },
                           {
                             origin: "direct",
                             original,
@@ -370,7 +394,19 @@ const layer = Layer.effect(
                     }),
                 }
               : undefined
-          return yield* SessionCommand.execute({ ...payload, session, submission }).pipe(
+          const validate = SessionInbox.serialized(
+            payload.sessionID,
+            result.get(payload.sessionID).pipe(
+              Effect.tap((session) => SessionSubmission.checkPlacement(session, payload.expectedPlacement)),
+              Effect.asVoid,
+            ),
+          )
+          return yield* SessionCommand.execute({
+            ...payload,
+            session,
+            submission,
+            validate: payload.expectedPlacement ? validate : undefined,
+          }).pipe(
             Effect.provideService(Instance.Service, instances),
             Effect.ensuring(
               Effect.sync(() => {

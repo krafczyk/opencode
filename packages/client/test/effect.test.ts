@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { Context, DateTime, Effect, Stream } from "effect"
+import { Context, DateTime, Effect, Schema, Stream } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import {
   AbsolutePath,
@@ -9,6 +9,7 @@ import {
   Model,
   OpenCode,
   Prompt,
+  Project,
   Session,
   SessionMessage,
 } from "../src/effect/index"
@@ -341,6 +342,100 @@ test("session.log retains the typed SessionNotFoundError", async () => {
 
   expect(error._tag).toBe("SessionNotFoundError")
 })
+
+test.each(["prompt", "command", "synthetic", "shell"] as const)(
+  "session.%s encodes omitted, undefined and explicit placement through generated Effect HTTP",
+  async (endpoint) => {
+    const bodies: unknown[] = []
+    const httpClient = HttpClient.make((request) => {
+      expect(request.method).toBe("POST")
+      expect(request.url).toBe(`http://localhost:3000/api/session/ses_test/${endpoint}`)
+      if (request.body._tag !== "Uint8Array") throw new Error("Expected JSON request body")
+      bodies.push(JSON.parse(new TextDecoder().decode(request.body.body)))
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          endpoint === "prompt"
+            ? Response.json(admission)
+            : endpoint === "synthetic"
+              ? Response.json({ data: { ...admission.data, type: "synthetic" } })
+              : new Response(null, { status: 204 }),
+        ),
+      )
+    })
+    const placement = Session.ExpectedPlacement.make({
+      projectID: Project.ID.make("project"),
+      directory: AbsolutePath.make("/tmp/project"),
+    })
+    await Effect.gen(function* () {
+      const client = yield* OpenCode.make({ baseUrl: "http://localhost:3000" })
+      const input = {
+        sessionID: Session.ID.make("ses_test"),
+        id: SessionMessage.ID.make("msg_test"),
+        text: "Hello",
+        name: "review",
+        command: "pwd",
+        delivery: "steer" as const,
+        resume: false,
+        description: "Context",
+        request: { id: "req_test", retry: true },
+      }
+      yield* client.session[endpoint](input)
+      yield* client.session[endpoint]({ ...input, expectedPlacement: undefined })
+      yield* client.session[endpoint]({ ...input, expectedPlacement: placement })
+    }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.runPromise)
+    const payload =
+      endpoint === "prompt"
+        ? { id: "msg_test", text: "Hello", delivery: "steer", resume: false, request: { id: "req_test", retry: true } }
+        : endpoint === "command"
+          ? { name: "review", text: "Hello", delivery: "steer", request: { id: "req_test", retry: true } }
+          : endpoint === "synthetic"
+            ? { id: "msg_test", text: "Hello", description: "Context", delivery: "steer", resume: false }
+            : { id: "msg_test", command: "pwd" }
+    expect(bodies).toEqual([payload, payload, { ...payload, expectedPlacement: placement }])
+    expect(Object.hasOwn(bodies[0] as object, "expectedPlacement")).toBe(false)
+    expect(Object.hasOwn(bodies[1] as object, "expectedPlacement")).toBe(false)
+  },
+)
+
+test.each(["prompt", "command", "synthetic", "shell"] as const)(
+  "session.%s rejects malformed placement before HTTP and preserves a remote placement conflict",
+  async (endpoint) => {
+    const bodies: Array<{ expectedPlacement?: unknown }> = []
+    const httpClient = HttpClient.make((request) => {
+      if (request.body._tag !== "Uint8Array") throw new Error("Expected JSON request body")
+      bodies.push(JSON.parse(new TextDecoder().decode(request.body.body)))
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json({ _tag: "ConflictError", message: "Session placement changed" }, { status: 409 }),
+        ),
+      )
+    })
+    await Effect.gen(function* () {
+      const client = yield* OpenCode.make({ baseUrl: "http://localhost:3000" })
+      const input = { sessionID: Session.ID.make("ses_test"), text: "Hello", name: "review", command: "pwd" }
+      for (const malformed of [null, {}, { projectID: "project" }, { projectID: "project", directory: 42 }]) {
+        const error = yield* client.session[endpoint]({
+          ...input,
+          expectedPlacement: malformed as unknown as Session.ExpectedPlacement,
+        }).pipe(Effect.flip)
+        expect(error._tag).toBe("ClientError")
+        if (error._tag !== "ClientError") throw new Error("Expected client schema failure")
+        expect(Schema.isSchemaError(error.cause)).toBe(true)
+        expect(bodies).toEqual([])
+      }
+      const expectedPlacement = Session.ExpectedPlacement.make({
+        projectID: Project.ID.make("other-project"),
+        directory: AbsolutePath.make("/other"),
+      })
+      const error = yield* client.session[endpoint]({ ...input, expectedPlacement }).pipe(Effect.flip)
+      expect(error).toMatchObject({ _tag: "ConflictError", message: "Session placement changed" })
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0].expectedPlacement).toEqual(expectedPlacement)
+    }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.runPromise)
+  },
+)
 
 const session = {
   data: {

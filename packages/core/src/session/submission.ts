@@ -11,6 +11,7 @@ import { KeyedMutex } from "../effect/keyed-mutex.js"
 import { SessionAdmission } from "./admission.js"
 import type { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
+import type { Session } from "@opencode/schema/session"
 
 /** Optional 1–128 character request identity. `retry=true` refuses unknown/lost ownership instead of admitting new work. */
 export const Request = Schema.Struct({
@@ -259,6 +260,23 @@ export function make(db: Database.Interface["db"]) {
 /** Create a bounded payload-free refusal for a failed host ownership check. */
 export function conflict() {
   return new Conflict({ message: "Submission ownership conflict or unavailable" })
+}
+
+/** Check a caller's optional captured placement against a freshly loaded Session.
+ * Call under native admission serialization, including after awaited preparation.
+ * Returns void or a payload-free Conflict; grants no origin/authorization and has
+ * no side effects. An absent precondition retains ordinary native semantics.
+ */
+export function checkPlacement(
+  session: Session.Info,
+  expected?: Session.ExpectedPlacement,
+): Effect.Effect<void, Conflict> {
+  return expected &&
+    (session.projectID !== expected.projectID ||
+      session.location.directory !== expected.directory ||
+      session.location.workspaceID !== undefined)
+    ? Effect.fail(conflict())
+    : Effect.void
 }
 
 function digest(value: unknown): string {

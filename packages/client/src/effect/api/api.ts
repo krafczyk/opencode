@@ -42,6 +42,7 @@ import type { Worktree } from "@opencode/schema/worktree"
 import type { Vcs } from "@opencode/schema/vcs"
 import type { WebSearch } from "@opencode/schema/websearch"
 import type { Config } from "@opencode/schema/config"
+import type { MkchadEditor } from "@opencode/schema/mkchad-editor"
 
 export type ServerInfoOutput = {
   readonly version: string
@@ -275,6 +276,7 @@ export type SessionPromptInput = {
   readonly agents?: ReadonlyArray<AgentAttachment> | undefined
   readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
   readonly metadata?: { readonly [x: string]: unknown } | undefined
+  readonly expectedPlacement?: Session.ExpectedPlacement | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
   readonly resume?: boolean | undefined
   readonly request?: { readonly id: string; readonly retry?: boolean | undefined } | undefined
@@ -289,6 +291,7 @@ export type SessionCommandInput = {
   readonly files?: ReadonlyArray<PromptInput.FileAttachment> | undefined
   readonly agents?: ReadonlyArray<AgentAttachment> | undefined
   readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
+  readonly expectedPlacement?: Session.ExpectedPlacement | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
   readonly request?: { readonly id: string; readonly retry?: boolean | undefined } | undefined
 }
@@ -309,6 +312,7 @@ export type SessionSyntheticInput = {
   readonly text: string
   readonly description?: string | undefined
   readonly metadata?: { readonly [x: string]: unknown } | undefined
+  readonly expectedPlacement?: Session.ExpectedPlacement | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
   readonly resume?: boolean | undefined
 }
@@ -321,6 +325,7 @@ export type SessionShellInput = {
   readonly sessionID: Session.ID
   readonly id?: SessionMessage.ID | undefined
   readonly command: string
+  readonly expectedPlacement?: Session.ExpectedPlacement | undefined
 }
 export type SessionShellOutput = void
 export type SessionShellOperation<E = never> = (input: SessionShellInput) => Effect.Effect<SessionShellOutput, E>
@@ -2264,6 +2269,86 @@ export interface ConfigApi<E = never> {
   readonly update: ConfigUpdateOperation<E>
 }
 
+export type MkchadEditorRegisterInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly registration: MkchadEditor.Registration
+}
+export type MkchadEditorRegisterOutput = MkchadEditor.Resolution
+export type MkchadEditorRegisterOperation<E = never> = (
+  input: MkchadEditorRegisterInput,
+) => Effect.Effect<MkchadEditorRegisterOutput, E>
+
+export type MkchadEditorResolveInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly launchID?: string | undefined
+  readonly targetID?: string | undefined
+}
+export type MkchadEditorResolveOutput = MkchadEditor.Resolution
+export type MkchadEditorResolveOperation<E = never> = (
+  input?: MkchadEditorResolveInput,
+) => Effect.Effect<MkchadEditorResolveOutput, E>
+
+export type MkchadEditorActionInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly target: MkchadEditor.Target
+  readonly action: MkchadEditor.Action
+  readonly ttlMs: number
+}
+export type MkchadEditorActionOutput = MkchadEditor.Outcome
+export type MkchadEditorActionOperation<E = never> = (
+  input: MkchadEditorActionInput,
+) => Effect.Effect<MkchadEditorActionOutput, E>
+
+export type MkchadEditorClaimInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly target: MkchadEditor.Target
+}
+export type MkchadEditorClaimOutput = MkchadEditor.Claimed
+export type MkchadEditorClaimOperation<E = never> = (
+  input: MkchadEditorClaimInput,
+) => Effect.Effect<MkchadEditorClaimOutput, E>
+
+export type MkchadEditorAckInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly target: MkchadEditor.Target
+  readonly state: MkchadEditor.Completion
+}
+export type MkchadEditorAckOutput = MkchadEditor.Outcome
+export type MkchadEditorAckOperation<E = never> = (
+  input: MkchadEditorAckInput,
+) => Effect.Effect<MkchadEditorAckOutput, E>
+
+export type MkchadEditorStatusInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly target: MkchadEditor.Target
+}
+export type MkchadEditorStatusOutput = MkchadEditor.Outcome
+export type MkchadEditorStatusOperation<E = never> = (
+  input: MkchadEditorStatusInput,
+) => Effect.Effect<MkchadEditorStatusOutput, E>
+
+export type MkchadEditorCloseInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly target: MkchadEditor.Target
+}
+export type MkchadEditorCloseOutput = MkchadEditor.Outcome
+export type MkchadEditorCloseOperation<E = never> = (
+  input: MkchadEditorCloseInput,
+) => Effect.Effect<MkchadEditorCloseOutput, E>
+
+export interface MkchadEditorApi<E = never> {
+  readonly register: MkchadEditorRegisterOperation<E>
+  readonly resolve: MkchadEditorResolveOperation<E>
+  readonly action: MkchadEditorActionOperation<E>
+  readonly claim: MkchadEditorClaimOperation<E>
+  readonly ack: MkchadEditorAckOperation<E>
+  readonly status: MkchadEditorStatusOperation<E>
+  readonly close: MkchadEditorCloseOperation<E>
+}
+
 export interface AppApi<E = never> {
   readonly server: ServerApi<E>
   readonly location: LocationApi<E>
@@ -2295,4 +2380,5 @@ export interface AppApi<E = never> {
   readonly migration: MigrationApi<E>
   readonly websearch: WebsearchApi<E>
   readonly config: ConfigApi<E>
+  readonly mkchadEditor: MkchadEditorApi<E>
 }

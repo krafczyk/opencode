@@ -9,6 +9,7 @@ export type {
   EventApi,
   IntegrationApi,
   ModelApi,
+  MkchadEditorApi,
   PluginApi,
   ProviderApi,
   ReferenceApi,
@@ -22,3 +23,5 @@ export type {
 } from "./api.js"
 export type { EventSubscribeOutput as OpenCodeEvent } from "./generated/types.js"
 export type OpenCodeClient = ReturnType<typeof OpenCode.make>
+/** Canonical editor contract types; runtime Schema values are available from /effect. */
+export type { MkchadEditor } from "@opencode/schema/mkchad-editor"

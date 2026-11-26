@@ -9,6 +9,7 @@ import {
   AbsolutePath,
   DateTimeUtcFromMillis,
   NonNegativeInt,
+  optional,
   PositiveInt,
   RelativePath,
   statics,
@@ -173,6 +174,13 @@ export const SessionsQuery = Schema.Struct({
   cursor: SessionsCursor.pipe(Schema.optional),
 }).annotate({ identifier: "SessionsQuery" })
 
+/** Build native Session HTTP contracts with the supplied Session/Form Location
+ * middleware service keys. Returns the declarative endpoint group; performs no
+ * admission or authorization itself. Optional expectedPlacement on editor input
+ * is targeting only: native handlers check fresh placement and return conflict
+ * on mismatch, including after preparation. Omission preserves native behavior;
+ * decoded Effect inputs also accept undefined and encode it as an omitted key.
+ */
 export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI extends HttpApiMiddleware.AnyId, FormS>(
   sessionLocationMiddleware: Context.Key<I, S>,
   formLocationMiddleware: Context.Key<FormI, FormS>,
@@ -399,6 +407,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           id: SessionMessage.ID.pipe(Schema.optional),
           ...PromptInput.Prompt.fields,
           metadata: SessionInbox.UserPayload.fields.metadata,
+          expectedPlacement: Session.ExpectedPlacement.pipe(optional),
           delivery: SessionInbox.Delivery.pipe(Schema.optional),
           resume: Schema.Boolean.pipe(Schema.optional),
           request: Schema.Struct({
@@ -425,6 +434,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         payload: Schema.Struct({
           name: Schema.String,
           ...PromptInput.Prompt.fields,
+          expectedPlacement: Session.ExpectedPlacement.pipe(optional),
           delivery: SessionInbox.Delivery.pipe(Schema.optional),
           request: Schema.Struct({
             id: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
@@ -471,6 +481,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           text: Schema.String,
           description: Schema.String.pipe(Schema.optional),
           metadata: SessionMessage.Synthetic.fields.metadata,
+          expectedPlacement: Session.ExpectedPlacement.pipe(optional),
           delivery: SessionInbox.Delivery.pipe(Schema.optional),
           resume: Schema.Boolean.pipe(Schema.optional),
         }),
@@ -492,9 +503,10 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         payload: Schema.Struct({
           id: SessionMessage.ID.pipe(Schema.optional),
           command: Schema.String,
+          expectedPlacement: Session.ExpectedPlacement.pipe(optional),
         }),
         success: HttpApiSchema.NoContent,
-        error: SessionNotFoundError,
+        error: [ConflictError, SessionNotFoundError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(

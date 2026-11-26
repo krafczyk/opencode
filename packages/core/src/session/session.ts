@@ -4,6 +4,7 @@ import { DateTime, Effect, Fiber, Scope } from "effect"
 import type { Agent } from "@opencode/schema/agent"
 import type { Model } from "@opencode/schema/model"
 import type { Permission } from "@opencode/schema/permission"
+import type { Session } from "@opencode/schema/session"
 import { Event } from "@opencode/schema/event"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Bus } from "../bus.js"
@@ -34,6 +35,7 @@ import { SessionSubmission } from "./submission.js"
 type PromptRequest = SessionPrompt.Input & {
   id?: SessionMessage.ID
   resume?: boolean
+  expectedPlacement?: Session.ExpectedPlacement
 }
 
 /**
@@ -45,6 +47,8 @@ type PromptRequest = SessionPrompt.Input & {
  * lifetimes fail before hooks or final admission, independently of strict IDs.
  * Unowned prompts recheck strict message reservations after preparation and
  * refuse before reconciliation, revert or admission side effects.
+ * Optional expectedPlacement checks fresh project/directory under native
+ * serialization before and after preparation; it is targeting, not authorization.
  * Mutations publish native events and may wake execution. No authority is read
  * from input metadata and no delivery authority is recovered from history.
  */
@@ -155,7 +159,7 @@ export const make = Effect.fn("Session.make")(function* () {
     (sessionID: SessionSchema.ID, inboxID: SessionMessage.ID) => mutatePending(sessionID, inboxID, admission.queue),
     Effect.uninterruptible,
   )
-  /** Capture exact Session/epoch under serialization before hooks; recheck epoch, invocation lifetime and unowned message reservations at final admission. Strict identity remains optional; host context is never read from JSON. */
+  /** Capture exact Session/epoch/optional expectedPlacement under serialization before hooks; recheck placement, epoch, invocation lifetime and unowned message reservations at final admission. Strict identity remains optional; host authority is never read from JSON. */
   const prompt = Effect.fn("Session.prompt")(
     (sessionID: SessionSchema.ID, input: PromptRequest, host?: SessionSubmission.Admission) =>
       Effect.suspend(() => {
@@ -166,6 +170,7 @@ export const make = Effect.fn("Session.make")(function* () {
               sessionID,
               Effect.gen(function* () {
                 const session = yield* get(sessionID)
+                yield* SessionSubmission.checkPlacement(session, input.expectedPlacement)
                 const epoch = submissions.read(sessionID).epoch
                 if ((host?.epoch !== undefined && host.epoch !== epoch) || host?.active?.() === false)
                   return yield* SessionSubmission.conflict()
@@ -201,6 +206,7 @@ export const make = Effect.fn("Session.make")(function* () {
                     if (owner.epoch !== submissions.read(sessionID).epoch || host?.active?.() === false)
                       return yield* SessionSubmission.conflict()
                     const session = yield* get(sessionID)
+                    yield* SessionSubmission.checkPlacement(session, input.expectedPlacement)
                     if (host?.strict && !submissions.available(host.requestID))
                       return yield* SessionSubmission.conflict()
                     if (!host?.strict) yield* submissions.checkMessage(messageID)
@@ -237,14 +243,22 @@ export const make = Effect.fn("Session.make")(function* () {
   )
   const shell = Effect.fn("Session.shell")(function* (
     sessionID: SessionSchema.ID,
-    input: { id?: SessionMessage.ID; command: string },
+    input: { id?: SessionMessage.ID; command: string; expectedPlacement?: Session.ExpectedPlacement },
   ) {
-    const session = yield* get(sessionID)
+    const session = yield* SessionInbox.serialized(
+      sessionID,
+      get(sessionID).pipe(Effect.tap((session) => SessionSubmission.checkPlacement(session, input.expectedPlacement))),
+    )
     // The server owns completion recording even if the submitting client disconnects.
     const running = yield* Effect.gen(function* () {
-      const started = yield* SessionShell.start({ session, command: input.command }).pipe(
+      const started = yield* SessionShell.start({
+        session,
+        command: input.command,
+        expectedPlacement: input.expectedPlacement,
+      }).pipe(
         Effect.provideService(Instance.Service, instances),
-        Effect.tapError((error) =>
+        Effect.provideService(SessionStore.Service, store),
+        Effect.tapErrorTag("AppProcessError", (error) =>
           synthetic(sessionID, {
             text: `User shell command failed to start:\n${input.command}\n\n${error.message}`,
             description: input.command,
@@ -252,7 +266,11 @@ export const make = Effect.fn("Session.make")(function* () {
             resume: false,
           }),
         ),
-        Effect.orDie,
+        Effect.catch((error) =>
+          error._tag === "Session.SubmissionConflict" || error._tag === "Session.NotFoundError"
+            ? Effect.fail(error)
+            : Effect.die(error),
+        ),
       )
       yield* bus.publish(
         SessionEvent.Shell.Started,
@@ -339,14 +357,18 @@ export const make = Effect.fn("Session.make")(function* () {
         metadata?: Record<string, unknown>
         delivery?: SessionInbox.Delivery
         resume?: boolean
+        expectedPlacement?: Session.ExpectedPlacement
       },
     ) =>
       Effect.uninterruptible(
         SessionInbox.serialized(
           sessionID,
           Effect.gen(function* () {
-            yield* get(sessionID)
+            const session = yield* get(sessionID)
             const inputID = input.id ?? SessionMessage.ID.create()
+            yield* SessionSubmission.checkPlacement(session, input.expectedPlacement).pipe(
+              Effect.catchTag("Session.SubmissionConflict", () => new SyntheticConflictError({ sessionID, inputID })),
+            )
             yield* submissions
               .checkMessage(inputID)
               .pipe(

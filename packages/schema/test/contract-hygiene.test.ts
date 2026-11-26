@@ -7,6 +7,7 @@ import { FileSystem } from "../src/filesystem.js"
 import { Form } from "../src/form.js"
 import { Mcp } from "../src/mcp.js"
 import { Model } from "../src/model.js"
+import { MkchadEditor } from "../src/mkchad-editor.js"
 import { Project } from "../src/project.js"
 import { SkillAttachment } from "../src/prompt.js"
 import { Provider } from "../src/provider.js"
@@ -45,6 +46,20 @@ describe("contract hygiene", () => {
   })
 
   test("optional properties preserve transformations and omit undefined while encoding", () => {
+    const input = Schema.Struct({ expectedPlacement: Session.ExpectedPlacement.pipe(optional) })
+    expect(Schema.encodeSync(input)({ expectedPlacement: undefined })).toEqual({})
+    expect(() =>
+      Schema.decodeUnknownSync(input)({ expectedPlacement: { projectID: "project", directory: 17 } }),
+    ).toThrow()
+    expect(
+      Schema.encodeSync(MkchadEditor.Registration)({
+        clientID: "client",
+        tabID: "tab",
+        generation: 1,
+        sessionID: Session.ID.make("ses_editor"),
+        launchID: undefined,
+      }),
+    ).not.toHaveProperty("launchID")
     const Value = Schema.Struct({ value: optional(Schema.FiniteFromString) })
     expect(Schema.decodeUnknownSync(Value)({ value: "1" })).toEqual({ value: 1 })
     expect(Schema.encodeSync(Value)({ value: 1 })).toEqual({ value: "1" })
@@ -186,6 +201,19 @@ describe("contract hygiene", () => {
       Model.Cost,
       Model.Settings,
       Model.Variant,
+      MkchadEditor.Correlation,
+      MkchadEditor.Registration,
+      MkchadEditor.Target,
+      MkchadEditor.Action,
+      MkchadEditor.Invocation,
+      MkchadEditor.Delivery,
+      MkchadEditor.Completion,
+      MkchadEditor.Outcome,
+      MkchadEditor.Resolve,
+      MkchadEditor.Resolution,
+      MkchadEditor.Receipt,
+      MkchadEditor.Acknowledgment,
+      MkchadEditor.Claimed,
       Project.Current,
       Worktree.Directory,
       Worktree.List,
@@ -195,6 +223,7 @@ describe("contract hygiene", () => {
       Project.Info,
       Pty.Info,
       Session.ListAnchor,
+      Session.ExpectedPlacement,
       Session.Revert,
       SessionInbox.Delivery,
       SessionInbox.UserPayload,

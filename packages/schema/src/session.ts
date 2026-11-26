@@ -1,3 +1,6 @@
+/** Browser-safe native Session contracts, including optional editor placement
+ * preconditions. Schema decoding validates data only and grants no authority.
+ */
 export * as Session from "./session.js"
 
 import { Schema } from "effect"
@@ -5,7 +8,7 @@ import { Agent } from "./agent.js"
 import { Location } from "./location.js"
 import { Model } from "./model.js"
 import { Project } from "./project.js"
-import { DateTimeUtcFromMillis, optional, RelativePath } from "./schema.js"
+import { AbsolutePath, DateTimeUtcFromMillis, optional, RelativePath } from "./schema.js"
 import { SessionEvent } from "./session-event.js"
 import { SessionID } from "./session-id.js"
 import { SessionMetadata } from "./session-metadata.js"
@@ -17,6 +20,22 @@ import { SessionFork } from "./session-fork.js"
 
 export const ID = SessionID
 export type ID = SessionID
+
+/** Optional captured editor placement precondition for native input admission.
+ * directory and projectID must match fresh implicit-local Session placement before
+ * preparation and final admission; mismatch returns a payload-free conflict.
+ * This is targeting identity, not an authentication principal or authorization.
+ * Omission preserves ordinary Session-ID-following submission and retry semantics.
+ */
+export interface ExpectedPlacement extends Schema.Schema.Type<typeof ExpectedPlacement> {}
+export const ExpectedPlacement = Schema.Struct({
+  projectID: Project.ID,
+  directory: AbsolutePath,
+}).annotate({
+  identifier: "Session.ExpectedPlacement",
+  description:
+    "Optional captured editor project/directory precondition, checked against fresh implicit-local Session placement at native admission. Targeting only, not authentication or authorization; mismatch refuses with conflict. Omission preserves ordinary native behavior.",
+})
 
 export const Metadata = SessionMetadata
 export type Metadata = SessionMetadata

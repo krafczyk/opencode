@@ -26,6 +26,14 @@ import {
 import { useConfig } from "../config"
 import { TuiKeybind } from "../config/keybind"
 import { resolveInteractivity, useInteractivity } from "./interactivity"
+import type { EditorInvocation } from "../mkchad-editor"
+
+/** Native-only command context. The captured editor invocation is passed by value
+ * to submitting handlers; ordinary keys/plugins receive no editor context.
+ */
+export type NativeKeymapCommand = Omit<KeymapCommand, "run"> & {
+  readonly run: (input?: string, event?: KeyEvent, invocation?: EditorInvocation) => void | false | Promise<void>
+}
 
 declare module "@opentui/keymap" {
   interface Command {
@@ -56,8 +64,9 @@ const Context = createContext<{
   readonly keymap: OpenTuiKeymap
   readonly config: KeymapConfig
   readonly mode: Mode
-  readonly dispatch: (id: string, input?: string) => void
+  readonly dispatch: (id: string, input?: string, editor?: EditorInvocation) => void
   readonly input: (id: string) => string | undefined
+  readonly editor: (id: string) => EditorInvocation | undefined
 }>()
 
 function Provider(props: ParentProps<{ config?: KeymapConfig }>) {
@@ -65,10 +74,10 @@ function Provider(props: ParentProps<{ config?: KeymapConfig }>) {
   const config: KeymapConfig = props.config ?? useConfig().data
   const keymap = createDefaultOpenTuiKeymap(renderer)
   const mode = createMode(keymap)
-  let invocation: { readonly id: string; readonly input?: string } | undefined
-  const dispatch = (id: string, input?: string) => {
+  let invocation: { readonly id: string; readonly input?: string; readonly editor?: EditorInvocation } | undefined
+  const dispatch = (id: string, input?: string, editor?: EditorInvocation) => {
     const previous = invocation
-    invocation = { id, input }
+    invocation = { id, input, editor }
     try {
       keymap.dispatchCommand(id)
     } finally {
@@ -157,6 +166,7 @@ function Provider(props: ParentProps<{ config?: KeymapConfig }>) {
           mode,
           dispatch,
           input: (id) => (invocation?.id === id ? invocation.input : undefined),
+          editor: (id) => (invocation?.id === id ? invocation.editor : undefined),
         }}
       >
         {props.children}
@@ -168,8 +178,11 @@ function Provider(props: ParentProps<{ config?: KeymapConfig }>) {
 export type { KeymapCommand, KeymapLayer } from "@opencode/plugin/tui/context"
 
 export interface Keymap {
-  /** Dispatches a reachable command by ID. */
-  dispatch(id: string, input?: string): void
+  /** Dispatch a reachable command by ID/input. Native editor callers may supply
+   * their captured lifetime for submitting handlers. Returns after dispatch, not
+   * command completion; ordinary keyboard/plugin dispatch has no editor context.
+   */
+  dispatch(id: string, input?: string, editor?: EditorInvocation): void
   /** Controls mutually exclusive OpenCode input modes. */
   readonly mode: {
     /** Returns the active mode. */
@@ -189,8 +202,8 @@ function use(): Keymap {
   const leader = value.config.keybinds.get("leader")?.[0]?.key
   const isLeader = leader ? value.keymap.createKeyMatcher(leader) : () => false
   return {
-    dispatch(id, input) {
-      value.dispatch(id, input)
+    dispatch(id, input, editor) {
+      value.dispatch(id, input, editor)
     },
     mode: {
       current: value.mode.current,
@@ -201,7 +214,9 @@ function use(): Keymap {
   }
 }
 
-function createLayer(input: () => KeymapLayer) {
+function createLayer(
+  input: () => Omit<KeymapLayer, "commands"> & { readonly commands?: readonly NativeKeymapCommand[] },
+) {
   const value = useValue()
   const enabled = useInteractivity()
   useBindings(() => {
@@ -218,7 +233,7 @@ function createLayer(input: () => KeymapLayer) {
           ...definition,
           name: id,
           opencode: command,
-          run: (context: CommandContext<Renderable, KeyEvent>) => run(value.input(id), context.event),
+          run: (context: CommandContext<Renderable, KeyEvent>) => run(value.input(id), context.event, value.editor(id)),
           ...(description === undefined ? {} : { desc: description }),
           ...(group === undefined ? {} : { category: group }),
           ...(palette === undefined ? {} : { namespace: "palette" }),
@@ -250,7 +265,7 @@ function createLayer(input: () => KeymapLayer) {
   })
 }
 
-function groupCommands(commands: readonly KeymapCommand[] = []) {
+function groupCommands(commands: readonly NativeKeymapCommand[] = []) {
   return commands.reduce(
     (result, command) => {
       if (command.id !== undefined) {
@@ -268,8 +283,8 @@ function groupCommands(commands: readonly KeymapCommand[] = []) {
       return result
     },
     {
-      named: [] as Array<KeymapCommand & { readonly id: string }>,
-      inline: [] as Array<KeymapCommand & { readonly id?: undefined; readonly bind: string }>,
+      named: [] as Array<NativeKeymapCommand & { readonly id: string }>,
+      inline: [] as Array<NativeKeymapCommand & { readonly id?: undefined; readonly bind: string }>,
     },
   )
 }

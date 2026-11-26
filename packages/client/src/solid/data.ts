@@ -359,12 +359,31 @@ export function createData(config: CreateDataInput) {
   }
 
   // Capture creation before settlement clears its entry, so dependent RPCs still see a failed create.
-  function sendAdmission<Value>(sessionID: string, send: () => Promise<Value>, gate?: Promise<unknown>) {
+  function sendAdmission<Value>(
+    sessionID: string,
+    send: () => Promise<Value>,
+    gate?: Promise<unknown>,
+    signal?: AbortSignal,
+  ) {
     const created = creating.get(sessionID)
     const previous = sending.get(sessionID)
-    const request = Promise.resolve()
-      .then(() => Promise.all([gate, created, previous]))
-      .then(send)
+    const wait = <A>(work: Promise<A>) =>
+      signal
+        ? new Promise<A>((resolve, reject) => {
+            const abort = () => reject(signal.reason)
+            signal.addEventListener("abort", abort, { once: true })
+            work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort))
+            if (signal.aborted) abort()
+          })
+        : work
+    const request = wait(
+      Promise.resolve()
+        .then(() => wait(Promise.all([gate, created, previous])))
+        .then(() => {
+          signal?.throwIfAborted()
+          return send()
+        }),
+    )
     track(
       sending,
       sessionID,
@@ -1571,8 +1590,25 @@ export function createData(config: CreateDataInput) {
       // upsert that same ID with the server's payload. Server admission is
       // idempotent per ID, so retrying with the identical payload cannot
       // double-admit.
-      prompt(input: SessionPromptInput & { gate?: Promise<unknown>; prepare?: () => Promise<unknown> }) {
-        const { gate, prepare, ...request } = input
+      /** Admit through the native optimistic queue. gate/prepare run first;
+       * validate is a synchronous caller-lifetime fence immediately before HTTP
+       * admission. A thrown fence retracts only this call's optimistic row and
+       * rejects without sending or retrying. No callback is serialized on wire.
+       * Optional signal bounds gate/queue/preparation/HTTP subscriber waits and
+       * frees this queue slot on expiry; late preparation cannot send. It does
+       * not cancel an already-sent native request or Session execution, and an
+       * unknown response never authorizes replay. expectedPlacement travels on
+       * wire to the native serialized admission owner, independently of validate.
+       */
+      prompt(
+        input: SessionPromptInput & {
+          gate?: Promise<unknown>
+          prepare?: () => Promise<unknown>
+          validate?: () => void
+          signal?: AbortSignal
+        },
+      ) {
+        const { gate, prepare, validate, signal, ...request } = input
         const id = request.id ?? SessionMessage.ID.create()
         // A retry may reuse an ID that is already rendered — and possibly
         // already durable. Admit optimistically only for new IDs so a failed
@@ -1601,10 +1637,14 @@ export function createData(config: CreateDataInput) {
         return sendAdmission(
           request.sessionID,
           async () => {
+            signal?.throwIfAborted()
             await prepare?.()
+            signal?.throwIfAborted()
+            validate?.()
             return api().session.prompt({ ...request, id })
           },
           gate,
+          signal,
         ).catch((error) => {
           // Roll back only rows this call admitted and the server has not
           // acknowledged: anything else is server state.

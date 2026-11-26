@@ -298,6 +298,26 @@ export type ConfigModelCapabilities = { tools?: boolean; input?: Array<string>; 
 
 export type ConfigShellOption = { path: string; name: string; acceptable: boolean }
 
+export type MkchadEditorTarget = {
+  id: string
+  clientID: string
+  tabID: string
+  generation: number
+  sessionID: string
+  location: { directory: string }
+  projectID: string
+}
+
+export type MkchadEditorOutcome = {
+  state: "accepted" | "executing" | "completed" | "acknowledged" | "refused" | "stale" | "expired" | "uncertain"
+}
+
+export type MkchadEditorAction =
+  | { type: "append"; text: string }
+  | { type: "submit" }
+  | { type: "command"; command: string }
+  | { type: "selection"; sessionID: string }
+
 export type LocationPublicRef = { directory: AbsolutePath }
 
 export type FileSystemWrite = { path: AbsolutePath }
@@ -826,6 +846,17 @@ export type FormAnswer2 = { [x: string]: FormValue1 }
 export type VcsInfo = { provider?: string; branch: VcsBranch }
 
 export type WebSearchProvider = { id: WebSearchID; name: string }
+
+export type MkchadEditorResolution =
+  | { state: "ready"; target: MkchadEditorTarget }
+  | { state: "target-required" | "stale" | "refused" }
+
+export type MkchadEditorDelivery = {
+  id: string
+  target: MkchadEditorTarget
+  action: MkchadEditorAction
+  expiresAt: number
+}
 
 export type SessionMessageLocationSwitched = {
   id: SessionMessageID
@@ -1964,6 +1995,8 @@ export type FormReplied = {
   location?: LocationRef
   data: { id: FormID; sessionID: string; answer: FormAnswer2 }
 }
+
+export type MkchadEditorClaimed = { state: "ready" | "stale"; actions: Array<MkchadEditorDelivery> }
 
 export type SessionInboxMove = {
   id: SessionMessageID
@@ -4281,6 +4314,7 @@ export type SessionPromptInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
@@ -4303,6 +4337,7 @@ export type SessionPromptInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
@@ -4325,6 +4360,7 @@ export type SessionPromptInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
@@ -4347,6 +4383,7 @@ export type SessionPromptInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
@@ -4369,6 +4406,7 @@ export type SessionPromptInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
@@ -4391,10 +4429,34 @@ export type SessionPromptInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["metadata"]
+  readonly expectedPlacement?: {
+    readonly id?: string | null
+    readonly text: string
+    readonly files?: ReadonlyArray<{
+      readonly uri: string
+      readonly name?: string
+      readonly description?: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly agents?: ReadonlyArray<{
+      readonly name: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly skills?: ReadonlyArray<{
+      readonly id: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
+    readonly delivery?: ("steer" | "queue") | null
+    readonly resume?: boolean | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
+  }["expectedPlacement"]
   readonly delivery?: {
     readonly id?: string | null
     readonly text: string
@@ -4413,6 +4475,7 @@ export type SessionPromptInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
@@ -4435,6 +4498,7 @@ export type SessionPromptInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
@@ -4457,6 +4521,7 @@ export type SessionPromptInput = {
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
@@ -4484,6 +4549,7 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["name"]
@@ -4504,6 +4570,7 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["text"]
@@ -4524,6 +4591,7 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["files"]
@@ -4544,6 +4612,7 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["agents"]
@@ -4564,9 +4633,31 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["skills"]
+  readonly expectedPlacement?: {
+    readonly name: string
+    readonly text: string
+    readonly files?: ReadonlyArray<{
+      readonly uri: string
+      readonly name?: string
+      readonly description?: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly agents?: ReadonlyArray<{
+      readonly name: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly skills?: ReadonlyArray<{
+      readonly id: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
+    readonly delivery?: ("steer" | "queue") | null
+    readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
+  }["expectedPlacement"]
   readonly delivery?: {
     readonly name: string
     readonly text: string
@@ -4584,6 +4675,7 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["delivery"]
@@ -4604,6 +4696,7 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly request?: { readonly id: string; readonly retry?: boolean | null } | null
   }["request"]
@@ -4626,6 +4719,7 @@ export type SessionSyntheticInput = {
     readonly text: string
     readonly description?: string | null
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
   }["id"]
@@ -4634,6 +4728,7 @@ export type SessionSyntheticInput = {
     readonly text: string
     readonly description?: string | null
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
   }["text"]
@@ -4642,6 +4737,7 @@ export type SessionSyntheticInput = {
     readonly text: string
     readonly description?: string | null
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
   }["description"]
@@ -4650,14 +4746,25 @@ export type SessionSyntheticInput = {
     readonly text: string
     readonly description?: string | null
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
   }["metadata"]
+  readonly expectedPlacement?: {
+    readonly id?: string | null
+    readonly text: string
+    readonly description?: string | null
+    readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
+    readonly delivery?: ("steer" | "queue") | null
+    readonly resume?: boolean | null
+  }["expectedPlacement"]
   readonly delivery?: {
     readonly id?: string | null
     readonly text: string
     readonly description?: string | null
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
   }["delivery"]
@@ -4666,6 +4773,7 @@ export type SessionSyntheticInput = {
     readonly text: string
     readonly description?: string | null
     readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
   }["resume"]
@@ -4675,8 +4783,21 @@ export type SessionSyntheticOutput = { data: SessionInboxSynthetic }["data"]
 
 export type SessionShellInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
-  readonly id?: { readonly id?: string | undefined; readonly command: string }["id"]
-  readonly command: { readonly id?: string | undefined; readonly command: string }["command"]
+  readonly id?: {
+    readonly id?: string | null
+    readonly command: string
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
+  }["id"]
+  readonly command: {
+    readonly id?: string | null
+    readonly command: string
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
+  }["command"]
+  readonly expectedPlacement?: {
+    readonly id?: string | null
+    readonly command: string
+    readonly expectedPlacement?: { readonly projectID: string; readonly directory: string }
+  }["expectedPlacement"]
 }
 
 export type SessionShellOutput = void
@@ -6856,3 +6977,213 @@ export type ConfigShellsOutput = Array<ConfigShellOption>
 export type ConfigUpdateInput = { readonly shell: { readonly shell: string | null }["shell"] }
 
 export type ConfigUpdateOutput = void
+
+export type MkchadEditorRegisterInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly registration: {
+    readonly registration: {
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly launchID?: string
+      readonly sessionID: string
+    }
+  }["registration"]
+}
+
+export type MkchadEditorRegisterOutput = MkchadEditorResolution
+
+export type MkchadEditorResolveInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly launchID?: { readonly launchID?: string; readonly targetID?: string }["launchID"]
+  readonly targetID?: { readonly launchID?: string; readonly targetID?: string }["targetID"]
+}
+
+export type MkchadEditorResolveOutput = MkchadEditorResolution
+
+export type MkchadEditorActionInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly id: {
+    readonly id: string
+    readonly target: {
+      readonly id: string
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly sessionID: string
+      readonly location: { readonly directory: string }
+      readonly projectID: string
+    }
+    readonly action:
+      | { readonly type: "append"; readonly text: string }
+      | { readonly type: "submit" }
+      | { readonly type: "command"; readonly command: string }
+      | { readonly type: "selection"; readonly sessionID: string }
+    readonly ttlMs: number
+  }["id"]
+  readonly target: {
+    readonly id: string
+    readonly target: {
+      readonly id: string
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly sessionID: string
+      readonly location: { readonly directory: string }
+      readonly projectID: string
+    }
+    readonly action:
+      | { readonly type: "append"; readonly text: string }
+      | { readonly type: "submit" }
+      | { readonly type: "command"; readonly command: string }
+      | { readonly type: "selection"; readonly sessionID: string }
+    readonly ttlMs: number
+  }["target"]
+  readonly action: {
+    readonly id: string
+    readonly target: {
+      readonly id: string
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly sessionID: string
+      readonly location: { readonly directory: string }
+      readonly projectID: string
+    }
+    readonly action:
+      | { readonly type: "append"; readonly text: string }
+      | { readonly type: "submit" }
+      | { readonly type: "command"; readonly command: string }
+      | { readonly type: "selection"; readonly sessionID: string }
+    readonly ttlMs: number
+  }["action"]
+  readonly ttlMs: {
+    readonly id: string
+    readonly target: {
+      readonly id: string
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly sessionID: string
+      readonly location: { readonly directory: string }
+      readonly projectID: string
+    }
+    readonly action:
+      | { readonly type: "append"; readonly text: string }
+      | { readonly type: "submit" }
+      | { readonly type: "command"; readonly command: string }
+      | { readonly type: "selection"; readonly sessionID: string }
+    readonly ttlMs: number
+  }["ttlMs"]
+}
+
+export type MkchadEditorActionOutput = MkchadEditorOutcome
+
+export type MkchadEditorClaimInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly target: {
+    readonly target: {
+      readonly id: string
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly sessionID: string
+      readonly location: { readonly directory: string }
+      readonly projectID: string
+    }
+  }["target"]
+}
+
+export type MkchadEditorClaimOutput = MkchadEditorClaimed
+
+export type MkchadEditorAckInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly id: {
+    readonly id: string
+    readonly target: {
+      readonly id: string
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly sessionID: string
+      readonly location: { readonly directory: string }
+      readonly projectID: string
+    }
+    readonly state: "completed" | "acknowledged" | "refused" | "stale" | "expired" | "uncertain"
+  }["id"]
+  readonly target: {
+    readonly id: string
+    readonly target: {
+      readonly id: string
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly sessionID: string
+      readonly location: { readonly directory: string }
+      readonly projectID: string
+    }
+    readonly state: "completed" | "acknowledged" | "refused" | "stale" | "expired" | "uncertain"
+  }["target"]
+  readonly state: {
+    readonly id: string
+    readonly target: {
+      readonly id: string
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly sessionID: string
+      readonly location: { readonly directory: string }
+      readonly projectID: string
+    }
+    readonly state: "completed" | "acknowledged" | "refused" | "stale" | "expired" | "uncertain"
+  }["state"]
+}
+
+export type MkchadEditorAckOutput = MkchadEditorOutcome
+
+export type MkchadEditorStatusInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly id: {
+    readonly id: string
+    readonly target: {
+      readonly id: string
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly sessionID: string
+      readonly location: { readonly directory: string }
+      readonly projectID: string
+    }
+  }["id"]
+  readonly target: {
+    readonly id: string
+    readonly target: {
+      readonly id: string
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly sessionID: string
+      readonly location: { readonly directory: string }
+      readonly projectID: string
+    }
+  }["target"]
+}
+
+export type MkchadEditorStatusOutput = MkchadEditorOutcome
+
+export type MkchadEditorCloseInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly target: {
+    readonly target: {
+      readonly id: string
+      readonly clientID: string
+      readonly tabID: string
+      readonly generation: number
+      readonly sessionID: string
+      readonly location: { readonly directory: string }
+      readonly projectID: string
+    }
+  }["target"]
+}
+
+export type MkchadEditorCloseOutput = MkchadEditorOutcome

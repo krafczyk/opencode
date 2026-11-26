@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { isSessionNotFoundError, isUnauthorizedError, OpenCode } from "../src/promise/index"
+import type { MkchadEditor, MkchadEditorResolveInput } from "../src/promise/index"
 
 test("exposes every standard HTTP API group", () => {
   const client = OpenCode.make({ baseUrl: "http://localhost:3000" })
@@ -35,7 +36,9 @@ test("exposes every standard HTTP API group", () => {
     "migration",
     "websearch",
     "config",
+    "mkchadEditor",
   ])
+  expect(Object.keys(client.mkchadEditor)).toEqual(["register", "resolve", "action", "claim", "ack", "status", "close"])
   expect(Object.keys(client.debug)).toEqual(["location"])
   expect(Object.keys(client.debug.location)).toEqual(["list", "evict"])
   expect(Object.keys(client.message)).toEqual(["list"])
@@ -55,6 +58,24 @@ test("exposes every standard HTTP API group", () => {
   expect(Object.keys(client.shell)).toEqual(["list", "create", "get", "output", "remove"])
   expect(Object.keys(client.project)).toEqual(["list", "update"])
   expect(Object.keys(client.worktree)).toEqual(["list", "create", "remove", "refresh"])
+})
+
+test("Promise editor requests expose canonical types alongside generated wire DTOs", async () => {
+  const input: MkchadEditorResolveInput = { launchID: "editor-launch", location: { directory: "/tmp/project" } }
+  const resolution: MkchadEditor.Resolution = { state: "target-required" }
+  const client = OpenCode.make({
+    baseUrl: "http://localhost:3000",
+    fetch: async (input, init) => {
+      const request = new Request(input, init)
+      expect(request.method).toBe("POST")
+      expect(request.url).toBe(
+        "http://localhost:3000/api/mkchad/editor/resolve?location%5Bdirectory%5D=%2Ftmp%2Fproject",
+      )
+      expect(await request.json()).toEqual({ launchID: "editor-launch" })
+      return Response.json(resolution)
+    },
+  })
+  expect(await client.mkchadEditor.resolve(input)).toEqual(resolution)
 })
 
 test("config.get returns ordered config entries for a location", async () => {

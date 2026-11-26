@@ -1354,3 +1354,240 @@ not prove that disk contention caused the earlier failures or that a timing defe
 was fixed. `coordinator-acceptance.json` and `final-acceptance.md` bind the current
 passing gates, source/artifact identity, installed proof and historical limits;
 the earlier blocked ledger, failed runs and timing evidence remain unchanged.
+
+## U14 exact editor-to-TUI bridge (source/focused evidence)
+
+U14 implements the native source boundary for R9–R10/F3, AE5 and KTD7. It uses
+native authenticated HttpApi/Location routing and generated Promise/Effect clients,
+the real prompt composer/submission queue, native keymap dispatch and Session
+navigation. Native plugin RPC is Location-scoped and TUI plugin APIs have no prompt
+or exact-client acknowledgment channel; those seams alone cannot implement this
+contract. The new relay is narrowly editor-owned, not a general extension framework
+or a recreation of v1's HTTP/TUI APIs. No bridge actions are published to the global
+event stream or exposed as model/prompt tools.
+
+### Launch, capture and public API
+
+An editor-owned launcher first creates or selects an existing canonical Session
+through the authenticated native API, then starts its owned PTY TUI with:
+
+```sh
+opencode /absolute/project --server https://managed-endpoint \
+  --session ses_existing --editor-launch opaque-fresh-launch-correlation
+```
+
+Use the existing managed authentication and CA trust configuration; the correlation
+is not a credential or an authorization principal. `--editor-launch` requires an
+explicit `--server` and an existing `--session`; missing Sessions are refused rather
+than silently created/submitted. The launch value is 1–128 characters. Do not reuse
+it for a different TUI process. Native discovery/replacement/resume is not adopted.
+
+Each keyed active Session UI registers a fresh tab lifetime token, a strictly
+increasing generation within its random process-local client ID, and its owning
+launch correlation. Native Server checks the real Session/project/Location before
+acceptance. Delayed older registrations cannot replace newer generations. Closing,
+switching or replacing its active composer/permission/form surface invalidates that captured target; reopening
+the same Session is a new generation. Shared persisted tab layout is not authority.
+Ordinary native Session resynchronization keeps the same UI registration;
+actual identity/placement or active UI replacement rotates its lifetime. Native
+permission/form UI retains fresh command and selection access; append and explicit
+submit refuse while no editable native composer is mounted.
+Home/uncreated Sessions and explicit-workspace placement are not bridge targets.
+
+All seven endpoints are POSTs under `/api/mkchad/editor/`, with the ordinary
+`location[directory]` query and native authentication. JSON contracts live in
+`@opencode/schema/mkchad-editor` and are readonly/browser-safe. The Promise root
+re-exports canonical `MkchadEditor` types only, alongside its generated wire DTOs,
+preserving its thin runtime boundary without Effect, Schema or Protocol imports.
+The Effect entrypoint re-exports the exact canonical `MkchadEditor` Schema runtime
+namespace and types. Client imports neither Core nor Server.
+
+| Endpoint / generated `client.mkchadEditor` method | JSON payload | Result / side effects |
+| --- | --- | --- |
+| `register` | `{ registration: { clientID, tabID, generation, launchID?, sessionID } }` | TUI-only registration; `ready` plus exact `target`, or `refused`. No prompt work. |
+| `resolve` | `{ launchID? , targetID? }` | Observational `ready` plus captured target, `target-required`, `stale` or `refused`; both selectors together refuse. |
+| `action` | `{ id, target, action, ttlMs }` | Admits one invocation; `accepted` is **not** execution acknowledgment. |
+| `claim` | `{ target }` | Owning TUI renews its lease and claims at most one action once; response loss never causes redelivery. |
+| `ack` | `{ id, target, state }` | Records the actual claimant's UI result; no action is executed here. |
+| `status` | `{ id, target }` | Observational retained result; unknown/restarted history returns `uncertain`. |
+| `close` | `{ target }` | Idempotent invalidation of only that composer; no Session/process/service cleanup. |
+
+The target binds server registration `id`, `clientID`, `tabID`, `generation`,
+canonical `sessionID`, native `projectID` and `location.directory`. Capture the
+**whole** object. A later `resolve` is a new selection, never a way to redirect or
+retry an old invocation. Launch resolution never picks first/latest by directory;
+uncorrelated independent TUIs get actionable `target-required` unless an exact
+registration ID was explicitly supplied. No endpoint lists/broadcasts prompt actions.
+
+Before enabling editor actions, the launcher must bound observational `resolve`
+polling (recommended total 5 seconds, individual requests at most 1 second) and
+require `ready`. On timeout/stale/refusal, report target-required/unavailable. U15–U17
+own the Lua/editor consumers and their wait/selection UX, not this native primitive.
+
+### Closed actions, completion and recovery
+
+`action` is exactly one of:
+
+- `{ type: "append", text }`: append 1–65,536 characters to the **native editable
+  composer**, preserving existing attachments/mentions/mode and imposing a 65,536
+  character resulting draft bound. This never submits or calls a provider.
+  Native textarea text and tracked parts are synchronized before checking the
+  resulting bound or appending, including deferred content-change/IME notifications.
+- `{ type: "submit" }`: explicitly invoke and await native composer submission.
+  It uses native agent/model, command expansion, permissions, editor context,
+optimistic admission and failure handling. A lifetime fence is checked again
+  before delayed native admission, after preparation and at the final Client HTTP
+  boundary; queued work cannot reach a later tab. Already admitted explicit work
+  keeps native Session execution semantics; UI closure does not cancel it.
+  Editor-originated prompt/command/shell and synthetic editor-context inputs carry
+  optional `expectedPlacement: { projectID, directory }` to native admission.
+  Native SessionInbox ordering checks freshly loaded implicit-local placement
+  before preparation and again afterward (command expansion and shell create hooks
+  included); mismatch refuses with native conflict before context/input admission.
+  This targeting precondition is separate from authentication and actual native
+  authorization. Omission preserves ordinary native/CE and strict-request semantics;
+  decoded Effect inputs also accept explicit `undefined`, encoded as an omitted key,
+  on prompt, command, synthetic and shell requests. A supplied placement still
+  requires both canonical project ID and directory; malformed values are rejected.
+  Strict request equivalence includes a supplied precondition.
+  Failed admission restores the native draft when its composer is still mounted
+  and untouched; an unknown response remains `uncertain` and is never resent.
+  The invocation deadline also bounds native preparation, optimistic queue/gate
+  and HTTP subscriber waits, releasing composer bookkeeping even when the native
+  response stays held. Already-sent work remains native-owned; expiry neither
+  cancels an admitted Session/shell nor resends it. Recovery cannot overwrite a new edit.
+- `{ type: "command", command }`: dispatch one currently reachable native keymap
+  command ID, bounded to 128 characters, through the existing native keymap.
+  Result `acknowledged` means dispatch only: it guarantees neither a particular
+  native handler winning nor asynchronous command/provider completion. Explicit
+  commands retain their native effects, including submission commands.
+  Native `prompt.submit` and `prompt.queue` receive the captured private invocation,
+  preserving delivery mode and the final queued HTTP fence after dispatch acknowledgment.
+- `{ type: "selection", sessionID }`: invalidate and refresh through native Session
+  synchronization even for cached destinations, then navigate through native routing in the same project/Location.
+  The captured target/TTL is rechecked after asynchronous loading and destination
+  placement is checked again before navigation. Cross-Location selection refuses.
+  Failed refresh never falls back to the cached record.
+
+Independent upstream behavior was reproduced in the production App/Session fixture:
+a late Session refresh can re-register the global command layer, whose `app.exit`
+can outrank the already-mounted form dismissal at equal native priority. The
+adopted U14 scope leaves native form/keymap priority unchanged and excludes the
+priority fix and its independent form-cancellation/global-exit assertions. The
+retained held-destination-refresh tests cover MkChad stale-selection and source
+lifetime fencing; they do not guarantee native form cancellation after refresh.
+The earlier installed i03 attempt remains failed: it did not retain the winning
+handler identity, and a missing completed proxy DELETE row does not prove no
+request was initiated. This observation is not a native-fix prerequisite or an
+additional U14 acceptance gate. Historical diagnostics and excluded-fix evidence
+remain private under the U14 task root.
+
+The TUI rechecks the complete captured identity immediately at the actual callback
+boundary, including queued UI callbacks, plus local placement and native TTL. The
+native prompt path repeats its fence after asynchronous preparation. Selection may
+unmount the old UI synchronously. Disposal permanently revokes its executor, even
+if the same Session/placement values recur or a native command retained its callback;
+already-admitted work remains native-owned. The process-local Args owner serializes
+keyed Session/UI replacements: the successor can mount normally, but its registration
+waits for the predecessor's bounded execution, exact acknowledgment attempt and
+scoped close attempt. A UI disposed while waiting never registers and cannot let
+later replacements bypass that tail. A completed selection may acknowledge after
+local revocation; a lost or timed-out acknowledgment remains uncertain and is never
+replayed. Server replacement still closes the old generation, and terminal receipt
+facts cannot be overwritten by late old-generation acknowledgments.
+The relay never directly calls Session.prompt,
+executes commands, selects a different TUI, or falls back to provider submission.
+
+Outcome states are `accepted`, `executing`, `completed`, `acknowledged`, `refused`,
+`stale`, `expired`, and `uncertain`. `completed` describes a UI operation/native
+admission, **not** provider completion. Native Session events/status, permissions,
+forms, review and completion APIs remain their existing owners. HTTP 400 handles
+malformed contracts; native authentication/location errors retain their responses.
+
+Invocation IDs bind the exact target/action/TTL once. Equal concurrent admissions
+observe the same retained outcome; conflicts refuse without another action. Claim
+is atomic and single-use. Do not retry action/register/claim/ack after an unknown
+transport outcome; query `status` by the original id/target within a caller-owned
+deadline. After a lost claim/ack or interrupted process, uncertain means retain the
+uncertainty and obtain operator direction, never blind resend. No event replay or
+history scan reconstructs submission authority, and missing streams require no
+duplicate prompt submission to observe current state.
+
+Limits are 128 live / 1024 lifetime registrations and 4096 retained invocation
+receipts per server owner, 16 outstanding actions per target, 1–5000 ms action TTL,
+and a 5000 ms registration lease. TUI register/claim/ack/close calls each have a
+1000 ms bound; claims are serial with a 200 ms idle interval. Transport subscriber
+waits are bounded even if a transport ignores its AbortSignal.
+After local disposal, a claimed execution has at most its remaining 5000 ms TTL,
+then an independent 1000 ms acknowledgment attempt and 1000 ms close attempt before
+the successor may register (at most 7000 ms total, plus its own 1000 ms registration).
+Registration/claim and idle waits are interrupted immediately on local disposal;
+an observed late registration response permits only exact scoped cleanup. These
+bounds release UI lifecycle ordering, not native execution ownership or uncertainty.
+Target generations and
+receipt tombstones are retained to refuse replay; capacity refuses rather than
+evicting authority. Terminal receipts retain a digest and exact identity, not draft
+text. Pending payloads expire on request or a scoped 250 ms sweep; shutdown clears
+the in-memory owner. Server/TUI use their common managed host clock. This is bounded
+process-local correlation, not durable exactly-once execution across server restart.
+
+### Evidence and qualification boundary
+
+Focused regression tests cover reversed launch registration, different projects and
+same-directory clients, multiple composer generations, exact claim/ack/status,
+append-versus-submit, malformed/oversized inputs, queue bounds, expiry, target close,
+lost claim/ack, interruption during registration, delayed UI scheduling and native
+queued admission after a target switch. Latches and injected time establish ordering.
+The actual production Session/Args owner and generated HTTP transport also execute
+against the real relay with a successor UI mounted before the old acknowledgment
+is released. Tests observe retained server receipts, lost/hung acknowledgment,
+held close, disposal during held destination loading and superseded waiting UIs.
+Controller tests additionally hold transport promises that ignore abort, proving
+bounded successor availability and no revival/replay of disposed native work.
+The HTTP test uses real native auth/Location/Session handlers and generated clients
+without starting a service or provider. Behavioral reds preceded the generation
+fence, final Client admission fence and selection-lifetime acknowledgment fixes.
+
+U14's native bridge boundary is accepted for Linux x64 with the scoped evidence
+below. The private coordinator checkpoints record a compiled-Bun/embedded-web
+candidate from source04, overlay tree
+`d29a741259d8d57b9cb4f872639d5701c5121341`, installed binary SHA-256
+`d25c937b744a3fe2a8d7696782ce800b7d9eeea5d789fdb95364583b0d4ddde9`.
+Installed attempt i03 observed production managed TLS, embedded web, three competing
+PTY clients across two Projects, exact launch pairing, editable append, one explicit
+submission, native command dispatch and selection. It later failed the independent
+held-refresh form-cancellation check described above; the entire attempt is not
+relabeled as passing. Its observed bridge flows remain scoped evidence. Source04
+already uses unchanged native form priority; removing the later priority fix alone
+does not require rebuilding that artifact. Resume verification compared all 8,814
+tracked source paths with source04: only this guide and the excluded native
+`persistent-pty.test.ts` cleanup helper differ. Every runtime, generated contract
+and retained bridge test is byte-identical to that installed source. The installed
+executable still matches the SHA-256 above. The observed successful i03 flows
+satisfy the adopted representative smoke; the later native-priority failure remains
+an independent upstream limitation, not a passing check or a port prerequisite.
+The U12 binary (`4f9bc821…`) lacks this bridge; integrated Lua/editor proof belongs
+to U15–U17. Existing U8–U12 installed dispositions remain their historical boundaries.
+The existing eleven-lens review's ten actionable findings were addressed by the
+prompt/admission, lifetime and documentation followups before source04 was built.
+This continuation adds no implementation or tests: it removes the explicitly
+excluded native changes and updates evidence. Earlier affected-package and root
+checks remain applicable to the unchanged implementation. Fresh isolated checks
+under `/tmp/mkchad-v1/opencode-v2-port/resume-20261126/` passed:
+
+- Production TUI/controller bridge: 43 tests, zero failures; TUI typecheck passed.
+- Native relay and generated HTTP integration: seven tests, zero failures.
+- Core editor placement fence: three tests, zero failures, using Core's runner.
+- Client contracts and admission: 65 tests, zero failures.
+- Real Client generation and `check:generated`: both passed with no drift.
+- `git diff --check` passed. The native form and persistent-PTY test files now
+  exactly match the pre-U14 baseline.
+
+The TUI tests still emit the previously observed native tab-persistence cleanup
+diagnostics; their passing result does not claim those diagnostics were fixed.
+No additional native security tests, form-priority changes, PTY cleanup framework
+or installed fault matrix are part of this boundary. Final candidate integration,
+publication, private migration and live activation retain their later gates and
+authorization. Private U14 command
+receipts, failed attempts and checkpoints are retained under
+`/data1/matthew/mkchad-v1-v2/u14/`.

@@ -67,10 +67,15 @@ import {
 import { DialogImagePreview } from "../dialog-image-preview"
 import { useDirectoryRecents } from "../../prompt/directory-recents"
 import { directoryRecentValue } from "../../prompt/directory-completion"
+import type { EditorInvocation } from "../../mkchad-editor"
 import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { truncateFilePath } from "../../ui/file-path"
 import { PromptMetadataRow } from "./metadata"
 
+/** Native composer inputs. sessionID binds an existing Session or omission uses
+ * Home; visibility/interactivity gates editing, and callbacks/ref expose native UI
+ * submission and focus. The keyed Session UI owns editor registration.
+ */
 export type PromptProps = {
   sessionID?: string
   visible?: boolean
@@ -85,16 +90,29 @@ export type PromptProps = {
   }
 }
 
+/** Live native composer handle. Draft edits preserve native parts and never submit;
+ * methods affect this mounted composer, not another tab or the provider directly.
+ */
 export type PromptRef = {
   focused: boolean
   current: PromptInfo
   mode: "normal" | "shell"
   setMode(mode: "normal" | "shell"): void
   set(prompt: PromptInfo): void
+  /** Append to the actual native buffer after synchronizing deferred text/parts.
+   * Refuses disabled/destroyed composers or a resulting draft over 65,536 chars;
+   * preserves attachments, mentions, paste tracking and mode, without submission.
+   */
+  append(text: string): boolean
   reset(): void
   blur(): void
   focus(): void
-  submit(): void
+  /** Run native submission; optional private invocation bounds subscriber waits,
+   * fences delayed admission and carries expected native placement. Returns native
+   * UI/admission success, not provider completion; failed/expired waits restore
+   * only an untouched mounted draft and reject without cancellation or replay.
+   */
+  submit(invocation?: EditorInvocation): Promise<boolean>
 }
 
 const DRAFT_RETENTION_MIN_CHARS = 20
@@ -182,6 +200,12 @@ function argumentSlash(input: string, commands: readonly KeymapCommand[]) {
   return { command, input: head.arguments }
 }
 
+/** Render the native editable composer for props.sessionID or Home. Uses native
+ * model/agent/context/permission and admission paths; submission failures restore
+ * an untouched mounted draft and surface native feedback. Returns the composer UI.
+ * Editor-owned Session UI uses the live ref; composer teardown removes editing
+ * access without closing Sessions or retrying unknown actions.
+ */
 export function Prompt(props: PromptProps) {
   let input: TextareaRenderable
   let anchor: BoxRenderable
@@ -431,11 +455,11 @@ export function Prompt(props: PromptProps) {
         name: "prompt.submit",
         category: "Prompt",
         palette: undefined,
-        run: async (_input: string | undefined, event?: KeyEvent) => {
+        run: async (_input: string | undefined, event?: KeyEvent, invocation?: EditorInvocation) => {
           event?.preventDefault()
           event?.stopPropagation()
           if (!input.focused) return
-          const handled = await submit()
+          const handled = await submit("steer", invocation)
           if (!handled) return
 
           dialog.clear()
@@ -445,12 +469,12 @@ export function Prompt(props: PromptProps) {
         title: "Queue prompt",
         name: "prompt.queue",
         category: "Prompt",
-        run: async (_input: string | undefined, event?: KeyEvent) => {
+        run: async (_input: string | undefined, event?: KeyEvent, invocation?: EditorInvocation) => {
           event?.preventDefault()
           event?.stopPropagation()
           if (!input.focused) return
           if (auto()?.visible && !auto()?.completeQueueableCommand()) return
-          const handled = await submit("queue")
+          const handled = await submit("queue", invocation)
           if (!handled) return
           dialog.clear()
         },
@@ -691,11 +715,21 @@ export function Prompt(props: PromptProps) {
       restoreExtmarksFromPrompt(prompt)
       input.gotoBufferEnd()
     },
+    append(text) {
+      if (disposed || input.isDestroyed || disabled()) return false
+      if (input.plainText !== store.prompt.text) {
+        setStore("prompt", "text", input.plainText)
+        syncExtmarksWithPromptParts()
+      }
+      if (store.prompt.text.length + text.length > 65_536) return false
+      ref.set({ ...unwrap(store.prompt), text: store.prompt.text + text })
+      return true
+    },
     reset() {
       resetComposer()
     },
-    submit() {
-      void submit()
+    submit(invocation) {
+      return submit("steer", invocation)
     },
   }
 
@@ -1089,7 +1123,8 @@ export function Prompt(props: PromptProps) {
   })
 
   let submitting = false
-  async function submit(delivery: SessionInbox.Delivery = "steer") {
+  async function submit(delivery: SessionInbox.Delivery = "steer", invocation?: EditorInvocation) {
+    if (invocation && !invocation.valid()) return false
     if (disabled()) return false
     // Prevent overlapping invocations (e.g. a double-pressed Enter, or the
     // input's native onSubmit racing another dispatch). Without this guard,
@@ -1100,13 +1135,19 @@ export function Prompt(props: PromptProps) {
     if (submitting) return false
     submitting = true
     try {
-      return await submitInner(delivery)
+      return await submitInner(delivery, invocation)
     } finally {
       submitting = false
     }
   }
 
-  async function submitInner(delivery: SessionInbox.Delivery) {
+  async function submitInner(delivery: SessionInbox.Delivery, invocation?: EditorInvocation) {
+    const valid = invocation?.valid
+    const expectedPlacement = invocation?.expectedPlacement
+    const assertTarget = () => {
+      if (valid && !valid()) throw new Error("Editor target stale or expired")
+    }
+    assertTarget()
     // IME: double-defer may fire before onContentChange flushes the last
     // composed character (e.g. Korean hangul) to the store, so read
     // plainText directly and sync before any downstream reads.
@@ -1179,10 +1220,6 @@ export function Prompt(props: PromptProps) {
     // snapshot unless the user has started typing something new.
     const currentMode = store.mode
     const entry = { ...store.prompt, mode: currentMode }
-    if (trimmed) {
-      resetComposer()
-      props.onSubmit?.()
-    }
     const restoreEntry = () => {
       if (disposed || input.isDestroyed || input.plainText !== "") return
       input.setText(entry.text)
@@ -1199,162 +1236,187 @@ export function Prompt(props: PromptProps) {
       return run().then(
         () => true,
         (error: unknown) => {
+          if (valid) throw error
           fail(title, error)
           return false
         },
       )
     }
 
-    const variant = selection.variant
-    let sessionID = props.sessionID
-    let session = sessionID ? data.session.get(sessionID) : undefined
-    let finishMoveProgress = false
-    // New-session sends wait for creation and environment setup.
-    let newSession: { gate: Promise<unknown>; recover: (error: unknown) => void } | undefined
-    if (sessionID == null) {
-      const directory = await move.getDirectory()
-      if (move.pending() && !directory) {
-        restoreEntry()
-        return false
+    const run = async () => {
+      if (trimmed) {
+        resetComposer()
+        props.onSubmit?.()
       }
-      finishMoveProgress = Boolean(move.progress())
-      // The location context is where the next session is created: seeded by the home
-      // route (launch cwd, inherited session location, or picked project) and updated
-      // by /cd before a session exists.
-      const location = currentLocation.ref ?? data.location.default()
+      const variant = selection.variant
+      let sessionID = props.sessionID
+      let session = sessionID ? data.session.get(sessionID) : undefined
+      let finishMoveProgress = false
+      // New-session sends wait for creation and environment setup.
+      let newSession: { gate: Promise<unknown>; recover: (error: unknown) => void } | undefined
+      if (sessionID == null) {
+        const directory = await move.getDirectory()
+        if (move.pending() && !directory) {
+          restoreEntry()
+          return false
+        }
+        finishMoveProgress = Boolean(move.progress())
+        // The location context is where the next session is created: seeded by the home
+        // route (launch cwd, inherited session location, or picked project) and updated
+        // by /cd before a session exists.
+        const location = currentLocation.ref ?? data.location.default()
 
-      // Optimistic create: the data layer mints the ID client-side and admits
-      // a local session record synchronously, so the navigation below happens
-      // immediately — enter feels sent even while the create round-trip is in
-      // flight. Sends against the new session gate on the request.
-      const newSessionID = args.takeNewSessionID()
-      const created = data.session.create({
-        id: newSessionID,
-        location: directory ? { directory } : location,
-        agent: agent.id,
-        model: {
-          providerID: selection.providerID,
-          id: selection.modelID,
-          variant,
-        },
-      })
-      if (newSessionID !== undefined) created.request.catch(() => args.restoreNewSessionID(newSessionID))
-      sessionID = created.id
-      session = data.session.get(created.id)
-      newSession = {
-        gate: created.request.then(async (info) => {
-          if (terminalEnvironment.variables !== undefined) {
-            await client.api.session.environment({ sessionID: created.id, variables: terminalEnvironment.variables })
-          }
-        }),
-        recover: (error) => {
-          toast.show({
-            title: data.session.get(created.id) ? "Failed to set up session" : "Creating a session failed",
-            message: errorMessage(error),
-            variant: "error",
-          })
-          const active =
-            route.data.type === "session" && route.data.sessionID === created.id ? promptRef.current : undefined
-          const current = active?.current
-          const draft = current?.text
-            ? { prompt: { ...unwrap(current) }, cursor: current.text.length }
-            : (takeDraft(created.id) ?? { prompt: entry, cursor: entry.text.length })
-          saveDraft(undefined, draft)
-          active?.reset()
-          if (sessionTabs.enabled()) {
-            sessionTabs.close(created.id)
-          } else if (route.data.type === "session" && route.data.sessionID === created.id) {
-            route.navigate({ type: "home" })
-          }
-        },
+        // Optimistic create: the data layer mints the ID client-side and admits
+        // a local session record synchronously, so the navigation below happens
+        // immediately — enter feels sent even while the create round-trip is in
+        // flight. Sends against the new session gate on the request.
+        const newSessionID = args.takeNewSessionID()
+        const created = data.session.create({
+          id: newSessionID,
+          location: directory ? { directory } : location,
+          agent: agent.id,
+          model: {
+            providerID: selection.providerID,
+            id: selection.modelID,
+            variant,
+          },
+        })
+        if (newSessionID !== undefined) created.request.catch(() => args.restoreNewSessionID(newSessionID))
+        sessionID = created.id
+        session = data.session.get(created.id)
+        newSession = {
+          gate: created.request.then(async (info) => {
+            if (terminalEnvironment.variables !== undefined) {
+              await client.api.session.environment({ sessionID: created.id, variables: terminalEnvironment.variables })
+            }
+          }),
+          recover: (error) => {
+            toast.show({
+              title: data.session.get(created.id) ? "Failed to set up session" : "Creating a session failed",
+              message: errorMessage(error),
+              variant: "error",
+            })
+            const active =
+              route.data.type === "session" && route.data.sessionID === created.id ? promptRef.current : undefined
+            const current = active?.current
+            const draft = current?.text
+              ? { prompt: { ...unwrap(current) }, cursor: current.text.length }
+              : (takeDraft(created.id) ?? { prompt: entry, cursor: entry.text.length })
+            saveDraft(undefined, draft)
+            active?.reset()
+            if (sessionTabs.enabled()) {
+              sessionTabs.close(created.id)
+            } else if (route.data.type === "session" && route.data.sessionID === created.id) {
+              route.navigate({ type: "home" })
+            }
+          },
+        }
       }
-    }
 
-    const target = sessionID
-    const prepareAgent = async () => {
-      if (!session) {
-        await data.session.sync(target)
-        session = data.session.get(target)
+      const target = sessionID
+      const prepareAgent = async () => {
+        if (!session) {
+          await data.session.sync(target)
+          session = data.session.get(target)
+        }
+        assertTarget()
+        if (session?.agent !== agent.id) {
+          await client.api.session.switchAgent({ sessionID: target, agent: agent.id })
+        }
       }
-      if (session?.agent !== agent.id) {
-        await client.api.session.switchAgent({ sessionID: target, agent: agent.id })
-      }
-    }
-    const commitModel = () => {
-      const model = { providerID: selection.providerID, id: selection.modelID, variant }
-      const cancelCommit = local.model.trackSessionCommit(target, model, agent.id)
-      return client.api.session.switchModel({ sessionID: target, model }).catch((error) => {
-        cancelCommit()
-        throw new Error(`Failed to switch model: ${errorMessage(error)}`, { cause: error })
-      })
-    }
-    const commitSelection = async () => {
-      await prepareAgent()
-      await commitModel()
-    }
-    if (!trimmed) {
-      // Blank Enter in an existing session commits the composer's agent and
-      // model selection, then hands off to the route (queued prompt promotion).
-      await attempt("Failed to prepare session", async () => {
-        await commitSelection()
-        await props.onEmptySubmit?.()
-      })
-      return true
-    }
-    history.append(entry)
-    if (currentMode === "shell") {
-      move.startSubmit()
-      const send = () => client.api.session.shell({ sessionID: target, command: inputText })
-      void (newSession ? newSession.gate.then(send).catch(newSession.recover) : send())
-      setStore("mode", "normal")
-    } else if (slashHead && isCommand) {
-      const send = async () => {
-        // Commands inherit the composer selection; command-specific overrides
-        // remain server-owned and run after this preparation.
-        await commitSelection()
-        return client.api.session.command({
-          sessionID: target,
-          name: slashHead.name,
-          text: slashHead.arguments,
-          files: entry.files,
-          agents: entry.agents,
-          skills: entry.skills?.length ? entry.skills : undefined,
-          delivery,
+      const commitModel = () => {
+        assertTarget()
+        const model = { providerID: selection.providerID, id: selection.modelID, variant }
+        const cancelCommit = local.model.trackSessionCommit(target, model, agent.id)
+        return client.api.session.switchModel({ sessionID: target, model }).catch((error) => {
+          cancelCommit()
+          throw new Error(`Failed to switch model: ${errorMessage(error)}`, { cause: error })
         })
       }
-      void (newSession ? newSession.gate.then(send) : send()).catch((error) =>
-        newSession ? newSession.recover(error) : fail("Failed to run command", error),
-      )
-    } else {
-      move.startSubmit()
-      if (!(await attempt("Failed to prepare session", prepareAgent))) return true
-      // Revert must settle before optimistic admission: its committed echo
-      // splices every local row at or after the boundary, which would include
-      // a freshly admitted prompt.
-      if (
-        session?.revert &&
-        !(await attempt("Failed to commit revert", () => client.api.session.revert.commit({ sessionID: target })))
-      )
-        return false
-      if (pendingEditorSelection) {
-        // Keep editor context hidden while admitting it before the corresponding user prompt.
-        const send = () =>
-          client.api.session.synthetic({
-            sessionID: target,
-            text: formatEditorContext(pendingEditorSelection),
-            resume: false,
-          })
-        // Fold into the setup gate so the context still admits before the
-        // user prompt once the session exists.
-        if (newSession) newSession.gate = newSession.gate.then(send)
-        else if (!(await attempt("Failed to send editor context", send))) return false
+      const commitSelection = async () => {
+        await prepareAgent()
+        assertTarget()
+        await commitModel()
       }
-      // The data layer admits optimistically: the prompt renders immediately
-      // and rolls back if the server rejects it, so submission does not wait
-      // on the network. On rejection the row is already rolled back; restore
-      // the composer unless the user has started typing something new.
-      data.session
-        .prompt({
+      if (!trimmed) {
+        // Blank Enter in an existing session commits the composer's agent and
+        // model selection, then hands off to the route (queued prompt promotion).
+        await attempt("Failed to prepare session", async () => {
+          await commitSelection()
+          assertTarget()
+          await props.onEmptySubmit?.()
+        })
+        return true
+      }
+      history.append(entry)
+      if (currentMode === "shell") {
+        move.startSubmit()
+        const send = () => {
+          assertTarget()
+          return client.api.session.shell({ sessionID: target, command: inputText, expectedPlacement })
+        }
+        const sent = newSession ? newSession.gate.then(send).catch(newSession.recover) : send()
+        if (valid) await sent
+        assertTarget()
+        setStore("mode", "normal")
+      } else if (slashHead && isCommand) {
+        const send = async () => {
+          // Commands inherit the composer selection; command-specific overrides
+          // remain server-owned and run after this preparation.
+          await commitSelection()
+          assertTarget()
+          return client.api.session.command({
+            sessionID: target,
+            name: slashHead.name,
+            text: slashHead.arguments,
+            files: entry.files,
+            agents: entry.agents,
+            skills: entry.skills?.length ? entry.skills : undefined,
+            delivery,
+            expectedPlacement,
+          })
+        }
+        const sent = newSession ? newSession.gate.then(send) : send()
+        const observed = sent.catch((error) => {
+          if (valid) throw error
+          if (newSession) newSession.recover(error)
+          else fail("Failed to run command", error)
+        })
+        if (valid) await observed
+      } else {
+        move.startSubmit()
+        if (!(await attempt("Failed to prepare session", prepareAgent))) return true
+        assertTarget()
+        // Revert must settle before optimistic admission: its committed echo
+        // splices every local row at or after the boundary, which would include
+        // a freshly admitted prompt.
+        if (
+          session?.revert &&
+          !(await attempt("Failed to commit revert", () => client.api.session.revert.commit({ sessionID: target })))
+        )
+          return false
+        if (pendingEditorSelection) {
+          // Keep editor context hidden while admitting it before the corresponding user prompt.
+          const send = () => {
+            assertTarget()
+            return client.api.session.synthetic({
+              sessionID: target,
+              text: formatEditorContext(pendingEditorSelection),
+              resume: false,
+              expectedPlacement,
+            })
+          }
+          // Fold into the setup gate so the context still admits before the
+          // user prompt once the session exists.
+          if (newSession) newSession.gate = newSession.gate.then(send)
+          else if (!(await attempt("Failed to send editor context", send))) return false
+        }
+        // The data layer admits optimistically: the prompt renders immediately
+        // and rolls back if the server rejects it, so submission does not wait
+        // on the network. On rejection the row is already rolled back; restore
+        // the composer unless the user has started typing something new.
+        assertTarget()
+        const sent = data.session.prompt({
           sessionID: target,
           text: inputText,
           files: entry.files,
@@ -1366,32 +1428,47 @@ export function Prompt(props: PromptProps) {
           // compaction setup. Cached state may still precede their SSE echoes;
           // the server makes an unchanged selection a no-op.
           prepare: commitModel,
+          validate: valid ? assertTarget : undefined,
+          signal: invocation?.signal,
+          expectedPlacement,
         })
-        .catch((error) => (newSession ? newSession.recover(error) : fail("Failed to send prompt", error)))
-      if (pendingEditorSelection) editor.markSelectionSent()
-    }
-
-    // Optimistic admission puts the message in the store synchronously, so
-    // the session view renders it on arrival.
-    if (!props.sessionID) {
-      if (pendingEditorSelection) editor.preserveSelectionFromNewSession()
-      // Text typed while session creation was in flight lives in this (home)
-      // prompt, which unmounts on navigation and would stash it under the
-      // home key. Re-stash it under the new session so that composer restores
-      // it, and clear it here so onCleanup does not also stash it for home.
-      if (!disposed && !input.isDestroyed && store.prompt.text) {
-        // Copy before clearing: unwrap returns the live store target, and the
-        // resetComposer store write merges into that same object.
-        saveDraft(sessionID, { prompt: { ...unwrap(store.prompt) }, cursor: input.cursorOffset })
-        resetComposer()
+        const observed = sent.catch((error) => {
+          if (valid) throw error
+          if (newSession) newSession.recover(error)
+          else fail("Failed to send prompt", error)
+        })
+        if (valid) await observed
+        assertTarget()
+        if (pendingEditorSelection) editor.markSelectionSent()
       }
-      route.navigate({
-        type: "session",
-        sessionID,
-      })
+
+      // Optimistic admission puts the message in the store synchronously, so
+      // the session view renders it on arrival.
+      if (!props.sessionID) {
+        if (pendingEditorSelection) editor.preserveSelectionFromNewSession()
+        // Text typed while session creation was in flight lives in this (home)
+        // prompt, which unmounts on navigation and would stash it under the
+        // home key. Re-stash it under the new session so that composer restores
+        // it, and clear it here so onCleanup does not also stash it for home.
+        if (!disposed && !input.isDestroyed && store.prompt.text) {
+          // Copy before clearing: unwrap returns the live store target, and the
+          // resetComposer store write merges into that same object.
+          saveDraft(sessionID, { prompt: { ...unwrap(store.prompt) }, cursor: input.cursorOffset })
+          resetComposer()
+        }
+        route.navigate({
+          type: "session",
+          sessionID,
+        })
+      }
+      if (finishMoveProgress) move.finishSubmit()
+      return true
     }
-    if (finishMoveProgress) move.finishSubmit()
-    return true
+    if (!invocation) return run()
+    return invocation.wait(run()).catch((error) => {
+      fail("Editor submission uncertain", error)
+      throw error
+    })
   }
 
   function pasteText(text: string, virtualText: string) {

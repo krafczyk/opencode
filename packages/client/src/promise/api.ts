@@ -12,6 +12,8 @@ export type GenerateApi = Client["generate"]
 export type IntegrationApi = Client["integration"]
 export type McpApi = Client["mcp"]
 export type ModelApi = Client["model"]
+/** Authenticated exact-target editor relay; admission and TUI completion are distinct. */
+export type MkchadEditorApi = Client["mkchadEditor"]
 export type PluginApi = Client["plugin"]
 export type PermissionApi = Client["permission"]
 export type ProviderApi = Client["provider"]

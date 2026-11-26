@@ -15,11 +15,19 @@ import { Service } from "@opencode/client/effect/service"
 import { OpenCode } from "@opencode/client/promise"
 import { findSession } from "../../session-target"
 import { errorMessage } from "../../util/error"
+import { MkchadEditor } from "@opencode/schema/mkchad-editor"
+import { Schema } from "effect"
 
 export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
     const requestedDirectory = Option.getOrUndefined(input.directory)
     const requestedServer = Option.getOrUndefined(input.server)
+    const editorLaunchID = Option.getOrUndefined(input.editorLaunch)
+    if (editorLaunchID !== undefined) {
+      yield* Schema.decodeUnknownEffect(MkchadEditor.Correlation)(editorLaunchID)
+      if (!requestedServer || Option.isNone(input.session))
+        return yield* Effect.fail(new Error("--editor-launch requires explicit --server and an existing --session"))
+    }
     if (requestedDirectory !== undefined) process.chdir(requestedDirectory)
     const preflight = UpdatePreflight.make()
     yield* Effect.addFinalizer(() => Effect.promise(() => preflight.close()))
@@ -56,10 +64,17 @@ export default Runtime.handler(Commands, (input) =>
       session !== undefined &&
       (yield* Effect.tryPromise({
         try: () =>
-          findSession(OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) }), session),
+          findSession(
+            OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) }),
+            session,
+          ),
         catch: (cause) => new Error(errorMessage(cause)),
       })) !== undefined
     const updater = yield* Updater.Service
+    if (editorLaunchID !== undefined && !sessionExists)
+      return yield* Effect.fail(
+        new Error("--editor-launch requires an existing Session; create it through the authenticated native API first"),
+      )
     let installing: string | undefined
     let latest: Updater.RunResult | undefined
     const installListeners = new Set<(version: string) => void>()
@@ -114,6 +129,7 @@ export default Runtime.handler(Commands, (input) =>
         newSessionID: sessionExists ? undefined : session,
         prompt: Option.getOrUndefined(input.prompt),
         auto: input.auto || input.yolo || input.dangerouslySkipPermissions,
+        editorLaunchID,
       },
       config: {
         path: config.path,

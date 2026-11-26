@@ -127,6 +127,10 @@ import { defaultVerbosity, type GroupKind, type SessionEntry } from "./grouping/
 import { SessionGroupView } from "./group-view"
 import { useEntryAnchor } from "./anchor-view"
 import { containsAnchor, createTimelineAnchors, groupID } from "./anchors"
+import { startEditorBridge } from "../../mkchad-editor"
+import { MkchadEditor } from "@opencode/schema/mkchad-editor"
+import { Schema } from "effect"
+import { AbsolutePath } from "@opencode/schema/schema"
 import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
 export { InlineToolRow } from "./message-parts"
 export { toolDisplay } from "./message-parts"
@@ -142,6 +146,13 @@ const BACKGROUND_TOOL_HINT_DELAY = 3_000
 const TRANSCRIPT_TAIL_ROWS = 40
 const TRANSCRIPT_BACKFILL_CHUNK = 60
 
+/** Render the keyed active Session transcript and native composer/permission/form
+ * surfaces using route identity and layout callbacks in props. Editor-owned
+ * launches register this active UI lifetime, rotating on placement or surface
+ * replacement; commands/navigation remain native, editing requires a live composer.
+ * Cleanup permanently revokes its captured UI target without cancelling admitted
+ * execution. Bridge failures surface fixed guidance and never replay mutations.
+ */
 export function Session(props: {
   scrollRef?: (scroll: ScrollBoxRenderable | undefined) => void
   verticalTabsWidth: number
@@ -389,6 +400,98 @@ export function Session(props: {
     seeded = true
     r.set(route.prompt)
   }
+
+  const keymap = Keymap.use()
+  const reachable = Keymap.useCommands()
+  const editorUI = createMemo(
+    () => {
+      const current = session()
+      const surface =
+        composer.open || (current?.parentID && forms().length === 0)
+          ? "composer"
+          : promptedPermissions()[0]
+            ? `permission:${promptedPermissions()[0]!.id}`
+            : forms()[0]
+              ? `form:${forms()[0]!.id}`
+              : currentLocation.error?.location.directory === current?.location.directory
+                ? "missing"
+                : "prompt"
+      return {
+        key: JSON.stringify([current?.id, current?.location.directory, current?.projectID, surface]),
+        composer: surface === "prompt" ? prompt() : undefined,
+        surface,
+      }
+    },
+    undefined,
+    { equals: (a, b) => a.key === b.key && a.composer === b.composer },
+  )
+  createEffect(
+    on(editorUI, (ui) => {
+      const current = session()
+      if (!args.editorLaunchID || !current || (ui.surface === "prompt" && !ui.composer)) return
+      const directory = current.location.directory
+      const projectID = current.projectID
+      let active = true
+      let target: MkchadEditor.Target | undefined
+      const stop = startEditorBridge({
+        api: client.api,
+        lifecycle: args.editorLifecycle,
+        registration: Schema.decodeUnknownSync(MkchadEditor.Registration)({
+          clientID: args.editorClientID,
+          tabID: crypto.randomUUID(),
+          generation: args.nextEditorGeneration(),
+          launchID: args.editorLaunchID,
+          sessionID,
+        }),
+        location: { directory: AbsolutePath.make(directory) },
+        registered: (value) => {
+          target = value
+        },
+        current: () => {
+          const latest = data.session.get(sessionID)
+          if (
+            !active ||
+            route.sessionID !== sessionID ||
+            editorUI().key !== ui.key ||
+            editorUI().composer !== ui.composer ||
+            latest?.projectID !== projectID ||
+            latest.location.directory !== directory ||
+            (currentLocation.ref ?? data.location.default()).directory !== directory
+          )
+            return
+          return target
+        },
+        append: (text) => ui.composer?.append(text) ?? false,
+        submit: (_valid, invocation) => ui.composer?.submit(invocation) ?? Promise.resolve(false),
+        command: (id, invocation) => {
+          if (!reachable().some((command) => command.id === id)) return false
+          keymap.dispatch(id, undefined, invocation)
+          return true
+        },
+        select: async (destinationID, valid) => {
+          if (!valid()) return false
+          data.session.invalidate(destinationID)
+          await data.session.sync(destinationID)
+          if (!valid()) return false
+          const destination = data.session.get(destinationID)
+          if (destination?.projectID !== projectID || destination.location.directory !== directory) return false
+          navigate({ type: "session", sessionID: destinationID })
+          return true
+        },
+        onFailure: () =>
+          toast.show({
+            title: "Editor target unavailable",
+            variant: "warning",
+            message:
+              "This Session UI registration stopped. Inspect the exact invocation status; do not retry uncertain actions. Reopen an editor-owned TUI to pair again.",
+          }),
+      })
+      onCleanup(() => {
+        active = false
+        stop()
+      })
+    }),
+  )
 
   /** Runs after layout has settled (two frames), unless the transcript was torn down. */
   const afterLayout = (continuation: () => void) => {
@@ -1463,9 +1566,7 @@ export function Session(props: {
                   onMouseOut={() => setLatestHovered(false)}
                   onMouseUp={toBottom}
                 >
-                  <text
-                    fg={latestHovered() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}
-                  >
+                  <text fg={latestHovered() ? theme.text.action.secondary.hovered : theme.text.action.secondary.base}>
                     Jump to latest ↓
                   </text>
                 </box>
@@ -1511,12 +1612,7 @@ export function Session(props: {
                     }}
                   </Show>
                 </Match>
-                <Match
-                  when={
-                    session() &&
-                    currentLocation.error?.location.directory === session()!.location.directory
-                  }
-                >
+                <Match when={session() && currentLocation.error?.location.directory === session()!.location.directory}>
                   <SessionLocationMissing
                     directory={session()!.location.directory}
                     projectID={session()!.projectID}
@@ -2772,9 +2868,7 @@ function BlockTool(props: BlockToolProps) {
               <Show
                 when={props.spinner}
                 fallback={
-                  <text
-                    fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}
-                  >
+                  <text fg={permission() ? theme.text.feedback.warning.base : (props.headerColor ?? theme.text.muted)}>
                     {title()}
                   </text>
                 }
@@ -2962,11 +3056,7 @@ function ShellDisplay(props: {
           <Show
             when={isRunning()}
             fallback={
-              <text
-                fg={theme.text.base}
-                wrapMode={expanded() ? "word" : "char"}
-                maxHeight={expanded() ? undefined : 2}
-              >
+              <text fg={theme.text.base} wrapMode={expanded() ? "word" : "char"} maxHeight={expanded() ? undefined : 2}>
                 {limitedInput()}
               </text>
             }
@@ -3067,7 +3157,9 @@ function Read(props: ToolProps) {
         Read {pathFormatter.format(stringValue(props.input.path))}
         <Show when={props.input.offset !== undefined || props.input.limit !== undefined}>
           :{finiteNumber(props.input.offset) || 1}-
-          {props.input.limit ? (finiteNumber(props.input.offset) || 1) + (finiteNumber(props.input.limit) || 0) - 1 : ""}
+          {props.input.limit
+            ? (finiteNumber(props.input.offset) || 1) + (finiteNumber(props.input.limit) || 0) - 1
+            : ""}
         </Show>
       </InlineTool>
       <For each={loaded()}>

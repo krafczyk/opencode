@@ -269,6 +269,20 @@ import type {
   ConfigShellsOutput,
   ConfigUpdateInput,
   ConfigUpdateOutput,
+  MkchadEditorRegisterInput,
+  MkchadEditorRegisterOutput,
+  MkchadEditorResolveInput,
+  MkchadEditorResolveOutput,
+  MkchadEditorActionInput,
+  MkchadEditorActionOutput,
+  MkchadEditorClaimInput,
+  MkchadEditorClaimOutput,
+  MkchadEditorAckInput,
+  MkchadEditorAckOutput,
+  MkchadEditorStatusInput,
+  MkchadEditorStatusOutput,
+  MkchadEditorCloseInput,
+  MkchadEditorCloseOutput,
 } from "../api/api.js"
 import { ClientError } from "./client-error.js"
 
@@ -509,6 +523,7 @@ const EndpointSessionPrompt = (raw: RawClient["server.session"]) => (input: Sess
         agents: input["agents"],
         skills: input["skills"],
         metadata: input["metadata"],
+        expectedPlacement: input["expectedPlacement"],
         delivery: input["delivery"],
         resume: input["resume"],
         request: input["request"],
@@ -529,6 +544,7 @@ const EndpointSessionCommand = (raw: RawClient["server.session"]) => (input: Ses
         files: input["files"],
         agents: input["agents"],
         skills: input["skills"],
+        expectedPlacement: input["expectedPlacement"],
         delivery: input["delivery"],
         request: input["request"],
       },
@@ -552,6 +568,7 @@ const EndpointSessionSynthetic = (raw: RawClient["server.session"]) => (input: S
         text: input["text"],
         description: input["description"],
         metadata: input["metadata"],
+        expectedPlacement: input["expectedPlacement"],
         delivery: input["delivery"],
         resume: input["resume"],
       },
@@ -565,7 +582,7 @@ const EndpointSessionShell = (raw: RawClient["server.session"]) => (input: Sessi
   preserveEffect<SessionShellOutput>()(
     raw["session.shell"]({
       params: { sessionID: input["sessionID"] },
-      payload: { id: input["id"], command: input["command"] },
+      payload: { id: input["id"], command: input["command"], expectedPlacement: input["expectedPlacement"] },
     }).pipe(Effect.mapError(mapClientError)),
   )
 
@@ -1606,6 +1623,70 @@ const adaptGroupConfig = (raw: RawClient["server.config"]) => ({
   update: EndpointConfigUpdate(raw),
 })
 
+const EndpointMkchadEditorRegister = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorRegisterInput) =>
+  preserveEffect<MkchadEditorRegisterOutput>()(
+    raw["mkchadEditor.register"]({
+      query: { location: input["location"] },
+      payload: { registration: input["registration"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointMkchadEditorResolve = (raw: RawClient["server.mkchadEditor"]) => (input?: MkchadEditorResolveInput) =>
+  preserveEffect<MkchadEditorResolveOutput>()(
+    raw["mkchadEditor.resolve"]({
+      query: { location: input?.["location"] },
+      payload: { launchID: input?.["launchID"], targetID: input?.["targetID"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointMkchadEditorAction = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorActionInput) =>
+  preserveEffect<MkchadEditorActionOutput>()(
+    raw["mkchadEditor.action"]({
+      query: { location: input["location"] },
+      payload: { id: input["id"], target: input["target"], action: input["action"], ttlMs: input["ttlMs"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointMkchadEditorClaim = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorClaimInput) =>
+  preserveEffect<MkchadEditorClaimOutput>()(
+    raw["mkchadEditor.claim"]({ query: { location: input["location"] }, payload: { target: input["target"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointMkchadEditorAck = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorAckInput) =>
+  preserveEffect<MkchadEditorAckOutput>()(
+    raw["mkchadEditor.ack"]({
+      query: { location: input["location"] },
+      payload: { id: input["id"], target: input["target"], state: input["state"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointMkchadEditorStatus = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorStatusInput) =>
+  preserveEffect<MkchadEditorStatusOutput>()(
+    raw["mkchadEditor.status"]({
+      query: { location: input["location"] },
+      payload: { id: input["id"], target: input["target"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointMkchadEditorClose = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorCloseInput) =>
+  preserveEffect<MkchadEditorCloseOutput>()(
+    raw["mkchadEditor.close"]({ query: { location: input["location"] }, payload: { target: input["target"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const adaptGroupMkchadEditor = (raw: RawClient["server.mkchadEditor"]) => ({
+  register: EndpointMkchadEditorRegister(raw),
+  resolve: EndpointMkchadEditorResolve(raw),
+  action: EndpointMkchadEditorAction(raw),
+  claim: EndpointMkchadEditorClaim(raw),
+  ack: EndpointMkchadEditorAck(raw),
+  status: EndpointMkchadEditorStatus(raw),
+  close: EndpointMkchadEditorClose(raw),
+})
+
 const adaptClient = (raw: RawClient) => ({
   server: adaptGroupServer(raw["server.server"]),
   location: adaptGroupLocation(raw["server.location"]),
@@ -1637,6 +1718,7 @@ const adaptClient = (raw: RawClient) => ({
   migration: adaptGroupMigration(raw["server.migration"]),
   websearch: adaptGroupWebsearch(raw["server.websearch"]),
   config: adaptGroupConfig(raw["server.config"]),
+  mkchadEditor: adaptGroupMkchadEditor(raw["server.mkchadEditor"]),
 })
 
 export const make = (options?: { readonly baseUrl?: URL | string }) =>

@@ -55,6 +55,12 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       Flag.optional,
     ),
     prompt: Flag.String("prompt").pipe(Flag.withDescription("Prompt to use"), Flag.optional),
+    editorLaunch: Flag.String("editor-launch").pipe(
+      Flag.withDescription(
+        "Opaque editor launch correlation (1–128 characters); use --server and an existing --session",
+      ),
+      Flag.optional,
+    ),
   },
   commands: [
     Spec.make("upgrade", {
