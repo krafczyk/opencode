@@ -1,12 +1,12 @@
-/** Native permission-owning shell leaf and Job/notification handoff; inherited attempt ownership retains notification completion alongside actual Shell/Job closure. */
+/** Native permission-owning shell leaf and Job/notification handoff; fenced completion transfers delivery to the scoped observer while actual Shell/Job closure remains retained. */
 export * as ShellTool from "./shell.js"
 
 import { ToolFailure } from "@opencode/ai"
-import type { Context } from "@opencode/plugin/effect/plugin"
+import type { Context as PluginContext } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import type { ShellCreateBefore } from "@opencode/plugin/effect/shell"
 import type { Tool } from "@opencode/schema/tool"
-import { Deferred, Effect, Schema, Scope } from "effect"
+import { Context, Deferred, Effect, Schema, Scope } from "effect"
 import { NativeResources } from "../../session/native-resources.js"
 import { Config } from "../../config.js"
 import { Environment } from "../../environment/index.js"
@@ -102,10 +102,10 @@ const backgroundResult = (shellID: string, file: string) => ({
   status: "running" as const,
 })
 
-/** Register the native shell tool and Session description hooks in the supplied plugin Context. Leaves retain native authorization, background behavior, interruption and error transport; tracked notifications carry their native attempt owner until admission/acknowledgement completes. */
+/** Register the native shell tool and Session hooks in the supplied plugin Context. Leaves retain native authorization, background behavior, interruption and error transport. Fenced completion retains its exact notification for scoped retry, settling the attempt's observer gate at handoff; independent Shell/Job gates still require real closure. Deferred delivery uses a new lifetime and preserves stopped-attempt wake suppression. */
 export const Plugin = {
   id: "opencode.tool.shell",
-  effect: Effect.fn("ShellTool.Plugin")(function* (ctx: Context) {
+  effect: Effect.fn("ShellTool.Plugin")(function* (ctx: PluginContext) {
     const sessions = yield* Session.Service
     const jobs = yield* Job.Service
     const scope = yield* Scope.Scope
@@ -157,14 +157,17 @@ export const Plugin = {
       return timeout
     })
 
-    const notifyWhenDone = Effect.fn("ShellTool.notifyWhenDone")(
-      function* (
-        sessionID: SessionSchema.ID,
-        id: string,
-        shellID: string,
-        command: string,
-        settled: Deferred.Deferred<Output>,
-      ) {
+    const notifyWhenDone = Effect.fn("ShellTool.notifyWhenDone")(function* (
+      sessionID: SessionSchema.ID,
+      id: string,
+      shellID: string,
+      command: string,
+      settled: Deferred.Deferred<Output>,
+    ) {
+      const owner = yield* Effect.serviceOption(NativeResources.Service)
+      const closed = yield* Deferred.make<void, Effect.Error<ReturnType<Session.Interface["synthetic"]>>>()
+      if (owner._tag === "Some") owner.value.retain(Deferred.await(closed).pipe(Effect.orDie))
+      yield* Effect.gen(function* () {
         const info = (yield* jobs.wait({ id })).info
         if (!info || info.status === "running") return
         const output = info.status === "completed" ? yield* Deferred.await(settled) : undefined
@@ -173,32 +176,41 @@ export const Plugin = {
           : info.status === "error"
             ? (info.error ?? "Command failed")
             : "Cancelled"
-        yield* sessions.synthetic({
+        const notification = {
           ...(info.notificationID ? { id: info.notificationID } : {}),
           sessionID,
           description: command,
-          ...ShellResult.notification({
-            jobID: id,
-            shellID,
-            command,
-            state: info.status,
-            text,
-            output,
-          }),
-        })
-        if (info.notificationID) yield* jobs.completeBackground(info.notificationID)
-      },
-      (effect) =>
-        Effect.gen(function* () {
-          const owner = yield* Effect.serviceOption(NativeResources.Service)
-          const closed = yield* Deferred.make<void, Session.NotFoundError | Session.SyntheticConflictError>()
-          if (owner._tag === "Some") owner.value.retain(Deferred.await(closed).pipe(Effect.orDie))
-          yield* effect.pipe(
-            Effect.onExit((exit) => Deferred.done(closed, exit)),
-            Effect.forkIn(scope, { startImmediately: true }),
-          )
-        }),
-    )
+          ...ShellResult.notification({ jobID: id, shellID, command, state: info.status, text, output }),
+        }
+        const deliver = (deferred = false) =>
+          sessions
+            .synthetic({
+              ...notification,
+              ...(deferred && owner._tag === "Some" && owner.value.stopped() ? { resume: false } : {}),
+            })
+            .pipe(Effect.andThen(info.notificationID ? jobs.completeBackground(info.notificationID) : Effect.void))
+        const retry = Effect.suspend(() =>
+          sessions.whenAdmissionOpen({ sessionID }).pipe(Effect.andThen(Effect.suspend(() => deliver(true)))),
+        ).pipe(Effect.retry({ while: (error) => error._tag === "MkChadControls.InProgress" }))
+        yield* deliver().pipe(
+          Effect.catchTag("MkChadControls.InProgress", () =>
+            // The persisted marker and this scoped observer now own delivery, not the old attempt.
+            Deferred.succeed(closed, undefined).pipe(
+              Effect.andThen(
+                retry.pipe(
+                  Effect.updateContext((context: Context.Context<never>) =>
+                    context.pipe(Context.omit(NativeResources.Service)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        )
+      }).pipe(
+        Effect.onExit((exit) => Deferred.done(closed, exit)),
+        Effect.forkIn(scope, { startImmediately: true }),
+      )
+    })
 
     yield* ctx.tool
       .transform((editor) =>
@@ -210,6 +222,7 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
+              yield* sessions.withAdmission({ sessionID: context.sessionID }, Effect.void)
               const timeout = input.background === true ? (input.timeout ?? 0) : (input.timeout ?? DEFAULT_TIMEOUT_MS)
               let finalTimeout = timeout
               const info = yield* shell.create(

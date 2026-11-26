@@ -25,6 +25,7 @@ import {
 import { AbsolutePath } from "@opencode/core/schema"
 import { locationErrors } from "../location"
 import { failedMessageDecode, failedSnapshot, missingMessage, missingSession } from "./session-error"
+import { controlInProgress } from "./mkchad-admission-error"
 
 const DefaultSessionsLimit = 50
 
@@ -37,6 +38,8 @@ function missingForm(id: Form.ID) {
  * preserving authenticated native authorization and direct-origin ownership.
  * Admission mismatch maps to HTTP conflict; malformed/auth/location failures keep
  * native errors. Mutations/admitted execution remain native-owned, not relay-owned.
+ * Typed MkChad admission refusal maps to InvalidRequestError/control_in_progress
+ * with the native session/location scope; other errors and defects keep their policy.
  */
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
   Effect.gen(function* () {
@@ -144,7 +147,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                   ? { location: ctx.payload.location ?? { directory: AbsolutePath.make(process.cwd()) } }
                   : { parentID: ctx.payload.parentID }),
               })
-              .pipe(Effect.catchTag("Session.NotFoundError", missingSession)),
+              .pipe(
+                Effect.catchTag("MkChadControls.InProgress", controlInProgress),
+                Effect.catchTag("Session.NotFoundError", missingSession),
+              ),
           }
         }),
       )
@@ -215,7 +221,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.remove",
         Effect.fn(function* (ctx) {
-          yield* session.remove(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+          yield* session
+            .remove(ctx.params.sessionID)
+            .pipe(
+              Effect.catchTag("MkChadControls.InProgress", controlInProgress),
+              Effect.catchTag("Session.NotFoundError", missingSession),
+            )
           return HttpApiSchema.NoContent.make()
         }),
       )
@@ -233,6 +244,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         Effect.fn(function* (ctx) {
           return {
             data: yield* session.fork({ sessionID: ctx.params.sessionID, before: ctx.payload.before }).pipe(
+              Effect.catchTag("MkChadControls.InProgress", controlInProgress),
               Effect.catchTag("Session.NotFoundError", missingSession),
               Effect.catchTag("Session.MessageNotFoundError", missingMessage),
               Effect.catchTag(
@@ -296,6 +308,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               delivery: ctx.payload.delivery,
             })
             .pipe(
+              Effect.catchTag("MkChadControls.InProgress", controlInProgress),
               Effect.catchTag("Session.NotFoundError", missingSession),
               Effect.catchTag("Session.DestinationNotFoundError", (error) =>
                 Effect.fail(new InvalidRequestError({ message: `Directory does not exist: ${error.directory}` })),
@@ -329,6 +342,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 expectedPlacement: ctx.payload.expectedPlacement,
               })
               .pipe(
+                Effect.catchTag("MkChadControls.InProgress", controlInProgress),
                 Effect.catchTag("Session.SubmissionConflict", () =>
                   Effect.fail(new ConflictError({ message: "Submission ownership conflict or unavailable" })),
                 ),
@@ -368,6 +382,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               expectedPlacement: ctx.payload.expectedPlacement,
             })
             .pipe(
+              Effect.catchTag("MkChadControls.InProgress", controlInProgress),
               Effect.catchTag("Session.SubmissionConflict", () =>
                 Effect.fail(new ConflictError({ message: "Submission ownership conflict or unavailable" })),
               ),
@@ -403,6 +418,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               resume: ctx.payload.resume,
             })
             .pipe(
+              Effect.catchTag("MkChadControls.InProgress", controlInProgress),
               Effect.catchTag("Session.NotFoundError", missingSession),
               Effect.catchTag("Session.SkillNotFoundError", (error) =>
                 Effect.fail(new SkillNotFoundError({ skill: error.skill, message: `Skill not found: ${error.skill}` })),
@@ -427,6 +443,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               resume: ctx.payload.resume,
             })
             .pipe(
+              Effect.catchTag("MkChadControls.InProgress", controlInProgress),
               Effect.catchTag("Session.NotFoundError", missingSession),
               Effect.catchTag("Session.SyntheticConflictError", (error) =>
                 Effect.fail(
@@ -451,6 +468,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               expectedPlacement: ctx.payload.expectedPlacement,
             })
             .pipe(
+              Effect.catchTag("MkChadControls.InProgress", controlInProgress),
               Effect.catchTag("Session.NotFoundError", missingSession),
               Effect.catchTag("Session.SubmissionConflict", () =>
                 Effect.fail(new ConflictError({ message: "Submission ownership conflict or unavailable" })),
@@ -466,6 +484,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             data: yield* session
               .compact({ sessionID: ctx.params.sessionID, id: ctx.payload.id, delivery: ctx.payload.delivery })
               .pipe(
+                Effect.catchTag("MkChadControls.InProgress", controlInProgress),
                 Effect.catchTag("Session.NotFoundError", missingSession),
                 Effect.catchTag("Session.CompactionConflictError", (error) =>
                   Effect.fail(
@@ -652,7 +671,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.background",
         Effect.fn(function* (ctx) {
-          yield* session.background(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+          yield* session
+            .background(ctx.params.sessionID)
+            .pipe(
+              Effect.catchTag("MkChadControls.InProgress", controlInProgress),
+              Effect.catchTag("Session.NotFoundError", missingSession),
+            )
           return HttpApiSchema.NoContent.make()
         }),
       )

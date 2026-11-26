@@ -101,6 +101,8 @@ export function merge(...rulesets: Permission.Ruleset[]): Permission.Ruleset {
 }
 
 export interface Interface {
+  /** Count pending requests for one Session without copying or exposing request bodies; read-only. Native owners provide it; omission by a compatibility implementation makes MkChad observation unknown. */
+  readonly pendingCount?: (sessionID: SessionSchema.ID) => Effect.Effect<number>
   readonly close: Effect.Effect<void>
   readonly ask: (input: AssertInput) => Effect.Effect<AskResult, SessionErrors.NotFoundError>
   readonly assert: (input: AssertInput) => Effect.Effect<void, Error | SessionErrors.NotFoundError>
@@ -336,7 +338,17 @@ const layer = Layer.effect(
       return Array.from(pending.values(), (item) => item.request).filter((request) => request.sessionID === sessionID)
     })
 
-    return Service.of({ ask, assert, reply, get, forSession, list, close })
+    return Service.of({
+      ask,
+      assert,
+      reply,
+      get,
+      forSession,
+      list,
+      close,
+      pendingCount: (sessionID) =>
+        Effect.sync(() => [...pending.values()].filter((item) => item.request.sessionID === sessionID).length),
+    })
   }),
 )
 

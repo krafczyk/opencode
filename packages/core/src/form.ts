@@ -83,6 +83,8 @@ export interface ListInput {
 }
 
 export interface Interface {
+  /** Count pending forms for one Session without returning fields or answers; read-only. */
+  readonly pendingCount: (sessionID: NonNullable<Form.Info["sessionID"]>) => Effect.Effect<number>
   readonly close: Effect.Effect<void>
   readonly create: (input: CreateInput) => Effect.Effect<Info, AlreadyExistsError | InvalidFormError>
   readonly ask: (input: CreateInput) => Effect.Effect<TerminalState, AlreadyExistsError | InvalidFormError>
@@ -226,7 +228,24 @@ export const layer = Layer.effect(
     )
     yield* Effect.addFinalizer(() => close)
 
-    return Service.of({ create, ask, get, list, state, reply, cancel, close })
+    return Service.of({
+      create,
+      ask,
+      get,
+      list,
+      state,
+      reply,
+      cancel,
+      close,
+      pendingCount: (sessionID) =>
+        Cache.values(forms).pipe(
+          Effect.map(
+            (entries) =>
+              [...entries].filter((entry) => entry.form.sessionID === sessionID && entry.state.status === "pending")
+                .length,
+          ),
+        ),
+    })
   }),
 )
 

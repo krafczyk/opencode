@@ -23,6 +23,9 @@ import { Config } from "./config.js"
 import { ToolOutput } from "./tool-output.js"
 import { ShellResult } from "./shell/result.js"
 import { NativeResources } from "./session/native-resources.js"
+import { Database } from "./database/database.js"
+import { MkChadAdmission } from "./session/mkchad-admission.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Shell.NotFoundError", {
   id: Shell.ID,
@@ -64,11 +67,11 @@ type Active = {
  * ordinary background behavior or grant execution/permission authority.
  */
 export interface Interface {
-  /** Spawn authorized caller input after native hooks and optional before callback; returns running Info or native spawn/callback failure. Under inherited attempt ownership, retain successful actual process-scope and auxiliary-fiber closure gates before returning; terminal Info alone is never settlement. No scratch cleanup occurs. */
+  /** Spawn authorized caller input after native hooks and optional before callback; returns running Info or native spawn/callback failure. The actual Location and any recognized native metadata.sessionID participate in MkChad admission before hooks and again at spawn registration, returning InProgress for an active control. Metadata remains optional and opaque. Preparation/permission waits hold no claim. Under inherited attempt ownership, retain successful actual process-scope and auxiliary-fiber closure gates before returning; terminal Info alone is never settlement. No scratch cleanup occurs. */
   readonly create: <E = never, R = never>(
     input: CreateInput,
     before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
-  ) => Effect.Effect<Shell.Info, E | AppProcess.AppProcessError, R>
+  ) => Effect.Effect<Shell.Info, E | AppProcess.AppProcessError | MkChadControls.InProgress, R>
   // Currently running commands only; exited shells are retained for get/output but excluded here.
   readonly list: () => Effect.Effect<Shell.Info[]>
   readonly get: (id: Shell.ID) => Effect.Effect<Shell.Info, NotFoundError>
@@ -133,6 +136,7 @@ const layer = () =>
       const hooks = yield* PluginHooks.Service
       const environments = yield* SessionEnvironment.Service
       const config = yield* Config.Service
+      const controls = MkChadAdmission.make((yield* Database.Service).db)
       const context = yield* Effect.context()
       const runFork = Effect.runForkWith(context)
       const commands = new Map<Shell.ID, Active>()
@@ -276,6 +280,8 @@ const layer = () =>
           return fiber
         }
         const sessionID = input.metadata?.sessionID
+        const target = { location, ...(Schema.is(SessionSchema.ID)(sessionID) ? { sessionID } : {}) }
+        yield* controls.work(target, Effect.void)
         const baseEnv =
           location.workspaceID !== undefined
             ? undefined
@@ -312,149 +318,155 @@ const layer = () =>
         // Spawn through the Environment and stream combined output to the file. The handle is scope-bound, so
         // the managing fiber keeps its scope open until the command terminates (it awaits `done` at the
         // end). `create` returns once `ready` resolves with the registered command.
-        const ready = Deferred.makeUnsafe<Active, AppProcess.AppProcessError>()
+        const ready = Deferred.makeUnsafe<Active, AppProcess.AppProcessError | MkChadControls.InProgress>()
         const closed = Deferred.makeUnsafe<void, AppProcess.AppProcessError>()
         if (owner._tag === "Some") owner.value.retain(Deferred.await(closed).pipe(Effect.orDie))
         runFork(
           Effect.scoped(
             Effect.gen(function* () {
-              const handle = yield* environment.spawner
-                .spawn(
-                  ChildProcess.make(invocation.shell, args, {
-                    cwd: invocation.cwd,
-                    env: invocation.env,
-                    stdin: "ignore",
-                    detached: process.platform !== "win32",
-                    forceKillAfter: Duration.seconds(3),
-                  }),
-                )
-                .pipe(
-                  Effect.mapError((cause) => new AppProcess.AppProcessError({ command: invocation.command, cause })),
-                )
-              const command: Active = {
-                info: produce(info, (draft) => {
-                  draft.pid = handle.pid
-                }),
-                file,
-                size: 0,
-                newlines: 0,
-                done: Deferred.makeUnsafe<Info, NotFoundError>(),
-              }
-              commands.set(id, command)
-              const finished = Deferred.makeUnsafe<void>()
-
-              const stream = createWriteStream(file)
-              const outputDone = Latch.makeUnsafe()
-              const pump = handle.all.pipe(
-                Stream.runForEach((chunk: Uint8Array) =>
-                  Effect.sync(() => {
-                    stream.write(chunk)
-                    command.size += chunk.length
-                    // Count while streaming so truncation notices never rescan the output file.
-                    for (let index = chunk.indexOf(10); index !== -1; index = chunk.indexOf(10, index + 1))
-                      command.newlines++
-                  }),
-                ),
-              )
-              fork(
-                Effect.gen(function* () {
-                  yield* pump.pipe(Effect.catch(() => Effect.void))
-                  yield* Effect.promise(
-                    () =>
-                      new Promise<void>((resolve) => {
-                        stream.end(() => resolve())
-                      }),
+              const register = Effect.gen(function* () {
+                const handle = yield* environment.spawner
+                  .spawn(
+                    ChildProcess.make(invocation.shell, args, {
+                      cwd: invocation.cwd,
+                      env: invocation.env,
+                      stdin: "ignore",
+                      detached: process.platform !== "win32",
+                      forceKillAfter: Duration.seconds(3),
+                    }),
                   )
-                  yield* outputDone.open
-                }),
-              )
-              yield* Effect.promise(
-                () =>
-                  new Promise<void>((resolve) => {
-                    stream.once("open", () => resolve())
-                    stream.once("error", () => resolve())
+                  .pipe(
+                    Effect.mapError((cause) => new AppProcess.AppProcessError({ command: invocation.command, cause })),
+                  )
+                const command: Active = {
+                  info: produce(info, (draft) => {
+                    draft.pid = handle.pid
                   }),
-              )
+                  file,
+                  size: 0,
+                  newlines: 0,
+                  done: Deferred.makeUnsafe<Info, NotFoundError>(),
+                }
+                commands.set(id, command)
+                const finished = Deferred.makeUnsafe<void>()
 
-              const finish = (status: Info["status"], exit?: number, beforeWait = Effect.void, signal?: string) =>
-                Effect.gen(function* () {
-                  if (command.info.status !== "running") return
-                  command.info = produce(command.info, (draft) => {
-                    draft.status = status
-                    if (exit !== undefined) draft.exit = exit
-                    if (signal !== undefined) draft.signal = signal
-                    draft.time.completed = Date.now()
-                  })
-                  yield* beforeWait
-                  yield* outputDone.await
-                  // Resolve waiters with the terminal Info before any retention eviction, so an evicted
-                  // command still reports success rather than the removal NotFoundError. This runs before
-                  // the timeout-fiber interrupt below, which on the timeout path would otherwise cancel
-                  // this very fiber (finish is invoked by the timeout fiber) before waiters are resolved.
-                  yield* Deferred.succeed(command.done, command.info)
-                  yield* bus.publish(Shell.Event.Exited, {
-                    id,
-                    ...(exit !== undefined ? { exit } : {}),
-                    status,
-                  })
-                  exitOrder.push(id)
-                  while (exitOrder.length > EXITED_LIMIT) {
-                    const oldest = exitOrder[0]
-                    if (!oldest) break
-                    yield* removeCommand(oldest)
-                  }
-                  // Keep exited history data-only. Interrupt last because finish may run on the timeout fiber.
-                  const timeoutFiber = command.timeoutFiber
-                  command.timeout = undefined
-                  command.timeoutFiber = undefined
-                  yield* Deferred.succeed(finished, undefined)
-                  if (timeoutFiber) yield* Fiber.interrupt(timeoutFiber)
-                })
+                const stream = createWriteStream(file)
+                const outputDone = Latch.makeUnsafe()
+                const pump = handle.all.pipe(
+                  Stream.runForEach((chunk: Uint8Array) =>
+                    Effect.sync(() => {
+                      stream.write(chunk)
+                      command.size += chunk.length
+                      // Count while streaming so truncation notices never rescan the output file.
+                      for (let index = chunk.indexOf(10); index !== -1; index = chunk.indexOf(10, index + 1))
+                        command.newlines++
+                    }),
+                  ),
+                )
+                fork(
+                  Effect.gen(function* () {
+                    yield* pump.pipe(Effect.catch(() => Effect.void))
+                    yield* Effect.promise(
+                      () =>
+                        new Promise<void>((resolve) => {
+                          stream.end(() => resolve())
+                        }),
+                    )
+                    yield* outputDone.open
+                  }),
+                )
+                yield* Effect.promise(
+                  () =>
+                    new Promise<void>((resolve) => {
+                      stream.once("open", () => resolve())
+                      stream.once("error", () => resolve())
+                    }),
+                )
 
-              command.timeout = (duration) =>
-                Effect.gen(function* () {
-                  if (command.timeoutFiber) yield* Fiber.interrupt(command.timeoutFiber)
-                  command.timeoutFiber = undefined
-                  if (duration === 0 || command.info.status !== "running") return
-                  command.timeoutFiber = fork(
-                    Effect.sleep(Duration.millis(duration)).pipe(
-                      Effect.flatMap(() =>
-                        finish(
-                          "timeout",
-                          undefined,
-                          handle.kill({ forceKillAfter: Duration.seconds(3) }).pipe(Effect.catch(() => Effect.void)),
+                const finish = (status: Info["status"], exit?: number, beforeWait = Effect.void, signal?: string) =>
+                  Effect.gen(function* () {
+                    if (command.info.status !== "running") return
+                    command.info = produce(command.info, (draft) => {
+                      draft.status = status
+                      if (exit !== undefined) draft.exit = exit
+                      if (signal !== undefined) draft.signal = signal
+                      draft.time.completed = Date.now()
+                    })
+                    yield* beforeWait
+                    yield* outputDone.await
+                    // Resolve waiters with the terminal Info before any retention eviction, so an evicted
+                    // command still reports success rather than the removal NotFoundError. This runs before
+                    // the timeout-fiber interrupt below, which on the timeout path would otherwise cancel
+                    // this very fiber (finish is invoked by the timeout fiber) before waiters are resolved.
+                    yield* Deferred.succeed(command.done, command.info)
+                    yield* bus.publish(Shell.Event.Exited, {
+                      id,
+                      ...(exit !== undefined ? { exit } : {}),
+                      status,
+                    })
+                    exitOrder.push(id)
+                    while (exitOrder.length > EXITED_LIMIT) {
+                      const oldest = exitOrder[0]
+                      if (!oldest) break
+                      yield* removeCommand(oldest)
+                    }
+                    // Keep exited history data-only. Interrupt last because finish may run on the timeout fiber.
+                    const timeoutFiber = command.timeoutFiber
+                    command.timeout = undefined
+                    command.timeoutFiber = undefined
+                    yield* Deferred.succeed(finished, undefined)
+                    if (timeoutFiber) yield* Fiber.interrupt(timeoutFiber)
+                  })
+
+                command.timeout = (duration) =>
+                  Effect.gen(function* () {
+                    if (command.timeoutFiber) yield* Fiber.interrupt(command.timeoutFiber)
+                    command.timeoutFiber = undefined
+                    if (duration === 0 || command.info.status !== "running") return
+                    command.timeoutFiber = fork(
+                      Effect.sleep(Duration.millis(duration)).pipe(
+                        Effect.flatMap(() =>
+                          finish(
+                            "timeout",
+                            undefined,
+                            handle.kill({ forceKillAfter: Duration.seconds(3) }).pipe(Effect.catch(() => Effect.void)),
+                          ),
+                        ),
+                        Effect.onExit((exit) =>
+                          Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+                            ? Deferred.failCause(finished, exit.cause)
+                            : Effect.void,
                         ),
                       ),
-                      Effect.onExit((exit) =>
-                        Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
-                          ? Deferred.failCause(finished, exit.cause)
-                          : Effect.void,
+                    )
+                  })
+
+                yield* command.timeout(invocation.timeout)
+
+                fork(
+                  handle.exitCode.pipe(
+                    Effect.flatMap((code) => finish("exited", code)),
+                    Effect.catch((error) =>
+                      finish(
+                        "exited",
+                        undefined,
+                        Effect.void,
+                        error.cause instanceof CrossSpawnSpawner.KilledBySignal ? error.cause.signal : undefined,
                       ),
                     ),
-                  )
-                })
-
-              yield* command.timeout(invocation.timeout)
-
-              fork(
-                handle.exitCode.pipe(
-                  Effect.flatMap((code) => finish("exited", code)),
-                  Effect.catch((error) =>
-                    finish(
-                      "exited",
-                      undefined,
-                      Effect.void,
-                      error.cause instanceof CrossSpawnSpawner.KilledBySignal ? error.cause.signal : undefined,
+                    Effect.onExit((exit) =>
+                      Exit.isFailure(exit) ? Deferred.failCause(finished, exit.cause) : Effect.void,
                     ),
                   ),
-                  Effect.onExit((exit) =>
-                    Exit.isFailure(exit) ? Deferred.failCause(finished, exit.cause) : Effect.void,
-                  ),
-                ),
-              )
+                )
 
-              yield* bus.publish(Shell.Event.Created, { info })
-              yield* Deferred.succeed(ready, command)
+                yield* bus.publish(Shell.Event.Created, { info })
+                yield* Deferred.succeed(ready, command)
+                return { command, finished }
+              })
+              // The native startup fiber owns admission until registration settles;
+              // a disconnected caller must not release a still-spawning shell's claim.
+              const { command, finished } = yield* controls.work(target, register)
               // Hold the handle's scope open until the command terminates; closing it earlier would
               // release (kill) the process before its exit is observed.
               const terminal = yield* Deferred.await(command.done).pipe(
@@ -464,6 +476,7 @@ const layer = () =>
               if (owner._tag === "Some" && terminal) yield* Deferred.await(finished)
             }),
           ).pipe(
+            Effect.catchTag("MkChadControls.InProgress", (error) => Deferred.fail(ready, error)),
             Effect.onExit((exit) =>
               Deferred.done(closed, Exit.isSuccess(exit) ? Exit.void : Exit.failCause(exit.cause)),
             ),
@@ -484,6 +497,7 @@ export const node = makeLocationNode({
   layer: layer(),
   deps: [
     Bus.node,
+    Database.node,
     Location.node,
     Global.node,
     ShellSelect.node,

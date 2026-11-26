@@ -158,6 +158,8 @@ export type BackgroundAllInput = {
 
 /** Native process-local owner and observational history API. Tracked admission is opt-in; only exact settled acknowledgement releases retained execution facts. */
 export interface Interface {
+  /** Count this Session's native jobs (including descendants) still running or closing. Session ancestry survives settled intermediates only while their subtree has unsettled Jobs. Reads owner metadata/closure gates only, never outputs, and starts no work. */
+  readonly activeCount: (sessionID: SessionSchema.ID) => Effect.Effect<number>
   readonly get: (id: string) => Effect.Effect<Info | undefined>
   /** Start native work or join an already-running ID. Returns visible Info without awaiting completion. The owner provides the run's resource Scope; run failures become native terminal outcomes. Ordinary history needs native consumption, not tracked acknowledgement. */
   readonly start: (input: StartInput) => Effect.Effect<Info>
@@ -251,6 +253,8 @@ function decrementSession(input: Map<SessionSchema.ID, number>, sessionID: Sessi
  */
 export const make = Effect.gen(function* () {
   const kv = yield* KV.Service
+  const unsettled = new Set<Active>()
+  const ancestry = new Map<SessionSchema.ID, SessionSchema.ID>()
   const state: State = {
     jobs: yield* SynchronizedRef.make(new Map()),
     scope: yield* Scope.Scope,
@@ -390,6 +394,23 @@ export const make = Effect.gen(function* () {
                 // history does not accumulate shutdown finalizers. Its callback shares
                 // the completed gate; the original resource Exit remains authoritative.
                 yield* Scope.close(owner, Exit.void).pipe(Effect.exit)
+                if (Exit.isSuccess(result)) {
+                  unsettled.delete(job)
+                  // Independent background Jobs can outlive their subagent bridge.
+                  // Retain only the ID edges needed by the remaining unsettled subtree.
+                  const sessions = new Set<string>()
+                  for (const active of unsettled) {
+                    sessions.add(active.info.id)
+                    sessions.add(String(active.info.metadata?.sessionID ?? ""))
+                    if (active.recovery?.kind === "subagent") sessions.add(active.recovery.childSessionID)
+                    if (active.recovery?.kind === "shell") sessions.add(active.recovery.sessionID)
+                  }
+                  for (let size = -1; size !== sessions.size; ) {
+                    size = sessions.size
+                    for (const [child, parent] of ancestry) if (sessions.has(child)) sessions.add(parent)
+                  }
+                  for (const child of ancestry.keys()) if (!sessions.has(child)) ancestry.delete(child)
+                }
                 return yield* result
               }).pipe(Effect.uninterruptible)
             yield* Scope.addFinalizerExit(owner, (exit) => close(exit, true))
@@ -405,6 +426,9 @@ export const make = Effect.gen(function* () {
               recovery: input.recovery,
               tracking,
             }
+            unsettled.add(job)
+            if (input.recovery?.kind === "subagent")
+              ancestry.set(input.recovery.childSessionID, input.recovery.parentSessionID)
             if (tracking) state.executions.set(tracking.execution.generation, tracking)
             return [{ info: snapshot(job), scope, tracking, done }, new Map(jobs).set(input.id, job)]
           }),
@@ -637,6 +661,23 @@ export const make = Effect.gen(function* () {
   )
 
   return Service.of({
+    activeCount: (sessionID) =>
+      Effect.gen(function* () {
+        const jobs = [...unsettled]
+        const sessions = new Set<string>([sessionID])
+        for (let size = -1; size !== sessions.size; ) {
+          size = sessions.size
+          for (const [child, parent] of ancestry) if (sessions.has(parent)) sessions.add(child)
+        }
+        const selected = jobs.filter(
+          (job) =>
+            sessions.has(job.info.id) ||
+            sessions.has(String(job.info.metadata?.sessionID ?? "")) ||
+            (job.recovery?.kind === "subagent" && sessions.has(job.recovery.parentSessionID)) ||
+            (job.recovery?.kind === "shell" && sessions.has(job.recovery.sessionID)),
+        )
+        return selected.length
+      }),
     get,
     start,
     startTracked,

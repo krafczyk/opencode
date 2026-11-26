@@ -31,6 +31,7 @@ import { SessionSkill } from "./skill.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { SessionSubmission } from "./submission.js"
+import { MkChadAdmission } from "./mkchad-admission.js"
 
 type PromptRequest = SessionPrompt.Input & {
   id?: SessionMessage.ID
@@ -51,6 +52,9 @@ type PromptRequest = SessionPrompt.Input & {
  * serialization before and after preparation; it is targeting, not authorization.
  * Mutations publish native events and may wake execution. No authority is read
  * from input metadata and no delivery authority is recovered from history.
+ * MkChad session/exact-location controls refuse new prompt, synthetic, skill,
+ * compaction and shell admission with InProgress. Short claims cover preparation
+ * through visible admission; execution completion waits never hold these claims.
  */
 export const make = Effect.fn("Session.make")(function* () {
   const bus = yield* Bus.Service
@@ -62,6 +66,7 @@ export const make = Effect.fn("Session.make")(function* () {
   const fs = yield* FSUtil.Service
   const scope = yield* Scope.Scope
   const submissions = SessionSubmission.make(database.db)
+  const controls = MkChadAdmission.make(database.db)
 
   const get = Effect.fn("Session.get")(function* (sessionID: SessionSchema.ID) {
     const session = yield* store.get(sessionID)
@@ -245,6 +250,7 @@ export const make = Effect.fn("Session.make")(function* () {
     sessionID: SessionSchema.ID,
     input: { id?: SessionMessage.ID; command: string; expectedPlacement?: Session.ExpectedPlacement },
   ) {
+    yield* controls.work({ sessionID }, Effect.void)
     const session = yield* SessionInbox.serialized(
       sessionID,
       get(sessionID).pipe(Effect.tap((session) => SessionSubmission.checkPlacement(session, input.expectedPlacement))),
@@ -267,7 +273,9 @@ export const make = Effect.fn("Session.make")(function* () {
           }),
         ),
         Effect.catch((error) =>
-          error._tag === "Session.SubmissionConflict" || error._tag === "Session.NotFoundError"
+          error._tag === "Session.SubmissionConflict" ||
+          error._tag === "Session.NotFoundError" ||
+          error._tag === "MkChadControls.InProgress"
             ? Effect.fail(error)
             : Effect.die(error),
         ),
@@ -442,11 +450,15 @@ export const make = Effect.fn("Session.make")(function* () {
     switchAgent,
     switchModel,
     inbox,
-    prompt,
-    synthetic,
+    prompt: (sessionID: SessionSchema.ID, input: PromptRequest, host?: SessionSubmission.Admission) =>
+      controls.work({ sessionID }, prompt(sessionID, input, host)),
+    synthetic: (sessionID: SessionSchema.ID, input: Parameters<typeof synthetic>[1]) =>
+      controls.work({ sessionID }, synthetic(sessionID, input)),
     shell,
-    skill,
-    compact,
+    skill: (sessionID: SessionSchema.ID, input: Parameters<typeof skill>[1]) =>
+      controls.work({ sessionID }, skill(sessionID, input)),
+    compact: (sessionID: SessionSchema.ID, input: Parameters<typeof compact>[1]) =>
+      controls.work({ sessionID }, compact(sessionID, input)),
     wait,
     resume,
     interrupt,

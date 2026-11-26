@@ -21,8 +21,11 @@ export interface Coordinator<Key, E, Reason = never> {
   readonly active: Effect.Effect<ReadonlySet<Key>>
   /** Checks ownership for one key, including cleanup and terminal settlement. */
   readonly isActive: (key: Key) => Effect.Effect<boolean>
-  /** Starts an execution while idle, or joins the active execution and returns its exit. Inherited native attempt ownership retains descendant resource/lifecycle gates and joins a stopping execution's exact Exit without an implicit successor; stopped attempts are interrupted before work. Ambiguous ownership cannot grant an attempt receipt. */
-  readonly run: (key: Key) => Effect.Effect<void, E>
+  /** Starts an execution while idle, or joins the active execution and returns its exit. Optional host admission wraps only ownership registration, never completion waiting; its typed refusal propagates before a new busy period starts. Inherited native attempt ownership retains descendant resource/lifecycle gates and joins a stopping execution's exact Exit without an implicit successor; stopped attempts are interrupted before work. Ambiguous ownership cannot grant an attempt receipt. */
+  readonly run: (
+    key: Key,
+    admission?: <A>(registration: Effect.Effect<A>) => Effect.Effect<A, E>,
+  ) => Effect.Effect<void, E>
   /** Start an exclusive busy period or refuse active ownership with undefined. The caller's drain decorator runs under its own resource Scope. */
   readonly startOwned: (
     key: Key,
@@ -196,27 +199,32 @@ export const make = <Key, E, Reason = never>(options: {
 
     const isActive = (key: Key) => Effect.sync(() => executions.has(key))
 
-    const run = (key: Key): Effect.Effect<void, E> =>
+    const run = (
+      key: Key,
+      admission?: <A>(registration: Effect.Effect<A>) => Effect.Effect<A, E>,
+    ): Effect.Effect<void, E> =>
       Effect.gen(function* () {
         const owner = yield* Effect.serviceOption(NativeResources.Service)
         if (owner._tag === "Some" && owner.value.stopped()) return yield* Effect.interrupt
-        const execution = executions.get(key)
-        if (execution !== undefined) {
-          if (
-            owner._tag === "Some" &&
-            owner.value.generation !== execution.generation &&
-            owner.value !== execution.nativeOwner
-          )
-            owner.value.retain(Effect.die("Native execution ownership could not be established"))
-          // Ordinary run requests wait out a stopping execution and run fresh;
-          // inherited attempts must not turn that interruption into another drain.
-          if (execution.stopping && owner._tag === "None")
-            return yield* Deferred.await(execution.done).pipe(Effect.ignoreCause, Effect.andThen(run(key)))
-          return yield* Deferred.await(execution.done)
-        }
-        return yield* Deferred.await(
-          start(key, true, "input", undefined, owner._tag === "Some" ? owner.value : undefined).done,
+        const register = Effect.sync(
+          () =>
+            executions.get(key) ??
+            start(key, true, "input", undefined, owner._tag === "Some" ? owner.value : undefined),
         )
+        // MkChad reserves only ownership registration, never the completion wait:
+        // a context reload must be able to fence an already-running execution.
+        const execution = yield* admission ? admission(register) : register
+        if (
+          owner._tag === "Some" &&
+          owner.value.generation !== execution.generation &&
+          owner.value !== execution.nativeOwner
+        )
+          owner.value.retain(Effect.die("Native execution ownership could not be established"))
+        // Ordinary run requests wait out a stopping execution and run fresh;
+        // inherited attempts must not turn that interruption into another drain.
+        if (execution.stopping && owner._tag === "None")
+          return yield* Deferred.await(execution.done).pipe(Effect.ignoreCause, Effect.andThen(run(key, admission)))
+        return yield* Deferred.await(execution.done)
       })
 
     const wake = (key: Key, scope: Promotable = "input") =>

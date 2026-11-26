@@ -38,7 +38,7 @@ export interface Interface {
   start: (recovery: Recovery) => Effect.Effect<Job.Info>
   /** Background the native child and register completion delivery. Optional generation pins tracked ownership; a successor is left unchanged. Errors remain native defects, and the global observer outlives plugins. */
   background: (recovery: Recovery, generation?: string) => Effect.Effect<void>
-  /** Register one global notification observer. Tracked callers supply exact Job UUID and notification ID; ordinary callers retain timestamp-based native behavior. Returns after registration, not resource retirement; synthetic admission and acknowledgement happen asynchronously. */
+  /** Register one global notification observer. Tracked callers supply exact Job UUID and notification ID; ordinary callers retain timestamp-based native behavior. Returns after registration, not resource retirement. A fenced completion hands its resource gate to the persisted marker/global observer before waiting for admission; actual child/Job gates still require closure. Deferred retry keeps identity, acknowledges only successful admission and preserves stopped-attempt wake suppression without extending the old resource lifetime. */
   notify: (
     recovery: Recovery,
     startedAt: number,
@@ -123,7 +123,11 @@ const Binding = Schema.Struct({
       files: PromptInput.Prompt.fields.files,
       agents: PromptInput.Prompt.fields.agents,
       permissions: Schema.optionalKey(Permission.Ruleset),
-      scratch: Schema.optionalKey(Schema.Struct({ directory: AbsolutePath.check(Schema.makeFilter((directory: string) => path.isAbsolute(directory))) })),
+      scratch: Schema.optionalKey(
+        Schema.Struct({
+          directory: AbsolutePath.check(Schema.makeFilter((directory: string) => path.isAbsolute(directory))),
+        }),
+      ),
     }),
   ),
 })
@@ -181,8 +185,14 @@ const make = Effect.gen(function* () {
         drainGeneration: claim.drain?.generation,
         info: job ? { status: job.info.status, output: job.info.output, error: job.info.error } : undefined,
         serving: claim.serving,
-        ...(claim.binding.child?.scratch ? { scratch: { directory: claim.binding.child.scratch.directory,
-          environment: claim.scratch ? yield* claim.scratch.state : "unapplied" as const } } : {}),
+        ...(claim.binding.child?.scratch
+          ? {
+              scratch: {
+                directory: claim.binding.child.scratch.directory,
+                environment: claim.scratch ? yield* claim.scratch.state : ("unapplied" as const),
+              },
+            }
+          : {}),
       })
     })
   const lookup = (reference: SubagentReference) => {
@@ -213,14 +223,39 @@ const make = Effect.gen(function* () {
     const key = `${recovery.childSessionID}:${generation ?? startedAt}`
     if (notifications.has(key)) return
     notifications.add(key)
-    const closed = yield* Deferred.make<void, Session.NotFoundError | Session.SyntheticConflictError>()
+    const closed = yield* Deferred.make<void, Effect.Error<ReturnType<Session.Interface["synthetic"]>>>()
     if (owner._tag === "Some") owner.value.retain(Deferred.await(closed).pipe(Effect.orDie))
     yield* Effect.gen(function* () {
       const info = tracked?.completion
         ? yield* tracked.completion
         : (yield* jobs.wait({ id: recovery.childSessionID })).info
-      if (info)
-        yield* SubagentCompletion.deliver(sessions, jobs, { ...info, ...(tracked ? { notificationID } : {}), recovery })
+      if (!info) return
+      const deliver = (deferred = false) =>
+        SubagentCompletion.deliver(sessions, jobs, {
+          ...info,
+          ...(tracked ? { notificationID } : {}),
+          recovery,
+          ...(deferred && owner._tag === "Some" && owner.value.stopped() ? { resume: false } : {}),
+        })
+      const retry = Effect.suspend(() =>
+        sessions
+          .whenAdmissionOpen({ sessionID: recovery.parentSessionID })
+          .pipe(Effect.andThen(Effect.suspend(() => deliver(true)))),
+      ).pipe(Effect.retry({ while: (error) => error._tag === "MkChadControls.InProgress" }))
+      yield* deliver().pipe(
+        Effect.catchTag("MkChadControls.InProgress", () =>
+          // Keep the observer key until retry exits, but release the draining attempt's gate now.
+          Deferred.succeed(closed, undefined).pipe(
+            Effect.andThen(
+              retry.pipe(
+                Effect.updateContext((context: Context.Context<never>) =>
+                  context.pipe(Context.omit(NativeResources.Service)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      )
     }).pipe(
       Effect.onExit((exit) => Deferred.done(closed, exit)),
       Effect.ensuring(Effect.sync(() => notifications.delete(key))),
@@ -406,9 +441,24 @@ const make = Effect.gen(function* () {
               const owned = yield* executions.startOwned!(childID, (drain, generation) => {
                 const resources = NativeResources.make(generation)
                 const scratch = claim.binding.child?.scratch
-                const acquire = scratch ? environments.scratch({ sessionID: childID, parentID: recovery.parentSessionID,
-                  directory: scratch.directory, newChild: claim.newChild === true, persistent: claim.binding.child?.environment,
-                }).pipe(Effect.tap((lease) => Effect.sync(() => { claim.scratch = lease })), Effect.asVoid) : Effect.void
+                const acquire = scratch
+                  ? environments
+                      .scratch({
+                        sessionID: childID,
+                        parentID: recovery.parentSessionID,
+                        directory: scratch.directory,
+                        newChild: claim.newChild === true,
+                        persistent: claim.binding.child?.environment,
+                      })
+                      .pipe(
+                        Effect.tap((lease) =>
+                          Effect.sync(() => {
+                            claim.scratch = lease
+                          }),
+                        ),
+                        Effect.asVoid,
+                      )
+                  : Effect.void
                 return acquire.pipe(
                   Effect.andThen(Effect.addFinalizer(() => resources.await)),
                   Effect.andThen(scratchReady ? Deferred.succeed(scratchReady, undefined) : Effect.void),

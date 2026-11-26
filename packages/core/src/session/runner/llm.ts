@@ -31,6 +31,7 @@ import { SessionStep } from "./step.js"
 import { ToolOutput } from "../../tool-output.js"
 import { Plugin } from "../../plugin.js"
 import { MAX_STEPS_PROMPT } from "./max-steps.js"
+import { MkChadAdmission } from "../mkchad-admission.js"
 
 const CONTINUE_AFTER_INCOMPLETE_STREAM =
   "The previous response was interrupted. Continue from where you left off without repeating completed content."
@@ -80,24 +81,36 @@ const layer = Layer.effect(
               const pending = yield* SessionInbox.serialized(
                 sessionID,
                 Effect.gen(function* () {
-                  const next = yield* SessionInbox.nextPromotable(
-                    db,
-                    sessionID,
-                    entering || !continuing ? "input" : "steer",
+                  const next = yield* MkChadAdmission.make(db).work(
+                    { sessionID },
+                    Effect.gen(function* () {
+                      const next = yield* SessionInbox.nextPromotable(
+                        db,
+                        sessionID,
+                        entering || !continuing ? "input" : "steer",
+                      )
+                      if (next?.type === "compaction")
+                        yield* bus.publishAll([
+                          [SessionEvent.InboxDelivered, { sessionID, inboxID: next.id }],
+                          [
+                            SessionEvent.Compaction.Started,
+                            { sessionID, reason: "manual", recent: "", inputID: next.id },
+                          ],
+                        ])
+                      return next
+                    }),
                   )
-                  if (next?.type === "compaction")
-                    yield* bus.publishAll([
-                      [SessionEvent.InboxDelivered, { sessionID, inboxID: next.id }],
-                      [SessionEvent.Compaction.Started, { sessionID, reason: "manual", recent: "", inputID: next.id }],
-                    ])
                   if (next?.type === "move")
                     yield* restore(
                       Effect.gen(function* () {
                         yield* modelTransport.close(sessionID)
-                        yield* bus.publishAll([
-                          [SessionEvent.InboxDelivered, { sessionID, inboxID: next.id }],
-                          [SessionEvent.Moved, { sessionID, ...next.payload }],
-                        ])
+                        yield* MkChadAdmission.make(db).work(
+                          { sessionID, destination: next.payload.location },
+                          bus.publishAll([
+                            [SessionEvent.InboxDelivered, { sessionID, inboxID: next.id }],
+                            [SessionEvent.Moved, { sessionID, ...next.payload }],
+                          ]),
+                        )
                       }),
                     )
                   return next
@@ -195,12 +208,17 @@ const layer = Layer.effect(
       }
     })
 
-    const prepareContext = Effect.fn("SessionRunner.prepareContext")(function* (sessionID: SessionSchema.ID) {
-      const selected = yield* context.select(sessionID)
-      // A blocked initial instruction baseline must leave admitted input pending.
-      yield* InstructionState.prepare(db, bus, selected.instructions, sessionID)
-      return selected
-    })
+    const prepareContext = Effect.fn("SessionRunner.prepareContext")((sessionID: SessionSchema.ID) =>
+      MkChadAdmission.make(db).work(
+        { sessionID },
+        Effect.gen(function* () {
+          const selected = yield* context.select(sessionID)
+          // A blocked initial instruction baseline must leave admitted input pending.
+          yield* InstructionState.prepare(db, bus, selected.instructions, sessionID)
+          return selected
+        }),
+      ),
+    )
 
     /** Owns logical Step policy; each attempt owns its streaming, tools, and durable settlement. */
     const runStep = Effect.fn("SessionRunner.runStep")(function* (first: SessionContext.Loaded, step: number) {

@@ -5,7 +5,9 @@ import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { ShellNotFoundError } from "@opencode/protocol/errors"
 import { Api } from "../api"
 import { response } from "../location"
+import { controlInProgress } from "./mkchad-admission-error"
 
+/** Native Location shell routes. Creation translates only typed MkChad admission refusal to HTTP 400/control_in_progress; spawn failures remain defects and all other native route/authentication behavior is preserved. */
 export const ShellHandler = HttpApiBuilder.group(Api, "server.shell", (handlers) =>
   Effect.gen(function* () {
     return handlers
@@ -22,7 +24,12 @@ export const ShellHandler = HttpApiBuilder.group(Api, "server.shell", (handlers)
           const shell = yield* Shell.Service
           const location = yield* Location.Service
           return yield* response(
-            shell.create({ ...ctx.payload, cwd: ctx.payload.cwd || location.directory }).pipe(Effect.orDie),
+            shell
+              .create({ ...ctx.payload, cwd: ctx.payload.cwd || location.directory })
+              .pipe(
+                Effect.catchTag("AppProcessError", Effect.die),
+                Effect.catchTag("MkChadControls.InProgress", controlInProgress),
+              ),
           )
         }),
       )

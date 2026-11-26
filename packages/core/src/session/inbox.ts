@@ -25,6 +25,7 @@ import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { SessionInboxTable, SessionMessageTable } from "./sql.js"
 import { SessionSubmission } from "./submission.js"
+import { MkChadAdmission } from "./mkchad-admission.js"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -63,6 +64,7 @@ type PendingRef = { readonly id: SessionMessage.ID; readonly sessionID: SessionS
 /** Serialize native inbox/owner transitions. Preparation and deferred observer waits must run outside this lock; results and failures propagate. */
 export const serialized = SessionAdmission.serialized
 
+/** Low-level admission conflict, including an active MkChad fence. The Session facade preserves its richer InProgress refusal before calling this native inbox API. */
 export class LifecycleConflict extends Schema.TaggedError<LifecycleConflict>()("SessionInbox.LifecycleConflict", {
   id: SessionMessage.ID,
 }) {}
@@ -151,6 +153,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
   const database = yield* Database.Service
   const db = database.db
   const bus = yield* Bus.Service
+  const controls = MkChadAdmission.make(db)
 
   /** First admission wins for matching Session and type, without preparing a new payload. */
   const reconcile = Effect.fn("SessionInbox.reconcile")(function* <Type extends Item["type"]>(request: {
@@ -172,34 +175,41 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     readonly sessionID: SessionSchema.ID
     readonly item: Item & { readonly type: Type }
   }) {
-    const existing = yield* reconcile({ ...request, type: request.item.type, delivery: request.item.delivery })
-    if (existing !== undefined) return existing
-    const admitted = yield* bus
-      .publish(SessionEvent.InboxEnqueued, {
-        inboxID: request.id,
-        sessionID: request.sessionID,
-        item: request.item,
-      })
-      .pipe(
-        Effect.map((event) =>
-          Info.make({
-            id: request.id,
-            sessionID: request.sessionID,
-            time: { created: DateTime.makeUnsafe(event.created) },
-            ...request.item,
-          }),
-        ),
-        Effect.catchDefect((defect) =>
-          defect instanceof LifecycleConflict
-            ? find(db, request.id).pipe(
-                Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
-              )
-            : Effect.die(defect),
-        ),
+    return yield* controls
+      .work(
+        { sessionID: request.sessionID },
+        Effect.gen(function* () {
+          const existing = yield* reconcile({ ...request, type: request.item.type, delivery: request.item.delivery })
+          if (existing !== undefined) return existing
+          const admitted = yield* bus
+            .publish(SessionEvent.InboxEnqueued, {
+              inboxID: request.id,
+              sessionID: request.sessionID,
+              item: request.item,
+            })
+            .pipe(
+              Effect.map((event) =>
+                Info.make({
+                  id: request.id,
+                  sessionID: request.sessionID,
+                  time: { created: DateTime.makeUnsafe(event.created) },
+                  ...request.item,
+                }),
+              ),
+              Effect.catchDefect((defect) =>
+                defect instanceof LifecycleConflict
+                  ? find(db, request.id).pipe(
+                      Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
+                    )
+                  : Effect.die(defect),
+              ),
+            )
+          if (!matches(admitted, { ...request, type: request.item.type }))
+            return yield* new LifecycleConflict({ id: request.id })
+          return admitted
+        }),
       )
-    if (!matches(admitted, { ...request, type: request.item.type }))
-      return yield* new LifecycleConflict({ id: request.id })
-    return admitted
+      .pipe(Effect.catchTag("MkChadControls.InProgress", () => new LifecycleConflict({ id: request.id })))
   })
 
   const admitCompaction = Effect.fn("SessionInbox.admitCompaction")(function* (input: {
@@ -264,7 +274,10 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     list: (sessionID: SessionSchema.ID) => list(db, sessionID),
     reconcile,
     admit,
-    admitCompaction,
+    admitCompaction: (request: Parameters<typeof admitCompaction>[0]) =>
+      controls
+        .work({ sessionID: request.sessionID }, admitCompaction(request))
+        .pipe(Effect.catchTag("MkChadControls.InProgress", () => new LifecycleConflict({ id: request.id }))),
     cancel,
     steer,
     queue,
@@ -511,36 +524,45 @@ export const promote = Effect.fn("SessionInbox.promote")(function* (
   scope: Promotable,
 ) {
   const accepted: Array<{ id: SessionMessage.ID; type: "user" | "synthetic" }> = []
-  return yield* serialized(
-    sessionID,
-    Effect.gen(function* () {
-      const steers = yield* pendingSteers(db, sessionID)
-      if (steers.length > 0 || scope === "steer") {
-        const control = steers.findIndex((row) => row.type === "compaction" || row.type === "move")
-        if (control === 0) return undefined
-        return yield* publish(db, bus, sessionID, control === -1 ? steers : steers.slice(0, control), accepted)
-      }
+  return yield* MkChadAdmission.make(db).work(
+    { sessionID },
+    serialized(
+      sessionID,
+      Effect.gen(function* () {
+        const steers = yield* pendingSteers(db, sessionID)
+        if (steers.length > 0 || scope === "steer") {
+          const control = steers.findIndex((row) => row.type === "compaction" || row.type === "move")
+          if (control === 0) return undefined
+          return yield* publish(db, bus, sessionID, control === -1 ? steers : steers.slice(0, control), accepted)
+        }
 
-      const queued = yield* db
-        .select()
-        .from(SessionInboxTable)
-        .where(and(eq(SessionInboxTable.session_id, sessionID), eq(SessionInboxTable.delivery, "queue")))
-        .orderBy(asc(SessionInboxTable.enqueued_seq))
-        .limit(1)
-        .get()
-        .pipe(Effect.orDie)
-      if (!queued) return 0
-      if (queued.type === "compaction" || queued.type === "move") return undefined
-      const promoted = yield* publish(db, bus, sessionID, [queued], accepted)
-      const arrivedSteers = yield* pendingSteers(db, sessionID)
-      const control = arrivedSteers.findIndex((row) => row.type === "compaction" || row.type === "move")
-      return (
-        promoted +
-        (yield* publish(db, bus, sessionID, control === -1 ? arrivedSteers : arrivedSteers.slice(0, control), accepted))
-      )
-    }).pipe(
-      Effect.ensuring(Effect.sync(() => SessionSubmission.make(db).delivered(sessionID, accepted))),
-      Effect.uninterruptible,
+        const queued = yield* db
+          .select()
+          .from(SessionInboxTable)
+          .where(and(eq(SessionInboxTable.session_id, sessionID), eq(SessionInboxTable.delivery, "queue")))
+          .orderBy(asc(SessionInboxTable.enqueued_seq))
+          .limit(1)
+          .get()
+          .pipe(Effect.orDie)
+        if (!queued) return 0
+        if (queued.type === "compaction" || queued.type === "move") return undefined
+        const promoted = yield* publish(db, bus, sessionID, [queued], accepted)
+        const arrivedSteers = yield* pendingSteers(db, sessionID)
+        const control = arrivedSteers.findIndex((row) => row.type === "compaction" || row.type === "move")
+        return (
+          promoted +
+          (yield* publish(
+            db,
+            bus,
+            sessionID,
+            control === -1 ? arrivedSteers : arrivedSteers.slice(0, control),
+            accepted,
+          ))
+        )
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => SessionSubmission.make(db).delivered(sessionID, accepted))),
+        Effect.uninterruptible,
+      ),
     ),
   )
 })

@@ -9,6 +9,8 @@ import type { Database } from "../database/database.js"
 import { KVTable } from "../kv/sql.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
 import { SessionAdmission } from "./admission.js"
+import { MkChadAdmission } from "./mkchad-admission.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 import type { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 import type { Session } from "@opencode/schema/session"
@@ -58,6 +60,9 @@ function create() {
  * non-replayable request tombstones persist in native KV. A restart refuses them.
  * Returns strict execution, admission recording and detached read operations.
  * No model work, plugin callbacks or execution recovery is scheduled here.
+ * Strict reservation also participates in MkChad admission, so an active fence
+ * fails with InProgress before writing a durable request tombstone. The short
+ * reservation claim does not span callback or execution completion waits.
  */
 export function make(db: Database.Interface["db"]) {
   const state = states.get(db) ?? create()
@@ -105,7 +110,7 @@ export function make(db: Database.Interface["db"]) {
       entry: "server" | "internal",
       kind: "prompt" | "command",
       effect: Effect.Effect<A, E, R>,
-    ): Effect.Effect<A, E | Conflict, R> => {
+    ): Effect.Effect<A, E | Conflict | MkChadControls.InProgress, R> => {
       if (request === undefined) return effect
       return Schema.decodeUnknownEffect(Request)(request).pipe(
         Effect.mapError(() => conflict()),
@@ -117,40 +122,43 @@ export function make(db: Database.Interface["db"]) {
             return state.locks.withLock(request.id)(
               Effect.uninterruptibleMask((restore) =>
                 Effect.gen(function* () {
-                  const ownership = yield* SessionAdmission.serialized(
-                    original.sessionID,
-                    Effect.gen(function* () {
-                      const existing = state.requests.get(request.id)
-                      if (existing) {
-                        if (existing.fingerprint !== fingerprint || !existing.result) return yield* conflict()
-                        // The fingerprint binds the native operation kind as well as its original input.
-                        const result = existing.result as Exit.Exit<A, E | Conflict>
-                        return { type: "result" as const, result }
-                      }
-                      if (request.retry || state.requests.size >= 4096) return yield* conflict()
-                      const owned: Entry = { fingerprint, sessionID: original.sessionID }
-                      state.requests.set(request.id, owned)
-                      const key = `mkchad.submission.v1:${digest(request.id)}`
-                      const retained = yield* db
-                        .select({ key: KVTable.key })
-                        .from(KVTable)
-                        .where(eq(KVTable.key, key))
-                        .get()
-                        .pipe(Effect.orDie)
-                      if (retained) {
-                        state.requests.delete(request.id)
-                        return yield* conflict()
-                      }
-                      const reserved = yield* db
-                        .insert(KVTable)
-                        .values({ key, value: fingerprint })
-                        .onConflictDoNothing()
-                        .returning({ key: KVTable.key })
-                        .get()
-                        .pipe(Effect.orDie)
-                      if (!reserved) return yield* conflict()
-                      return { type: "owned" as const, owned }
-                    }),
+                  const ownership = yield* MkChadAdmission.make(db).work(
+                    { sessionID: original.sessionID },
+                    SessionAdmission.serialized(
+                      original.sessionID,
+                      Effect.gen(function* () {
+                        const existing = state.requests.get(request.id)
+                        if (existing) {
+                          if (existing.fingerprint !== fingerprint || !existing.result) return yield* conflict()
+                          // The fingerprint binds the native operation kind as well as its original input.
+                          const result = existing.result as Exit.Exit<A, E | Conflict>
+                          return { type: "result" as const, result }
+                        }
+                        if (request.retry || state.requests.size >= 4096) return yield* conflict()
+                        const owned: Entry = { fingerprint, sessionID: original.sessionID }
+                        state.requests.set(request.id, owned)
+                        const key = `mkchad.submission.v1:${digest(request.id)}`
+                        const retained = yield* db
+                          .select({ key: KVTable.key })
+                          .from(KVTable)
+                          .where(eq(KVTable.key, key))
+                          .get()
+                          .pipe(Effect.orDie)
+                        if (retained) {
+                          state.requests.delete(request.id)
+                          return yield* conflict()
+                        }
+                        const reserved = yield* db
+                          .insert(KVTable)
+                          .values({ key, value: fingerprint })
+                          .onConflictDoNothing()
+                          .returning({ key: KVTable.key })
+                          .get()
+                          .pipe(Effect.orDie)
+                        if (!reserved) return yield* conflict()
+                        return { type: "owned" as const, owned }
+                      }),
+                    ),
                   )
                   if (ownership.type === "result") return yield* ownership.result
                   const result = yield* restore(effect).pipe(Effect.exit)

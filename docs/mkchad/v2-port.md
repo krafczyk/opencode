@@ -160,11 +160,12 @@ mapping also covers the customization subjects in preserved v1 history.
 - **CE child rendering — U11, U22 (pending):** routed child-session task
   cards in TUI/App and CE role labels (`254ed08da2`, `a14eac77ed`,
   `632078fd23`); use native-v2 CE and protect the separate v1 entrypoint.
-- **Session/project controls — U19–U24, U35 (pending):** admission,
-  aggregate inspection, atomic directory control, selected context reload,
-  guarded project reload and internal move-registration intent. Preserve
-  control semantics rather than recreate old runtime APIs.
-- **Control consumers — U19–U24, U35 and U14–U17, U22–U24 (pending):**
+- **Session/project controls — U19 source/focused; U20–U24, U35 pending:**
+  scoped admission and aggregate inspection are implemented below routes. Atomic
+  directory control, selected context reload, guarded project reload and internal
+  move-registration intent remain with their later owners. Preserve control
+  semantics rather than recreate old runtime APIs.
+- **Control consumers — U20–U24, U35 and U14–U17, U22–U24 (pending):**
   published session control API, App selected controls, TUI reconciliation and
   hardened control lifecycle; the latter group owns exact synchronization/recovery.
 - **App recovery — U14–U17, U22–U24 (pending):** confirmed resync
@@ -1700,3 +1701,348 @@ The unit is qualified at its source/config/continuation boundary. It does not bu
 install or adopt a new candidate, alter live configuration, or reopen U14–U17
 evidence. In particular, Checkpoint A's installed U14 binary is not evidence of
 this newly added ceiling; final candidate artifact qualification remains later work.
+
+## U19: scoped admission and aggregate inspection
+
+U19 traces R11–R15/KTD8 at the **Core service boundary**, starting from clean
+`mkchad-v1-2` HEAD `899abc9e13183232ebaef6e0b2a8bc6e5f155526`.
+`behavior_changed: true`. This is source/focused evidence, not an installed
+control API or qualification of U20/U21/U35.
+
+### Admission contract
+
+`@opencode/core/session/mkchad-admission` exports `MkChadAdmission.make(db)`.
+The native database owner selects one process-local registry; it owns neither
+execution services nor durable state. Its returned operations are:
+
+- `work(target, effect)`: reserve a fresh durable Session placement and optional
+  inbound destination, run a short native admission/registration Effect, and
+  release its claim on success, failure, defect, or interruption. `target` is a
+  typed Session ID plus optional destination Location, or an explicit Location
+  plus optional Session ID. Results and errors propagate; an active conflicting
+  fence returns `MkChadControls.InProgress` before the Effect runs.
+- `withSession(sessionID, effect)`: close new admission for one Session, wait for
+  earlier short claims (including their nested admissions), recheck placement,
+  then run the owning control. Existing active execution does **not** prevent
+  acquiring the fence. Admission is synchronously restored in an uninterruptible
+  finalizer on every exit, including interruption while waiting for earlier claims.
+  The preserved five-second admission-drain bound returns `InProgress` and restores
+  the fence if earlier registration cannot settle; the control body is not run.
+- `withLocation(location, effect)`: the same lifecycle for the exact native
+  Location key, including workspace identity. It conflicts with resident Session
+  controls and inbound placement, rather than every worktree of a Project.
+- `observe(sessionID, location)`: read the matching control category and in-flight
+  claim count without acquiring ownership, waiting, or starting work.
+- `whenOpen(target)`: wait interruptibly for conflicting controls at fresh native
+  placement to release. This grants no claim or bypass; callers retry ordinary
+  admission and handle another `InProgress` race. The host-only Session facade
+  exposes the same wait as `whenAdmissionOpen(target)`.
+
+Overlapping independent controls refuse instead of queuing. A control can reserve
+compatible source/destination Locations under its own Session lease. Ownership is
+an internal, live Effect context, never a token or bypass accepted from JSON.
+Acquire control ownership outside an admission claim and before database mutation
+transactions. Never hold a short claim across execution completion waits.
+
+Native hooks cover strict request reservation, prompt/synthetic/compaction
+admission, inbox promotion, execution registration and continuation, subagent
+dispatch, shell registration, movement, creation/forking and deletion. The native
+Session mutex and existing deferred-notification ordering remain intact; creation
+and deletion release their claims before deferred observers run. Preparation can
+be represented by a claim until its durable/local registration is visible to a
+control's precommit inspection. Execution completion is awaited outside that
+claim, allowing U21 to fence, interrupt, await settlement and reset later.
+
+At runner continuation boundaries, a claim spans serialized next-item selection
+through manual compaction delivery and its visible `Compaction.Started` publication.
+Instruction preparation likewise retains a claim through `InstructionsUpdated`
+publication, including retry preparation. Move transport closure, context loading,
+compaction execution, provider calls and completion waits remain outside these
+registration claims; a separately claimed move still reserves its destination.
+
+Native command admission retains one claim across Location plugin activation and
+callback execution, including configured `!` shell-template expansion through its
+existing concurrency-two evaluator. Earlier callbacks finish registering their
+input/local work before a Session or exact-Location control body enters; inspection
+reports the preparation claim as activity. New commands refuse before preparation
+when the fence is already closed. Native prompt callbacks return after admission,
+and provider execution/completion remains separate from that claim. Command lookup,
+template syntax, callback error mapping and non-fenced behavior retain native policy.
+
+`Session.withAdmission(target, effect)` is a host-only Core service boundary for
+native tool registration. Shell admission reserves both fresh Session placement
+and the shell's actual Location graph after preparation/permission callbacks.
+Location admission applies even when native shell metadata is omitted or opaque,
+before hooks and again at startup registration. Metadata remains optional and is
+echoed unchanged; a recognized Session ID additionally participates in admission.
+These checks order concurrent work against MkChad fences and add no metadata
+validation or authentication/authorization policy.
+The server-owned startup fiber retains that claim through registration even when
+its submitting caller disconnects; the native caller's cancellation timing is kept.
+Movement reserves the normalized destination before native destination resolution
+can persist anything. Abort and interaction replies remain available for draining
+existing work. Advisory wakeups and exclusive starts do not create new work
+through an active fence. Outside a fence the native behavior remains the baseline.
+Low-level inbox admission retains its native `LifecycleConflict` error contract;
+the Session facade provides the richer `InProgress` refusal before entering it.
+
+Native background shell/subagent completion is existing-work delivery. If synthetic
+admission encounters a control fence, the existing scoped observer retains the exact
+notification identity and payload and retries after release, including interruption
+or failure of the control. The durable background marker is acknowledged only after
+successful admission. Fresh public synthetic submissions still refuse `InProgress`.
+At this handoff the old attempt's notification gate succeeds **before** the observer
+waits for the fence; a control draining that attempt must not await its own release.
+Actual Shell/process, child-drain and Job closure gates remain independently required.
+Deferred delivery runs without the old `NativeResources` context, so later execution
+cannot attach resources to an already-settled attempt. A stopped original attempt
+still suppresses its automatic wake; the synthetic stays admitted in the inbox.
+Outside active fences the native delivery/acknowledgement path is unchanged.
+
+### Native HTTP admission refusal
+
+Existing native Session create/remove/fork/move/prompt/command/skill/synthetic/
+shell/compact/background handlers translate typed `MkChadControls.InProgress` to
+HTTP **400** with the existing `InvalidRequestError` body,
+`kind: "control_in_progress"`, and message `MkChad session control in progress`
+or `MkChad location control in progress`, using the scope reported by Core.
+Location-only `POST /api/shell` uses the same translation, including omitted or
+opaque metadata. Core callers still receive typed `InProgress`; other native
+errors, spawn defects and authentication retain their existing behavior.
+
+This translation grants no admission and performs no retry or rollback. In
+particular, native backgrounding hands off existing blocking Jobs before attempting
+synthetic admission: a fenced synthetic refusal leaves that prior handoff intact.
+There are no new schemas, endpoints or generated contracts. Operator-specific
+directory/context/reload outcomes remain with U20/U21/U35.
+
+### Inspection contract
+
+`@opencode/core/session/mkchad-inspect` exports `MkChadInspect.Service`, `node`,
+and pure `hasBlockers(control)`. `inspect(sessionID)` returns the browser-safe
+`MkChadControls.Inspection` contract from
+`@opencode/schema/mkchad-controls`, or `Session.NotFoundError` for a missing
+Session/Project. Database defects propagate.
+
+The snapshot reports:
+
+- Authoritative durable Session Location and Project identity/canonical directory.
+- Most-specific containing-root classification: `primary_worktree`, `recognized_worktree`,
+  `registered_directory`, or `unregistered`.
+- Separate `userPrompts` and `completedAssistantResponses` SQL aggregates. Only
+  projected users count; synthetic messages and pending inbox items do not.
+  A completed assistant has a non-null completion timestamp, including errored or
+  interrupted terminal responses.
+- Separate `pendingInputs.queue` and `.steer` counts of unconsumed inbox rows,
+  including native control items; these are not additional projected users.
+- Local execution/claim/job/shell activity, active control category, and pending
+  permission/form category counts. `hasBlockers` treats unknown activity, in-flight
+  claims, jobs, pending inputs and pending interactions as blockers.
+- Existing same-Project directories from canonical/registered metadata and
+  read-only Git worktree discovery, filtered to existing directories.
+
+Durable fields and aggregates share a read transaction. Filesystem discovery and
+process-local state are subsequent observations; ordinary inspection is not a
+mutation lease. Later precommit consumers must inspect under U19 ownership.
+Permission/form counts are obtained inside their native owners, never by loading
+their bodies into the inspector. `Job.activeCount(sessionID)` observes native
+running/closing jobs and descendants without returning output, and retains that
+observation through real resource closure even after visible terminal history is
+consumed. It does not change native Job execution, cancellation or accounting.
+Existing cached Location graphs are inspected, including original owners after a
+Session moves, without initializing a new graph. Observation borrows only an
+already-completed cache entry; an acquiring graph is unavailable immediately,
+so an unrelated Location build cannot hold inspection or its control fence open.
+Ordinary native graph acquisition still waits for its build as before.
+An absent local graph is known empty; an unavailable observation, an unresolved durable execution claim, or
+unsupported explicit workspace placement cannot be reported as idle. Compatibility
+permission implementations may omit `pendingCount`; that observation is unknown.
+
+Inspection never calls `Project.resolve`, persists registration, loads transcripts,
+wakes a drain, invokes a provider/model/tool, or changes environment/configuration.
+Schema carries only serializable records/errors, not registry or runtime objects.
+There is no new Protocol/Server HttpApi or generated-client change in U19.
+
+### U19 evidence and limits
+
+All executable checks use the already-authorized `/usr/sbin/bun` 1.4.2 in the sole
+prepared snapshot `/tmp/mkchad-v1/opencode-v2-port/u19/source`. The preparation
+receipt records 43 independently copied dependency trees and 48 workspace-relative
+links inside this snapshot. Verification reused those prepared dependencies without
+further installation or a retired snapshot. `u19/run.py` supplies fresh HOME, all
+XDG/cache/tmp/service roots and
+`OPENCODE_DB` before executable startup; each command has a unique label and a
+bounded exact-owned teardown receipt under `u19/runs/`.
+
+The initial `red-01` run failed because the two production modules did not exist.
+A later behavioral red, `red-reservation-01`, used the native strict prompt path:
+a fenced request returned refusal but still wrote a native KV request tombstone.
+The new reservation hook fixes that concrete before-side-effects violation.
+`red-shell-startup-01` separately demonstrated early claim release when a native
+shell caller was interrupted during deferred registration; ownership now remains
+with the actual startup fiber. `red-legacy-01` demonstrated two retained-contract
+gaps: the five-second admission-drain refusal and nested registered-root precedence.
+Both now have passing deterministic tests, using TestClock/Deferred rather than
+wall-clock race sleeps.
+Deferred-gated tests cover work/control and overlapping-control races, unrelated
+same-Project Location progress, inbound placement, compatible owning leases,
+failure/interruption restoration, native prompt preparation, shell/subagent
+refusal, active execution interruption/settlement, delayed Job cleanup, separate
+projection/inbox counts, and original resource owners after movement. The provider
+sentinel replaces the actual native LLM boundary; inspection/refusal scenarios
+observe zero requests, while the active-execution test deliberately observes one
+request and no successor.
+
+The focused command is run from `source/packages/core` through `run.py`:
+
+```sh
+/usr/sbin/bun run test -- test/mkchad-admission.test.ts test/mkchad-inspect.test.ts
+```
+
+`focused-final-04` passed **13 tests, zero failures**. Existing affected tests remain
+unchanged; `affected-final-02` ran this command from the same package:
+
+```sh
+/usr/sbin/bun run test -- test/session-execution.test.ts test/session-prompt.test.ts test/session-move.test.ts test/session-shell.test.ts test/session-remove.test.ts test/tool-shell.test.ts test/tool-subagent.test.ts test/session-owned.test.ts test/session-mkchad-delivery.test.ts test/subagent-ce-interface.test.ts test/subagent-lifetime.test.ts test/subagent-retirement.test.ts test/shell-cleanup.test.ts test/job.test.ts test/session-submission-retirement.test.ts test/session-editor-placement.test.ts
+```
+
+It reported **331 passed, 19 inherited native skips, zero failures**. The skips are
+the unchanged native platform/tool-availability/UID guards, not U19 proof. Earlier
+failures are retained honestly: `focused-01`/`focused-03` exposed new fixture mistakes;
+`focused-02` exposed our shadowed Job observation variable; intermediate Core
+typechecks exposed our integration/type errors, including new fixture assertions.
+These were corrected rather than weakening existing native tests. No independent
+upstream failure or missing prerequisite is being treated as a pass.
+
+Schema `/usr/sbin/bun typecheck` passed in `types-schema-final`; Core's same package
+command passed in `types-core-final-05`, including its tests. Changed-file oxlint
+also passed with zero warnings/errors (`lint-changed-final-03`). The coordinator's
+final root check is recorded below. Builds,
+installed services/smokes and full native qualification were not run for this
+focused unit. Public transport generation is not applicable. Directory mutation,
+context reset and exact-Location invalidation themselves remain U20/U21/U35 work.
+
+Finding #3's completion followup has separate proof-first evidence under the same
+U19 root. `fix3-red-01` reproduced failed `InProgress` resource gates for native
+shell and subagent completions before the production edit. Four final Deferred/
+FIFO-gated regressions cover exact-Location shell and selected-parent subagent
+fences, successful/interrupted control release, retained notification identity and
+payload, acknowledgement after admission, and stopped-attempt wake suppression.
+A held actual tracked Job finalizer keeps its receipt unsettled; successful native
+resource settlement occurs while the control remains held, before deferred delivery.
+`fix3-focused-final-02` passes 20 tests. The snapshot-only negative control
+`fix3-negative-final-01`, disabling only the two retry handoffs, fails all four new
+cases with retained `InProgress` defects. After restoring those handoffs,
+`fix3-affected-final-01` passes 212 tests with 19 unchanged native skips across ten
+files, including the unchanged native shell/subagent, lifetime, retirement, cleanup,
+Job, owned-session and execution tests. These are source/service checks, not an
+installed qualification or an expanded native policy/security gate.
+
+Finding #4's Location-only native shell regression has proof-first evidence in
+`fix4-red-02`: all four omitted/opaque metadata cases spawned through a held
+exact-Location fence before correction, including a Deferred-held preparation race.
+`fix4-green-01` passes those four cases, checking refusal before hooks/registration,
+no command file side effect, same-Project/different-Location progress, metadata echo,
+successful execution after release and no provider requests. `fix4-focused-01`
+passes all 24 admission/inspection tests, retaining the earlier findings' regressions.
+`fix4-affected-01` passes 100 unchanged native shell tests with 19 inherited skips;
+`fix4-types-core-01` passes Core typecheck. The first `fix4-red-01` exposed a test
+fixture's incorrect same-Project assumption and is not behavioral bug evidence.
+
+Finding #5's command followup has proof-first evidence in `fix5-red-01` and
+`fix5-red-02`, before the production edit: four real-path Session/exact-Location
+race cases failed. Two actual configured shell interpolations are held open by
+FIFOs, with Deferred latches observing native subprocess spawn and releasing each
+FIFO independently. The old code reported `idle`/zero claims and entered control;
+releasing the first interpolation spawned the third and wrote its file while the
+control body was held. Separate real plugin-readiness holds demonstrated callback
+invocation after control entry. The native provider-completion baseline passed in
+those red runs.
+
+`fix5-green-01` passes all five command cases. `fix5-focused-01` passes all **29**
+admission/inspection tests, retaining findings #1–#4 coverage. The corrected command
+claim keeps controls in their prior-registration drain until callback completion,
+permits nested input registration from the earlier owner, and refuses fresh commands
+while the control body is held. The provider-gated case verifies command return and
+zero admission claims while execution is still active; a control can then enter,
+interrupt and join the native completion wait. `fix5-affected-01` passes **69** tests
+with one unchanged native-watcher skip across nine existing command, config,
+activation, submission/delivery and placement files; none of those tests were edited.
+Core typecheck passed in `fix5-types-core-02`. These are concurrency correctness
+checks at the source/service boundary, not new command validation or security policy.
+
+Finding #6's continuation followup has behavioral red evidence in `fix6-red-02`:
+four Session/exact-Location cases entered control before manual-compaction or
+instruction publication and before registration returned. Deferred latches surround
+the actual native Bus publication on a running Session's tool continuation, retaining
+real inbox/message/instruction projections. `fix6-green-01` passes all four cases;
+controls now drain their registration claims. The manual-compaction cases also hold
+the actual provider request after registration with zero admission claims, then
+interrupt execution and join the native completion wait while control remains held.
+The instruction cases admit the changed instruction state before control entry and
+start no second provider request through the fence.
+
+`fix6-focused-02` passes all **33** admission/inspection tests, preserving #1–#5
+regressions. `fix6-affected-01` passes **368** unchanged native tests across eleven
+runner/retry, compaction/transport, instruction-state/system-prompt, execution,
+prompt and move files. Core typecheck passes in `fix6-types-core-02`; changed-file
+lint passes with zero warnings/errors in `fix6-lint-01`. The initial `fix6-red-01`
+had fixture mistakes (wrong compact call shape and no native discovery reload),
+and the first typecheck caught a fixture generic-comparison error; neither is
+counted as behavioral proof. No native policy or security checks were added.
+
+The bounded U19 HTTP integration followup addresses the introduced root typecheck
+failure in `host-final-root-check-01`, after the coordinator's
+`host-final-affected-01` passed 708 Core tests with 20 inherited skips across 34
+files. Before handler edits, `http-integration-red-02` reproduced HTTP 500 for ten
+native Session admission routes under both real fence scopes and for direct
+Location-only shells. The Session cases observed unchanged Session/message/inbox/
+Project/KV state and zero preparation, command, shell or provider work.
+
+`packages/server/test/mkchad-admission.test.ts` now covers all eleven typed Session
+handlers, Location-only shell refusal, ordinary admission after release and retained
+spawn-defect HTTP 500 behavior. Its six cases pass in `http-integration-green-03`.
+The final formatted source passes `http-integration-affected-01`: **24 tests across
+11 Server files, zero skips/failures**, including unchanged native fixtures.
+Server `/usr/sbin/bun typecheck` passes in `http-integration-types-02`; changed-file
+oxlint and pinned Prettier checks pass in `http-integration-lint-01` and
+`http-integration-format-03`. Each receipt confirms no timeout and no remaining
+child handles. The first red attempt encountered an empty HTTP 500 body that the
+new fixture incorrectly parsed as JSON; the first green attempt and typecheck
+caught new fixture Shell field/decoded-ID mistakes, corrected without native edits.
+The root check rerun is recorded below. These are HTTP translation checks,
+not U20 implementation, installed qualification or additional security policy.
+
+### Authoritative U19 integration verification
+
+Seven review lenses plus independent finding validation identified six introduced
+admission/inspection defects and one classification-comment correction. All seven
+were addressed. External cross-model review could not start because host identity
+attestation was unavailable; the local adversarial fallback completed instead.
+Proof-first descendant-job tests reproduced hidden background work after an
+intermediate Job closed (`fix-1-red-native-shell-01`, `fix-1-red-transitive-01`).
+A Deferred-held unrelated Location build reproduced inspection waiting on startup
+(`fix2-red-held-location-final`). Both corrections are covered in the combined run.
+
+After the fixes and behavior-preserving cleanup, the coordinator ran:
+
+- `host-final-affected-01`: **708 Core tests passed, 20 inherited skips, zero
+  failures**, across 34 files, including all 33 new Core admission/inspection
+  regressions and unchanged affected native suites. The selection receipt excludes
+  a nonexistent historical test pattern rather than claiming it as coverage.
+- `host-final-server-01`: **24 Server tests passed, zero failures**, across 11
+  files, including six new native-route translation cases and unchanged suites.
+- `host-final-root-check-02`: root **`bun run check` passed**, with all **36**
+  typecheck tasks successful. Root lint retained **1488 advisory warnings and zero
+  errors**. The first root run exposed the new refusal missing HTTP translation;
+  the Server followup fixed it before this rerun.
+- `final-polish-format-check-01` and `http-integration-format-03`: pinned Prettier
+  checks passed. Canonical/snapshot source equality and `git diff --check` passed.
+
+Every final command used fresh isolated roots and reported no timeout or remaining
+child handles. Cleanup removed redundant observer state and facade aliases and
+used native tag-selective retry without changing gate, notification, or execution
+ordering. Broader lifecycle-bracketing rewrites, shared completion abstractions and
+unmeasured performance changes were not adopted during this unit. The existing
+OpenCode security stance is unchanged; these additions enforce only the specified
+MkChad control ordering and its inspection/transport contract.

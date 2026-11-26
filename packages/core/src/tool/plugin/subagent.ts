@@ -112,6 +112,9 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
+              yield* sessions
+                .withAdmission({ sessionID: context.sessionID }, Effect.void)
+                .pipe(Effect.mapError((error) => new ToolFailure({ message: "Session control in progress", error })))
               const parent = yield* sessions
                 .get(context.sessionID)
                 .pipe(
@@ -206,106 +209,128 @@ export const Plugin = {
                       ),
                     )
                   : { location: previous?.location ?? parent.location, prompt: { text } }
-              const tracking = yield* subagents.prepare(context, previous?.id)
-              const existing =
-                previous === undefined || options?.permissions === undefined
-                  ? previous
-                  : yield* sessions.get(previous.id).pipe(
+              const dispatch = Effect.gen(function* () {
+                const tracking = yield* subagents.prepare(context, previous?.id)
+                const existing =
+                  previous === undefined || options?.permissions === undefined
+                    ? previous
+                    : yield* sessions
+                        .get(previous.id)
+                        .pipe(
+                          Effect.mapError(
+                            (error) =>
+                              new ToolFailure({ message: `Subagent session not found: ${previous.id}`, error }),
+                          ),
+                        )
+                if (
+                  existing !== undefined &&
+                  options?.permissions !== undefined &&
+                  !isDeepStrictEqual(options.permissions, existing.permissions)
+                )
+                  return yield* new ToolFailure({
+                    message: "Subagent child permissions do not match the existing session",
+                  })
+                // Continuing with a different agent switches the child, mirroring create semantics
+                // where an explicit model wins over the agent's configured model, which wins over the inherited one.
+                if (existing !== undefined) {
+                  const switched = existing.agent !== agent.id
+                  const model = override ?? (switched ? agent.model : undefined)
+                  yield* Effect.all([
+                    switched ? sessions.switchAgent({ sessionID: existing.id, agent: agent.id }) : Effect.void,
+                    model === undefined ? Effect.void : sessions.switchModel({ sessionID: existing.id, model }),
+                  ]).pipe(
+                    Effect.mapError(
+                      (error) =>
+                        new ToolFailure({ message: `Failed to switch subagent session: ${existing.id}`, error }),
+                    ),
+                  )
+                }
+
+                const model = override ?? agent.model ?? parent.model
+                const child =
+                  existing ??
+                  (yield* sessions
+                    .create({
+                      parentID: context.sessionID,
+                      ...(options?.directory === undefined ? {} : { childLocation: prepared.location }),
+                      title: input.description,
+                      agent: Agent.ID.make(input.agent),
+                      model,
+                      ...(options?.permissions === undefined ? {} : { permissions: options.permissions }),
+                    })
+                    .pipe(
                       Effect.mapError(
-                        (error) => new ToolFailure({ message: `Subagent session not found: ${previous.id}`, error }),
+                        (error) =>
+                          new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
+                      ),
+                    ))
+
+                const background = input.background === true
+                if (tracking) yield* subagents.bindChild(tracking, child.id)
+                if (options?.environment !== undefined) {
+                  const inherited =
+                    (yield* sessions
+                      .environment({ sessionID: existing?.id ?? parent.id })
+                      .pipe(
+                        Effect.mapError(
+                          (error) => new ToolFailure({ message: "Parent environment is unavailable", error }),
+                        ),
+                      )) ??
+                    Object.fromEntries(
+                      Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+                    )
+                  yield* sessions
+                    .environment({ sessionID: child.id, variables: { ...inherited, ...options.environment } })
+                    .pipe(
+                      Effect.mapError(
+                        (error) => new ToolFailure({ message: "Failed to bind child environment", error }),
                       ),
                     )
-              if (
-                existing !== undefined &&
-                options?.permissions !== undefined &&
-                !isDeepStrictEqual(options.permissions, existing.permissions)
-              )
-                return yield* new ToolFailure({
-                  message: "Subagent child permissions do not match the existing session",
-                })
-              // Continuing with a different agent switches the child, mirroring create semantics
-              // where an explicit model wins over the agent's configured model, which wins over the inherited one.
-              if (existing !== undefined) {
-                const switched = existing.agent !== agent.id
-                const model = override ?? (switched ? agent.model : undefined)
-                yield* Effect.all([
-                  switched ? sessions.switchAgent({ sessionID: existing.id, agent: agent.id }) : Effect.void,
-                  model === undefined ? Effect.void : sessions.switchModel({ sessionID: existing.id, model }),
-                ]).pipe(
-                  Effect.mapError(
-                    (error) => new ToolFailure({ message: `Failed to switch subagent session: ${existing.id}`, error }),
-                  ),
-                )
-              }
+                }
+                yield* context.progress({ sessionID: child.id, status: "running" })
 
-              const model = override ?? agent.model ?? parent.model
-              const child =
-                existing ??
-                (yield* sessions
-                  .create({
-                    parentID: context.sessionID,
-                    ...(options?.directory === undefined ? {} : { childLocation: prepared.location }),
-                    title: input.description,
-                    agent: Agent.ID.make(input.agent),
-                    model,
-                    ...(options?.permissions === undefined ? {} : { permissions: options.permissions }),
+                // Ordinary admission stays outside Job.start because joining skips its run effect.
+                // Tracked admission runs inside the exact Job Scope so its finalizers gate settlement.
+                const inputID = tracking ? SessionMessage.ID.create() : undefined
+                const admission = sessions
+                  .prompt({
+                    sessionID: child.id,
+                    ...(inputID ? { id: inputID } : {}),
+                    ...prepared.prompt,
+                    ...(tracking || (background && existing === undefined) ? { resume: false } : {}),
                   })
                   .pipe(
                     Effect.mapError(
-                      (error) => new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
+                      (error) => new ToolFailure({ message: `Failed to prompt subagent: ${child.id}`, error }),
                     ),
-                  ))
-
-              const background = input.background === true
-              if (tracking) yield* subagents.bindChild(tracking, child.id)
-              if (options?.environment !== undefined) {
-                const inherited =
-                  (yield* sessions
-                    .environment({ sessionID: existing?.id ?? parent.id })
-                    .pipe(
-                      Effect.mapError(
-                        (error) => new ToolFailure({ message: "Parent environment is unavailable", error }),
-                      ),
-                    )) ??
-                  Object.fromEntries(
-                    Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
                   )
-                yield* sessions
-                  .environment({ sessionID: child.id, variables: { ...inherited, ...options.environment } })
-                  .pipe(
-                    Effect.mapError((error) => new ToolFailure({ message: "Failed to bind child environment", error })),
-                  )
-              }
-              yield* context.progress({ sessionID: child.id, status: "running" })
 
-              // Ordinary admission stays outside Job.start because joining skips its run effect.
-              // Tracked admission runs inside the exact Job Scope so its finalizers gate settlement.
-              const inputID = tracking ? SessionMessage.ID.create() : undefined
-              const admission = sessions
-                .prompt({
-                  sessionID: child.id,
-                  ...(inputID ? { id: inputID } : {}),
-                  ...prepared.prompt,
-                  ...(tracking || (background && existing === undefined) ? { resume: false } : {}),
-                })
+                const recovery = {
+                  kind: "subagent" as const,
+                  parentSessionID: context.sessionID,
+                  childSessionID: child.id,
+                  agent: agent.name,
+                  description: input.description,
+                }
+                if (tracking && inputID) yield* subagents.startTracked(recovery, tracking, inputID, admission)
+                else {
+                  yield* admission
+                  yield* subagents.start(recovery)
+                }
+                return { tracking, child, background, recovery }
+              })
+              const { tracking, child, background, recovery } = yield* sessions
+                .withAdmission(
+                  { sessionID: context.sessionID, destination: prepared.location },
+                  previous ? sessions.withAdmission({ sessionID: previous.id }, dispatch) : dispatch,
+                )
                 .pipe(
-                  Effect.mapError(
-                    (error) => new ToolFailure({ message: `Failed to prompt subagent: ${child.id}`, error }),
+                  Effect.mapError((error) =>
+                    error instanceof ToolFailure
+                      ? error
+                      : new ToolFailure({ message: "Session control in progress", error }),
                   ),
                 )
-
-              const recovery = {
-                kind: "subagent" as const,
-                parentSessionID: context.sessionID,
-                childSessionID: child.id,
-                agent: agent.name,
-                description: input.description,
-              }
-              if (tracking && inputID) yield* subagents.startTracked(recovery, tracking, inputID, admission)
-              else {
-                yield* admission
-                yield* subagents.start(recovery)
-              }
 
               if (background) {
                 yield* subagents.background(recovery, tracking?.job?.generation)

@@ -8,8 +8,10 @@ import type { Promotable } from "../inbox.js"
 import type { AgentNotFoundError, MessageDecodeError, StepFailedError } from "../error.js"
 import { SessionRunnerModel } from "./model.js"
 import type { Instructions } from "../../instructions/index.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 
 export type RunError =
+  | MkChadControls.InProgress
   | AIError
   | SessionRunnerModel.Error
   | MessageDecodeError
