@@ -233,6 +233,14 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     cursor = rows.at(-1)!.seq
   }
   if (copiedSeq !== undefined) yield* Bus.reserveSequence(db, event.data.sessionID, copiedSeq)
+  if (event.data.instructionControlCutoff !== undefined)
+    // Parent sequences survive copying, but its reset may lie beyond this fork's prefix.
+    // Cap to the last actually copied row plus one so new fork notices remain operative.
+    yield* InstructionState.setControlCutoff(
+      db,
+      event.data.sessionID,
+      Math.min(event.data.instructionControlCutoff, cursor + 1),
+    )
   if (event.data.instructions)
     yield* InstructionState.initialize(db, event.data.sessionID, event.durable.seq, event.data.instructions)
 })
@@ -473,6 +481,11 @@ const layer = Layer.effectDiscard(
           .get()
           .pipe(Effect.orDie)
         if (!stored) return yield* Effect.die(new SessionAlreadyProjected())
+        yield* db
+          .delete(KVTable)
+          .where(eq(KVTable.key, `mkchad.instructions-reset:${event.data.sessionID}`))
+          .run()
+          .pipe(Effect.orDie)
       }),
     )
     yield* bus.project(SessionEvent.Moved, (event) =>
@@ -575,7 +588,14 @@ const layer = Layer.effectDiscard(
       }),
     )
     yield* bus.project(SessionEvent.Deleted, (event) =>
-      db.delete(SessionTable).where(eq(SessionTable.id, event.data.sessionID)).run().pipe(Effect.orDie),
+      Effect.gen(function* () {
+        yield* db.delete(SessionTable).where(eq(SessionTable.id, event.data.sessionID)).run().pipe(Effect.orDie)
+        yield* db
+          .delete(KVTable)
+          .where(eq(KVTable.key, `mkchad.instructions-reset:${event.data.sessionID}`))
+          .run()
+          .pipe(Effect.orDie)
+      }),
     )
     yield* bus.project(SessionEvent.AgentSelected, (event) =>
       Effect.gen(function* () {
@@ -710,6 +730,9 @@ const layer = Layer.effectDiscard(
         yield* run(db, event)
         yield* InstructionState.apply(db, event.data.sessionID, event.durable.seq, event.data.delta)
       }),
+    )
+    yield* bus.project(SessionEvent.InstructionsReset, (event) =>
+      InstructionState.resetForControl(db, event.data.sessionID, event.durable.seq),
     )
     yield* bus.project(SessionEvent.Synthetic, (event) => run(db, event))
     yield* bus.project(SessionEvent.Skill.Activated, (event) => run(db, event))

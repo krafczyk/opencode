@@ -1,3 +1,4 @@
+/** Native history selection and model-only instruction retirement; explicit controls never rewrite the visible transcript. */
 import { and, asc, desc, eq, gte, or, sql } from "drizzle-orm"
 import { Effect, Schema } from "effect"
 import { Database } from "../database/database.js"
@@ -115,20 +116,21 @@ export const load = Effect.fn("SessionHistory.load")(function* (
   return (yield* messageEntries(db, sessionID, boundary)).map((entry) => entry.message)
 })
 
-// Direct directory control starts a fresh baseline. Its replay-derived marker retires
+// Explicit controls start a fresh baseline. Their replay-derived cutoff retires
 // only earlier instruction notices, while transcript readers keep every stored message.
-const modelEntries = (entries: { seq: number; message: SessionMessage.Info }[]) => {
+const modelEntries = (entries: { seq: number; message: SessionMessage.Info }[], cutoff: number) => {
   const reset = entries.findLast(
     (entry) => entry.message.type === "location-switched" && entry.message.metadata?.instructionReset === true,
   )
-  if (!reset) return entries
+  if (!reset && cutoff === 0) return entries
+  const seq = Math.max(cutoff, reset?.seq ?? 0)
   return entries.filter(
     (entry) =>
-      !(entry.seq < reset.seq && entry.message.type === "system" && entry.message.metadata?.notice === "instructions"),
+      !(entry.seq < seq && entry.message.type === "system" && entry.message.metadata?.notice === "instructions"),
   )
 }
 
-/** Load the stored epoch baseline and model-facing entries for a Session/model boundary. Direct-directory reset markers retire earlier instruction notices here only; decode/database failures propagate and the persisted transcript is unchanged. */
+/** Load the epoch baseline and model-facing entries. Explicit directory/context controls retire only earlier instruction notices; decode/database failures propagate and the persisted transcript is unchanged. */
 export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
@@ -141,14 +143,14 @@ export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(fun
         const messages = yield* messageEntries(db, sessionID, boundary)
         return {
           initial: yield* InstructionState.initial(db, sessionID, instructions),
-          entries: modelEntries(messages),
+          entries: modelEntries(messages, yield* InstructionState.controlCutoff(db, sessionID)),
         }
       }),
     )
     .pipe(Effect.orDie)
 })
 
-/** Preview settled model-facing history and observed instructions for a Session/model boundary without persisting them. Uses the same direct-directory instruction cutoff as execution; initialization/decode/database failures propagate. */
+/** Preview settled model-facing history and observed instructions without persistence. Uses the same explicit-control cutoff as execution; initialization/decode/database failures propagate. */
 export const preview = Effect.fn("SessionHistory.preview")(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
@@ -159,7 +161,10 @@ export const preview = Effect.fn("SessionHistory.preview")(function* (
   return yield* db
     .transaction(() =>
       Effect.gen(function* () {
-        const messages = modelEntries(yield* messageEntries(db, sessionID, boundary))
+        const messages = modelEntries(
+          yield* messageEntries(db, sessionID, boundary),
+          yield* InstructionState.controlCutoff(db, sessionID),
+        )
         // An active assistant may contain an unresolved tool call, so only preview the settled prefix.
         const unsettled = messages.findIndex(
           (entry) => entry.message.type === "assistant" && entry.message.time.completed === undefined,

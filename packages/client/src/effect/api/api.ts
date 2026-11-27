@@ -585,6 +585,7 @@ export type SessionLogOutput =
             readonly boundary: Session.ForkBoundary
             readonly instructions?: { readonly [x: Instruction.Key]: Instruction.Hash } | undefined
             readonly instructionEntries?: InstructionEntry.Snapshot | undefined
+            readonly instructionControlCutoff?: number | undefined
           }
         }
       | {
@@ -1238,6 +1239,17 @@ export type SessionLogOutput =
             readonly content: ReadonlyArray<SessionMessage.AssistantContentEncoded>
           }
         }
+      | {
+          readonly id: Event.ID
+          readonly created: number
+          readonly metadata?: { readonly [x: string]: unknown } | undefined
+          readonly type: "session.instructions.reset"
+          readonly durable: { readonly aggregateID: string; readonly seq: Event.Seq; readonly version: Event.Version }
+          readonly location?:
+            | { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
+            | undefined
+          readonly data: { readonly sessionID: Session.ID }
+        }
     )
   | EventLog.Synced
 export type SessionLogOperation<E = never> = (input: SessionLogInput) => Stream.Stream<SessionLogOutput, E>
@@ -1329,6 +1341,12 @@ export type SessionChangeDirectoryOperation<E = never> = (
   input: SessionChangeDirectoryInput,
 ) => Effect.Effect<SessionChangeDirectoryOutput, E>
 
+export type SessionReloadContextInput = { readonly sessionID: Session.ID }
+export type SessionReloadContextOutput = MkChadControls.ReloadContextResult
+export type SessionReloadContextOperation<E = never> = (
+  input: SessionReloadContextInput,
+) => Effect.Effect<SessionReloadContextOutput, E>
+
 export interface SessionApi<E = never> {
   readonly list: SessionListOperation<E>
   readonly stats: SessionStatsOperation<E>
@@ -1385,6 +1403,7 @@ export interface SessionApi<E = never> {
   readonly view: SessionViewOperation<E>
   readonly inspect: SessionInspectOperation<E>
   readonly changeDirectory: SessionChangeDirectoryOperation<E>
+  readonly reloadContext: SessionReloadContextOperation<E>
 }
 
 export type MessageListInput = {

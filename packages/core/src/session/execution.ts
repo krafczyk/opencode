@@ -17,6 +17,8 @@ import { SessionInbox } from "./inbox.js"
 import { MkChadAdmission } from "./mkchad-admission.js"
 
 export interface Interface {
+  /** Optional native MkChad quiescence hook. Under caller-owned admission fencing, interrupt the captured execution and await successful resource/lifecycle closure. Closure defects propagate even after visible idle; no wake/provider work. Durable-only embedders must not infer settlement from awaitIdle. */
+  readonly quiesceForControl?: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /** Snapshots active execution owned by this process. */
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** Checks process-local ownership, including interruption cleanup and terminal settlement. */
@@ -161,6 +163,7 @@ export const layer = Layer.effect(
     })
 
     return Service.of({
+      quiesceForControl: (sessionID) => coordinator.quiesceForControl(sessionID, "user"),
       active: coordinator.active,
       isActive: coordinator.isActive,
       interrupt: (sessionID, options) =>

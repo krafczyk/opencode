@@ -1,3 +1,4 @@
+/** Session-owned instruction baselines/blobs and replayed explicit-control cutoffs; database/closure failures never establish a new baseline. */
 export * as InstructionState from "./instruction-state.js"
 
 import { eq, inArray, sql } from "drizzle-orm"
@@ -8,6 +9,7 @@ import { Instructions } from "../instructions/index.js"
 import { SessionEvent } from "./event.js"
 import { SessionSchema } from "./schema.js"
 import { InstructionBlobTable, InstructionStateTable } from "./sql.js"
+import { KVTable } from "../kv/sql.js"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -159,6 +161,44 @@ export const reset = Effect.fn("InstructionState.reset")(function* (db: Database
     .where(eq(InstructionStateTable.session_id, sessionID))
     .run()
     .pipe(Effect.orDie)
+})
+
+/** Replayable control projection, called within the event transaction. Deletes only the selected baseline and records its model-history cutoff, without rewriting visible messages. Database failure rolls back both. */
+export const resetForControl = Effect.fn("InstructionState.resetForControl")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  seq: number,
+) {
+  yield* reset(db, sessionID)
+  yield* setControlCutoff(db, sessionID, seq)
+})
+
+/** Stores the exclusive instruction-notice retirement sequence for a Session without changing its adopted baseline or visible messages. Called in reset/fork event transactions; database defects propagate and roll back with the projection. */
+export const setControlCutoff = Effect.fn("InstructionState.setControlCutoff")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  seq: number,
+) {
+  yield* db
+    .insert(KVTable)
+    .values({ key: `mkchad.instructions-reset:${sessionID}`, value: seq })
+    .onConflictDoUpdate({ target: KVTable.key, set: { value: seq } })
+    .run()
+    .pipe(Effect.orDie)
+})
+
+/** Reads the explicit-control model-history cutoff. This projection survives disabled event archival and is reproduced by replay; absence means ordinary chronological history. No mutation or provider work occurs. */
+export const controlCutoff = Effect.fn("InstructionState.controlCutoff")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+) {
+  const row = yield* db
+    .select()
+    .from(KVTable)
+    .where(eq(KVTable.key, `mkchad.instructions-reset:${sessionID}`))
+    .get()
+    .pipe(Effect.orDie)
+  return typeof row?.value === "number" ? row.value : 0
 })
 
 /** Renders the epoch baseline shown at the start of every model request. */

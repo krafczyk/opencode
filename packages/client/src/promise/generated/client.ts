@@ -105,6 +105,8 @@ import type {
   SessionInspectOutput,
   SessionChangeDirectoryInput,
   SessionChangeDirectoryOutput,
+  SessionReloadContextInput,
+  SessionReloadContextOutput,
   MessageListInput,
   MessageListOutput,
   ModelListInput,
@@ -1135,6 +1137,18 @@ export function make(options: ClientOptions) {
             method: "POST",
             path: `/api/session/${encodeURIComponent(input.sessionID)}/directory`,
             body: { expectedSource: input["expectedSource"], destination: input["destination"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
+      reloadContext: (input: SessionReloadContextInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: SessionReloadContextOutput }>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/context/reload`,
+            body: {},
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,

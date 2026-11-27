@@ -72,3 +72,22 @@ export const ChangeDirectoryResult = Schema.Union([
   Schema.Struct({ type: Schema.Literal("precommit_failed") }),
 ]).annotate({ identifier: "MkChadControls.ChangeDirectoryResult" })
 export type ChangeDirectoryResult = typeof ChangeDirectoryResult.Type
+
+/** Selected Session only; the control discovers no instructions until the next explicit execution. */
+export const ReloadContextInput = Schema.Struct({ sessionID: SessionID }).annotate({
+  identifier: "MkChadControls.ReloadContextInput",
+})
+export interface ReloadContextInput extends Schema.Schema.Type<typeof ReloadContextInput> {}
+
+/** Confirmed outcomes follow admission restoration. Failure leaves the baseline unchanged but may have interrupted work. Transport/notification loss is uncertain and must not trigger automatic retry. No durable operation receipt is supplied. */
+export const ReloadContextResult = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("idle_complete") }),
+  Schema.Struct({ type: Schema.Literal("interrupted_complete") }),
+  Schema.Struct({ type: Schema.Literal("refused"), reason: Schema.Literal("control_in_progress") }),
+  Schema.Struct({
+    type: Schema.Literal("failed_before_reset"),
+    interrupted: Schema.Boolean,
+    reason: Schema.Literals(["quiescence_failed", "quiescence_timeout", "reset_failed"]),
+  }),
+]).annotate({ identifier: "MkChadControls.ReloadContextResult" })
+export type ReloadContextResult = typeof ReloadContextResult.Type

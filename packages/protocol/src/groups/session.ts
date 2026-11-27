@@ -950,6 +950,21 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         }),
       ),
     )
+    .add(
+      HttpApiEndpoint.post("session.reloadContext", "/api/session/:sessionID/context/reload", {
+        params: { sessionID: Session.ID },
+        payload: Schema.Struct({}),
+        success: Schema.Struct({ data: MkChadControls.ReloadContextResult }),
+        error: SessionNotFoundError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "session.reloadContext",
+          summary: "Reload selected session context",
+          description:
+            "Fence selected-Session admission, interrupt and await successful native execution/Job/shell resource closure within five seconds, then atomically reset only its instruction baseline and retire earlier operative instruction notices. Preserves identity, history, metadata and Location. Returns idle_complete, interrupted_complete, refused or failed_before_reset after admission restoration; failures report possible interruption. No prompt/tool/provider request or Location reload is created. Native optional authentication, permissions and request context remain unchanged. Response/event loss is uncertain: reconcile through exact reads and never retry the mutation automatically.",
+        }),
+      ),
+    )
     .annotateMerge(
       OpenApi.annotations({
         title: "session",

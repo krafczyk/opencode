@@ -160,11 +160,12 @@ mapping also covers the customization subjects in preserved v1 history.
 - **CE child rendering — U11, U22 (pending):** routed child-session task
   cards in TUI/App and CE role labels (`254ed08da2`, `a14eac77ed`,
   `632078fd23`); use native-v2 CE and protect the separate v1 entrypoint.
-- **Session/project controls — U19/U20 source/focused; U21–U24, U35 pending:**
+- **Session/project controls — U19–U21 source/focused; U22–U24, U35 pending:**
   scoped admission, aggregate inspection and atomic selected-session directory
   control are implemented. U20 exposes the direct directory/inspection routes and
-  replay-consistent registration intent described below. Selected context reload,
-  guarded Location reload and client presentation remain with their later owners.
+  replay-consistent registration intent described below. Selected context reload
+  now has the U21 quiescent native-owner boundary below. Guarded Location reload
+  and client presentation remain with their later owners.
   Preserve control semantics rather than recreate old runtime APIs.
 - **Control consumers — U20–U24, U35 and U14–U17, U22–U24 (pending):**
   remaining session control API, App selected controls, TUI reconciliation and
@@ -2360,4 +2361,325 @@ contract or generated consumer, so that generation evidence remains applicable.
 The root check was repeated only after that material integration correction;
 previous green runs remain historical evidence. Final receipts report no timeout
 or remaining child handles. Source diff checks pass; existing native tests and the
-user's OpenCode security disposition remain unchanged.
+  user's OpenCode security disposition remain unchanged.
+
+## U21: quiescent selected-session context reload
+
+U21 implements **R11/R14/R16, F4, AE9/AE10 and KTD6/KTD8**, against clean
+`800272e425ea0c0878390492c5218df165e91856`. `behavior_changed: true`.
+Evidence is isolated source/service/HTTP verification, not an installed or live
+qualification. The existing trusted-local-operator, optional shared Basic-auth,
+request-selected context, permissions and ordinary native validation remain
+unchanged. This adds no object ACL, principal, confinement or credential policy.
+
+### Direct API and ordered outcome
+
+`@opencode/core/session/mkchad-context-reload` exports
+`MkChadContextReload.Service` and its process-global `node`.
+`reload({ sessionID: Session.ID })` owns one U19 selected-Session fence. The
+existing Session HttpApi exposes **POST `/api/session/:sessionID/context/reload`**
+with an empty object payload and `{ data: ReloadContextResult }` response.
+The generated Promise/Effect method is `client.session.reloadContext({ sessionID })`.
+The target is the durable Session ID, including when request-selected directory
+differs from its Location. Missing Sessions and malformed JSON retain native
+not-found/decoding responses; no additional body-validation policy is introduced.
+
+Browser-safe outcomes live in `@opencode/schema/mkchad-controls`:
+
+- `idle_complete`: the selected baseline reset committed with no active work.
+- `interrupted_complete`: reset committed after interrupting/draining selected work.
+- `refused`, reason `control_in_progress`: an overlapping control or undrained
+  admission claim refused before entering this control. Controls never queue.
+- `failed_before_reset`, with `interrupted: boolean` and reason
+  `quiescence_failed`, `quiescence_timeout` or `reset_failed`: the old baseline
+  remains authoritative; work may already have been interrupted. Original native
+  failure Causes are logged rather than replaced with a successful closure claim.
+
+Confirmed results follow U19's synchronous, uninterruptible fence restoration,
+including failures and caller interruption. This owner has no fallible/asynchronous
+restoration step and therefore no fabricated recovery-uncertain success result.
+Native read/notification defects and transport/caller loss remain uncertainty for
+the caller, including after commit. Exact Session/inspection reads reconcile current
+state, not causality or an operation receipt. Never automatically resend the
+mutation; a later explicit invocation is a new control. There is no durable
+retry/deduplication ledger.
+
+### Native settlement and fresh instruction baseline
+
+The fence drains earlier short claims, blocks new selected prompt/command/tool/
+shell/form/execution admission and conflicts with movement and other controls.
+Abort and replies remain available. Other Sessions/Locations retain ordinary work.
+The control has a **five-second quiescence bound**, in addition to U19's existing
+five-second admission-drain bound.
+
+`SessionExecution.quiesceForControl` observes the captured coordinator's actual
+resource-Scope closure and lifecycle completion. Native `interrupt`, `awaitIdle`
+and visible terminal status retain their existing behavior; none substitutes for
+this successful closure gate. Failed Scope closure remains available to this
+control even after visible idle. `Job.quiesceForControl` cancels native unsettled
+Jobs and their transitive descendants, including terminal Jobs still closing and
+descendants of already-settled intermediate Jobs, then awaits their exact shared
+closure. Cancellation runs in the native owner, so a timeout does not inherit an
+uninterruptible finalizer into the control's deadline or misreport success.
+The Job control hook accepts a per-Session native-owner settlement callback and
+a final captured-ID verification callback. Reload uses these to interrupt and join
+the **actual independently owned child executions**, not just the Jobs waiting on
+`Session.resume`. Execution resources and lifecycle must settle alongside Job
+closure; every captured descendant's Shell, interactions and durable execution
+claim are checked before reset. Captured IDs pin retained ancestry until successful
+settlement and verification, including across caller timeout or failed closure.
+Job remains independent of execution services, and admission remains an independent
+primitive. Ordinary `Job.cancel` and joined-waiter interruption policy are unchanged.
+Tracked receipts are not consumed. Native Shell retains its actual process,
+output and auxiliary-fiber closure for selected-session control, including
+independent Session shells. Control stop uses its captured native kill handle.
+Its optional synchronous `onSelected` callback records interruption as soon as
+Shell resources are captured, before stop or closure waits. An independent Shell
+with no Job or active Session execution therefore still reports `interrupted: true`
+if its actual process finalizer fails (`quiescence_failed`) or exceeds the existing
+deadline (`quiescence_timeout`). Successful closure remains the reset gate; either
+failure preserves the baseline and history cutoff and restores admission before return.
+
+Only existing ready Location owners are borrowed, including original owners after
+movement; the control never boots, disposes or reloads a Location or shared server.
+Native permission assertion/Form waiting interruption cleans up its own pending
+interaction. A standalone pending interaction, unknown owner, unresolved durable
+execution claim, unsupported workspace or failed closure prevents reset. This does
+not reject every permission or invent a replacement interaction policy: existing
+replies/cancellation remain available and unrelated interactions remain intact.
+
+U19 completion handoff is preserved: an old notification-attempt gate settles
+before delivery waits for the fence outside that lifetime. U21 additionally parks
+the **exact existing background notification IDs** selected for draining. Their
+native shell/subagent observers deliver and acknowledge after release but suppress
+automatic wake, including ordinary untracked Jobs with no tracked attempt owner.
+Job selection and notification parking now use one retained-ancestry Session
+closure, extended by pending-background subagent edges. This includes descendants
+behind a successfully closed foreground bridge with no background marker. Parking
+precedes both Job cancellation and composed execution interruption; unrelated exact
+notification IDs keep ordinary completion/resumption behavior.
+The marker is process-local, removed on native notification acknowledgement, and
+does not change non-control completions. The control cannot generate a provider
+request indirectly through its cancellation notifications.
+
+One minimal durable internal `session.instructions.reset` event commits the reset.
+Its projector deletes only this Session's `InstructionState` and stores its sequence
+as the model-history cutoff in native KV (`mkchad.instructions-reset:<sessionID>`),
+in the same native event transaction. Creation/deletion clear this Session projection;
+replay reconstructs it, including when optional event archival is disabled during
+normal operation. It records a semantic baseline change, not a retry receipt.
+Runner history and model-context preview use the same cutoff alongside U20's direct
+directory marker: only **earlier instruction-update System notices** stop being
+operative. Persisted/user-visible messages, identity, durable Location, metadata,
+ordinary history and unrelated Session baselines are preserved. The control itself
+discovers no instructions and creates no prompt, tool call or provider request.
+The next explicit native execution discovers the edited applicable instructions
+as its fresh baseline; later ordinary refresh stays chronological. Native queued
+movement and global reload policies are unchanged. The internal event is omitted
+from public live-event definitions but remains available in native durable logs
+and replay, reflected by standard client generation.
+
+Native forks snapshot the parent's actual explicit-control retirement cutoff in
+optional `session.forked.2.data.instructionControlCutoff`, alongside the newest
+instruction values and entries. Projection preserves copied visible messages and
+adopts that baseline, storing `min(parentCutoff, lastActuallyCopiedSequence + 1)`
+for the fork (zero for an empty copied prefix). The fact freezes the parent's
+cutoff at fork creation; replay does not consult a later parent reset. Thus retired
+notices stay inoperative, copied notices newer than the cutoff stay chronological,
+and new fork-authored instruction updates remain operative even when the fork ends
+before the original reset. Facts without the optional field retain their prior
+chronological behavior. Fork copy/settlement, placement and native policy are unchanged.
+
+### U21 evidence and remaining gates
+
+All executable checks use authorized `/usr/sbin/bun` 1.4.2 through
+`/tmp/mkchad-v1/opencode-v2-port/u21/run.py` and the sole prepared `u19/source`
+dependency/source snapshot. Each label supplies fresh HOME/all XDG/cache/tmp/service
+roots and explicit `OPENCODE_DB` before startup. Receipts and logs are under
+`u21/runs/<label>/`; the complete handback is `u21/result.md`.
+
+- `red-core-01` observed the absent control module before production edits;
+  `red-server-01` observed the absent route before transport edits.
+- `negative-native-boundaries-01` temporarily disabled only the explicit cutoff
+  and substituted native `interrupt(awaitSettlement)` in the disposable snapshot.
+  All three actual next-request cases saw stale operative notices, and the actual
+  failed execution-finalizer case incorrectly completed. Four cases failed, the
+  successful-finalizer control passed. Canonical hooks were restored immediately.
+- `red-background-wake-01` reproduced one automatic real model request from a
+  cancelled ordinary background shell after fence release. The exact-notification
+  parking fix is exercised by real native background shell and subagent cases.
+- `focused-core-final-01`: **19 passed**, covering idle/active/replayed/non-archival
+  next-model-request baselines, unchanged visible history/Location/other baseline,
+  held execution/Job finalizers, closure defects, TestClock timeout, interruption,
+  reset rollback, native shell/interaction cleanup, background notification handoff
+  and lost postcommit notification. The descendant case wraps the real native
+  process spawner with a Deferred-held resource finalizer after an intermediate
+  Job settles; the control waits and preserves its baseline until actual closure.
+  This characterization passed without a further native policy change.
+- `affected-core-01`: **1023 passed, 20 inherited skips, zero failures across
+  51 files**. Existing U19/U20 controls and native execution/instruction/Job/
+  retirement/resource/prompt/move/runner/shell suites ran unchanged. This retains
+  the ordinary queued-move chronological-refresh assertions. The seven Schema
+  event-manifest tests pass (`schema-events-01`); only the expected new internal
+  event inventory and its public exclusion were added to that contract fixture.
+- `focused-server-03`: **13 passed**; `affected-server-01`: **44 passed across
+  13 files**, zero failures/skips. Authenticated and optional-auth routes preserve
+  durable-ID targeting, native malformed JSON/missing-Session handling, typed idle/
+  interrupted/refusal/reset-failure outcomes and no-provider behavior. Two generated
+  client cases lose transport before dispatch or after real commit: each dispatches
+  exactly once and reconciles through generated exact reads without another reset.
+- Core, Schema, Protocol, Server and Client typechecks pass in `types-core-final-01`,
+  `types-schema-02`, `types-protocol-01`, `types-server-01`, `types-client-01`.
+  The **58 unchanged Client tests** pass in `affected-client-01`.
+- `generate-01` succeeds; four tool-produced generated files are transferred
+  faithfully. `check-generated-01` successfully regenerates but exits **1** at its
+  historical snapshot Git-index comparison, which includes intended U19/U20/U21
+  differences. This is not counted as a passing generated-clean gate; the host owns
+  the literal candidate-index gate. No index was changed or generated file hand-edited.
+
+Early test/type failures are preserved separately as fixture/integration mistakes
+in `u21/result.md`; unchanged native tests were not weakened. The coordinator owns
+final root `bun run check`, candidate-index generation, integration and any later
+installed qualification; completed coordinator gates are recorded below. The
+implementation leaf launched no listening service, installed no dependencies and
+made no commits/gitlink changes. This unit makes no installed, private-data or
+live-adoption claim. U35 and UI/plugin controls remain
+with their later owners.
+
+### U21 bounded descendant-settlement corrections
+
+The original 19-case evidence above is historical. Its ordinary background-child
+case released the provider gate after reload, and its settled-intermediate shell
+case checked requests before notification acknowledgement/child idle. Neither was
+proof of the corresponding child-settlement/no-wake guarantee. The bounded #1/#2
+corrections and full exact handback are in `u21/fix-descendants-result.md`.
+
+- `descendants-red-03`: the actual ordinary background child held an open provider
+  stream, but reload returned before its execution resource finalizer even began.
+  All three initial resource/lifecycle variants reproduced that defect.
+- `descendants-red-notification-01`: after actual process closure, notification
+  acknowledgement and child execution idle, the settled-intermediate descendant
+  shell produced one unwanted native model request carrying its cancellation.
+- `descendants-focused-core-03`: **23 passed, zero failures, 235 assertions**.
+  Four new ordinary-child cases hold the actual coordinator resource Scope and
+  native lifecycle hook separately: success, failed resource closure, TestClock
+  timeout/retry after Job closure, and transitive settled-bridge ancestry. Baseline
+  and reset-event assertions bracket those exact gates. The strengthened
+  descendant Shell case awaits acknowledgement and child idle before asserting no
+  model work, then proves an unrelated notification still wakes its own Session.
+- `descendants-affected-core-01`: **480 passed, 19 inherited skips, zero failures,
+  3444 assertions across 24 named affected files**, preserving native
+  tests and ordinary queued-move/chronological-refresh policy. Core and Server
+  package typechecks pass (`descendants-types-core-03`, `descendants-types-server-01`);
+  direct-control/admission/form HTTP regressions pass in `descendants-affected-server-01`
+  (**25 passed, zero failures, 227 assertions across three files**).
+
+These changes affect Core owner composition and documentation only; public
+Protocol/events/HTTP and generated Client bytes remain unchanged. No additional
+security stance or native cancellation policy is introduced. The original
+historical-index generated-check failure and coordinator-owned final gates above
+remain recorded; this bounded correction does not manufacture a staged-index pass.
+
+### U21 bounded fork-retirement correction (#3)
+
+`u21/fix-fork-result.md` records the exact changes, receipts and limits. The initial
+`fork-red-01` reproduces retired `U21_FORK_OLD_POLICY` in actual next model requests
+for both after-reset and earlier-boundary forks. `fork-negative-uncapped-01` removes
+only the cap in the disposable snapshot: both earlier-boundary and empty-prefix
+forks lose their first new instruction update. The canonical projector is restored
+immediately afterward. A separate early assertion failure (`fork-green-01`) was a
+fixture mistake about the native update renderer, corrected without native changes.
+
+- `fork-focused-core-01`: **26 passed**, retaining all 23 integrated descendant/
+  notification cases plus three fork-boundary cases. Actual next requests, preview
+  and replay preserve adopted baseline/visible history, exclude retired notices,
+  retain post-reset copied notices, and admit new fork updates. Replay first clears
+  the fork projection/cutoff and advances the parent's reset to distinguish the
+  recorded fact from current parent state.
+- `fork-affected-core-01`: **548 passed, zero failures/skips, 15 named files**,
+  including unchanged native fork/projector/instruction/runner tests and U19/U20
+  controls. `fork-affected-server-01`: **27 passed**, four existing direct-control/
+  admission/form/create files. `fork-affected-client-01`: **58 passed**, existing
+  Promise/Effect clients. `fork-schema-events-01`: **8 passed**, including optional
+  field omission and compatibility with existing version-2 facts.
+- Core, Schema, Protocol, Server and Client package typechecks pass in the respective
+  `fork-types-*-01` runs. `fork-generate-01` regenerates the actual affected Effect
+  durable-log and Promise fork-event types. `fork-check-generated-01` regenerates
+  successfully, then exits **1** against the historical snapshot index's intended
+  uncommitted U19/U20/U21 differences. That remains a coordinator-owned clean-index
+  gate; neither index is changed by this correction.
+
+This correction preserves the integrated descendant/notification owners and shared
+U21 work. It adds no security or native-fork-policy expansion, staging, commits,
+installed/live qualification, or additional root/full-native gate.
+
+### U21 bounded independent-Shell outcome correction (#4)
+
+`u21/fix-shell-outcome-result.md` records the exact changes and receipts. Two new
+cases create a real independent native Shell with selected Session metadata and
+no Job or active Session execution, holding its actual spawner Scope finalizer
+with Deferred gates. `shell-outcome-red-01` fails both cases solely because the
+returned `interrupted` flag is false: the original `quiescence_failed` and
+`quiescence_timeout` reasons are already correct. `shell-outcome-green-01` passes
+both after recording Shell selection before stop/closure waits. The failure case
+also observes the original native finalizer defect through the retained closure
+gate; timeout uses TestClock's existing five-second deadline. Both assert no reset
+event, unchanged baseline/nonzero cutoff/visible history, no additional provider
+request, and restored admission.
+
+- `shell-outcome-focused-core-01`: **28 passed, zero failures, 372 assertions**,
+  retaining all descendant/notification and fork-boundary cases.
+- `shell-outcome-affected-core-01`: **281 passed, 19 inherited skips, zero failures,
+  2088 assertions across 12 named files**. Existing native execution/coordinator,
+  Job/resource/Shell suites and U19/U20 controls remain unchanged.
+- `shell-outcome-affected-server-01`: **25 passed, zero failures, 227 assertions
+  across three existing direct-control/admission/form files**.
+- Core and Server package typechecks pass in `shell-outcome-types-core-01` and
+  `shell-outcome-types-server-01`.
+
+Only the control-only Shell hook, reload reporting, its regression tests and this
+guide change. Public Protocol/events/HTTP schemas do not change, so Client
+regeneration is not required for #4. Earlier generated-index limitations and
+coordinator-owned integration gates remain recorded above.
+
+### Authoritative U21 integration verification
+
+Nine review lenses and independent validation found four functional gaps. All four
+were corrected with native-path regressions: actual ordinary-child closure, exact
+descendant notification parking, replay-stable bounded fork retirement, and truthful
+Shell interruption on failed/timed-out closure. External cross-model review was
+unavailable; the local adversarial fallback completed. Review does not introduce a
+stronger authentication, permission, filesystem or security disposition.
+
+A behavior-preserving simplification pass applied four small improvements: reuse
+the native Option conversion, share the identical observational fiber gate between
+its two retaining owners, restore the ordinary no-cutoff history fast path, and
+discard unused settlement result arrays. Both ownership registrations and all
+failure/interruption ordering remain intact. No broader lifecycle rewrite was made.
+
+The coordinator verified the final integrated source under fresh isolated roots:
+
+| Check | Observed result | Receipt label |
+|---|---|---|
+| Core affected suites, including all 28 final U21 cases | **1033 passed, 20 inherited skips, zero failures**, 51 files | `host-final-core-01` |
+| Server controls and affected routes | **44 passed, zero failures**, 13 files | `host-final-server-01` |
+| Unchanged Promise/Effect Client suites | **58 passed, zero failures**, two files | `host-final-client-01` |
+| Schema event/fork compatibility inventory | **8 passed, zero failures**, one file | `host-final-schema-02` |
+| Literal `bun run check:generated` | **Passed**, regeneration matches candidate bytes | `host-check-generated-01` |
+| Root `bun run check` | **Passed**, all **36** typecheck tasks successful; **1488** inherited lint advisories, zero errors | `host-root-check-01` |
+| Pinned formatting of simplification paths | **Passed** | `host-simplify-format-02` |
+
+The generation check used an explicit private candidate index containing only the
+four intended generated output files over the snapshot baseline; default snapshot
+and canonical indexes were preserved. Final source equality includes those outputs.
+The initial coordinator Schema command (`host-final-schema-01`) selected no actual
+test run and is excluded from evidence; the direct `bun test` invocation above ran
+all eight tests. A nonexistent optional history-test pattern in the first focused
+simplification command is likewise excluded from coverage; final affected selection
+contains only existing named files. An initial formatting check identified a
+formatter-only ternary layout, corrected before the final checks.
+
+Final receipts report no timeout or remaining child handles. Canonical/snapshot
+equality and whitespace checks pass. Installed/compiled/managed-client qualification
+remains with its later owners; source and HTTP fixture success does not claim live
+adoption or authorize publication.

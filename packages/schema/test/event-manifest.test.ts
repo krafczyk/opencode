@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { Schema } from "effect"
 import {
   Agent,
   Config,
@@ -123,6 +124,7 @@ describe("public event manifest", () => {
         "session.execution.failed.1",
         "session.execution.interrupted.1",
         "session.instructions.updated.2",
+        "session.instructions.reset.1",
         "session.synthetic.1",
         "session.skill.activated.1",
         "session.shell.started.1",
@@ -154,10 +156,12 @@ describe("public event manifest", () => {
       ...SessionEvent.Definitions.filter((definition) => definition.durability === "durable"),
       SessionEvent.UsageRecorded,
       SessionEvent.MessageContentUpdated,
+      SessionEvent.InstructionsReset,
     ])
     expect(SessionEvent.UsageRecorded.durability).toBe("durable")
     expect(EventManifest.Durable.get("session.usage.recorded.1")).toBe(SessionEvent.UsageRecorded)
     expect(SessionEvent.Definitions).not.toContain(SessionEvent.UsageRecorded)
+    expect(SessionEvent.Definitions).not.toContain(SessionEvent.InstructionsReset)
     expect(EventManifest.Definitions).not.toContain(SessionEvent.UsageRecorded)
     expect(EventManifest.ServerDefinitions).not.toContain(SessionEvent.UsageRecorded)
     expect(EventManifest.Latest.has("session.usage.recorded")).toBe(false)
@@ -209,5 +213,20 @@ describe("public event manifest", () => {
 
     expect(SessionEvent.Deleted.data.make({ sessionID })).toEqual({ sessionID })
     expect(SessionEvent.Deleted.durable?.version).toBe(2)
+  })
+
+  test("keeps fork control retirement optional on existing version 2 facts", () => {
+    const data = {
+      sessionID: SessionID.make("ses_fork"),
+      parentID: SessionID.make("ses_parent"),
+      boundary: { type: "through" as const, messageID: SessionMessage.ID.make("msg_boundary") },
+    }
+    expect(Schema.decodeUnknownSync(SessionEvent.Forked.data)(data)).toEqual(data)
+    expect(Schema.encodeSync(SessionEvent.Forked.data)({ ...data, instructionControlCutoff: undefined })).toEqual(data)
+    expect(Schema.decodeUnknownSync(SessionEvent.Forked.data)({ ...data, instructionControlCutoff: 12 })).toEqual({
+      ...data,
+      instructionControlCutoff: 12,
+    })
+    expect(SessionEvent.Forked.durable?.version).toBe(2)
   })
 })

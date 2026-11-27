@@ -1,3 +1,4 @@
+/** Native Location-owned shell processes/output and exact selected-Session control settlement; ordinary lifecycle policy is unchanged. */
 export * as Shell from "./shell.js"
 
 import path from "path"
@@ -67,6 +68,8 @@ type Active = {
  * ordinary background behavior or grant execution/permission authority.
  */
 export interface Interface {
+  /** MkChad-only stop/settlement for shells carrying this native Session ID. Calls optional synchronous onSelected once when resources are captured, before starting stops or awaiting closure, so the caller can record interruption even if settlement fails or times out. Uses captured native kill/output/process gates, including already-terminal commands still closing; leaves unrelated commands and retained output intact. Returns whether resources needed interruption/draining after successful closure. Closure failures propagate; caller owns fencing/deadline. */
+  readonly quiesceForControl?: (sessionID: SessionSchema.ID, onSelected?: () => void) => Effect.Effect<boolean>
   /** Spawn authorized caller input after native hooks and optional before callback; returns running Info or native spawn/callback failure. The actual Location and any recognized native metadata.sessionID participate in MkChad admission before hooks and again at spawn registration, returning InProgress for an active control. Metadata remains optional and opaque. Preparation/permission waits hold no claim. Under inherited attempt ownership, retain successful actual process-scope and auxiliary-fiber closure gates before returning; terminal Info alone is never settlement. No scratch cleanup occurs. */
   readonly create: <E = never, R = never>(
     input: CreateInput,
@@ -140,6 +143,10 @@ const layer = () =>
       const context = yield* Effect.context()
       const runFork = Effect.runForkWith(context)
       const commands = new Map<Shell.ID, Active>()
+      const controlStops = new Map<
+        Shell.ID,
+        { sessionID: unknown; stop: Effect.Effect<void>; closed: Effect.Effect<void> }
+      >()
       const exitOrder: Shell.ID[] = []
 
       const outputDir = path.join(global.data, DIRECTORY, location.project.id)
@@ -265,18 +272,17 @@ const layer = () =>
         before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
       ) {
         const owner = yield* Effect.serviceOption(NativeResources.Service)
+        const resources = NativeResources.make("mkchad-shell-control")
+        const settled = Deferred.makeUnsafe<void>()
         const fork = (effect: Effect.Effect<void>) => {
           const fiber = runFork(effect)
-          if (owner._tag === "Some")
-            owner.value.retain(
-              Fiber.await(fiber).pipe(
-                Effect.flatMap((exit) =>
-                  Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
-                    ? Effect.failCause(exit.cause)
-                    : Effect.void,
-                ),
-              ),
-            )
+          const closed = Fiber.await(fiber).pipe(
+            Effect.flatMap((exit) =>
+              Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause) ? Effect.failCause(exit.cause) : Effect.void,
+            ),
+          )
+          resources.retain(closed)
+          if (owner._tag === "Some") owner.value.retain(closed)
           return fiber
         }
         const sessionID = input.metadata?.sessionID
@@ -320,6 +326,7 @@ const layer = () =>
         // end). `create` returns once `ready` resolves with the registered command.
         const ready = Deferred.makeUnsafe<Active, AppProcess.AppProcessError | MkChadControls.InProgress>()
         const closed = Deferred.makeUnsafe<void, AppProcess.AppProcessError>()
+        resources.retain(Deferred.await(closed).pipe(Effect.orDie))
         if (owner._tag === "Some") owner.value.retain(Deferred.await(closed).pipe(Effect.orDie))
         runFork(
           Effect.scoped(
@@ -461,6 +468,25 @@ const layer = () =>
                 )
 
                 yield* bus.publish(Shell.Event.Created, { info })
+                controlStops.set(id, {
+                  sessionID,
+                  stop: finish(
+                    "killed",
+                    undefined,
+                    handle.kill({ forceKillAfter: Duration.seconds(3) }).pipe(Effect.orDie),
+                  ),
+                  closed: Deferred.await(settled),
+                })
+                runFork(
+                  resources.await.pipe(
+                    Effect.exit,
+                    Effect.flatMap((exit) =>
+                      Deferred.done(settled, exit).pipe(
+                        Effect.andThen(Exit.isSuccess(exit) ? Effect.sync(() => controlStops.delete(id)) : Effect.void),
+                      ),
+                    ),
+                  ),
+                )
                 yield* Deferred.succeed(ready, command)
                 return { command, finished }
               })
@@ -488,7 +514,32 @@ const layer = () =>
         return command.info
       })
 
-      return Service.of({ create, list, get, wait, result, timeout, output, remove })
+      return Service.of({
+        create,
+        list,
+        get,
+        wait,
+        result,
+        timeout,
+        output,
+        remove,
+        quiesceForControl: (sessionID, onSelected) =>
+          Effect.gen(function* () {
+            const selected = [...controlStops.values()].filter((item) => item.sessionID === sessionID)
+            if (selected.length > 0) onSelected?.()
+            yield* Effect.forEach(
+              selected,
+              (item) =>
+                Effect.gen(function* () {
+                  const stopping = runFork(item.stop)
+                  yield* Fiber.join(stopping)
+                  yield* item.closed
+                }),
+              { concurrency: "unbounded", discard: true },
+            )
+            return selected.length > 0
+          }),
+      })
     }),
   )
 

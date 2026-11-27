@@ -1,3 +1,4 @@
+/** Canonical native Session events, including the internal replayable MkChad instruction-baseline reset fact. */
 export * as SessionEvent from "./session-event.js"
 
 import { Schema } from "effect"
@@ -188,6 +189,7 @@ export const Deleted = Event.durable({
 })
 export type Deleted = typeof Deleted.Type
 
+/** Durable fork snapshot: adopts newest instruction values/entries and the parent's explicit-control cutoff. Projection caps the optional cutoff to copied history plus one, preserving visible notices and later fork updates. Older facts omit it for ordinary chronological behavior; schema decoding failures retain native handling. */
 export const Forked = Event.durable({
   type: "session.forked",
   durable: {
@@ -200,6 +202,7 @@ export const Forked = Event.durable({
     boundary: SessionFork.Boundary,
     instructions: Instruction.Values.pipe(optional),
     instructionEntries: InstructionEntry.Snapshot.pipe(optional),
+    instructionControlCutoff: NonNegativeInt.pipe(optional),
   },
 })
 export type Forked = typeof Forked.Type
@@ -653,6 +656,10 @@ export namespace RevertEvent {
   })
 }
 
+/** Irreducible explicit-control baseline reset. Projection retires earlier instruction notices from model history only; no visible message, placement change or operation receipt is created. */
+export const InstructionsReset = Event.durable({ type: "session.instructions.reset", ...options, schema: Base })
+export type InstructionsReset = typeof InstructionsReset.Type
+
 export const Definitions = Event.inventory(
   Created,
   AgentSelected,
@@ -710,6 +717,7 @@ export const DurableDefinitions = Event.inventory(
   ...Definitions.filter((definition) => definition.durability === "durable"),
   UsageRecorded,
   MessageContentUpdated,
+  InstructionsReset,
 )
 export const EphemeralDefinitions = Event.inventory(
   ...Definitions.filter((definition) => definition.durability === "ephemeral"),

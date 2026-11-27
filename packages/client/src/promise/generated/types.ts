@@ -184,6 +184,16 @@ export type MkChadControlsDirectoryRefusal =
   | "origin_missing"
   | "origin_mismatch"
 
+export type MkChadControlsReloadContextResult =
+  | { type: "idle_complete" }
+  | { type: "interrupted_complete" }
+  | { type: "refused"; reason: "control_in_progress" }
+  | {
+      type: "failed_before_reset"
+      interrupted: boolean
+      reason: "quiescence_failed" | "quiescence_timeout" | "reset_failed"
+    }
+
 export type ModelReasoningField = "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
 
 export type ModelMaxTokensField = "max_completion_tokens" | "max_tokens"
@@ -1087,6 +1097,7 @@ export type SessionForked = {
     boundary: SessionForkBoundary
     instructions?: { [x: InstructionKey]: InstructionHash }
     instructionEntries?: InstructionEntrySnapshot
+    instructionControlCutoff?: number
   }
 }
 
@@ -1459,6 +1470,16 @@ export type SessionUsageRecorded = {
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: { sessionID: SessionID; source: "title" | "compaction"; cost: MoneyUSD; tokens: TokenUsageInfo }
+}
+
+export type SessionInstructionsReset = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.instructions.reset"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID }
 }
 
 export type MkChadControlsInspection = {
@@ -2605,6 +2626,7 @@ export type SessionEventDurable =
   | SessionRevertCommitted
   | SessionUsageRecorded
   | SessionMessageContentUpdated
+  | SessionInstructionsReset
 
 export type IntegrationInfo = {
   id: IntegrationID
@@ -5897,6 +5919,10 @@ export type SessionChangeDirectoryInput = {
 }
 
 export type SessionChangeDirectoryOutput = { data: MkChadControlsChangeDirectoryResult }["data"]
+
+export type SessionReloadContextInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
+
+export type SessionReloadContextOutput = { data: MkChadControlsReloadContextResult }["data"]
 
 export type MessageListInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]

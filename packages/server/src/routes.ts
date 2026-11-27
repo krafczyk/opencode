@@ -17,6 +17,7 @@ import { Project } from "@opencode/core/project"
 import { Worktree } from "@opencode/core/worktree"
 import { Session } from "@opencode/core/session"
 import { MkChadDirectory } from "@opencode/core/session/mkchad-directory"
+import { MkChadContextReload } from "@opencode/core/session/mkchad-context-reload"
 import { MkChadInspect } from "@opencode/core/session/mkchad-inspect"
 import { Instance } from "@opencode/core/instance/service"
 import { SessionTransfer } from "@opencode/core/session/transfer"
@@ -64,6 +65,7 @@ const applicationServiceNodes = [
   Worktree.node,
   Session.node,
   MkChadDirectory.node,
+  MkChadContextReload.node,
   MkChadInspect.node,
   Instance.node,
   SessionTransfer.node,

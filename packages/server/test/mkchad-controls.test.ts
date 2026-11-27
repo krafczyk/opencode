@@ -25,6 +25,10 @@ import { it } from "../../core/test/lib/effect"
 import { createRoutes } from "../src/routes"
 import { OpenCode } from "@opencode/client/promise"
 import { executeTool, toolIdentity } from "../../core/test/lib/tool"
+import { SessionEvent } from "@opencode/core/session/event"
+import { InstructionState } from "@opencode/core/session/instruction-state"
+import { MkChadAdmission } from "@opencode/core/session/mkchad-admission"
+import { Job } from "@opencode/core/job"
 
 const setup = (password?: string, persist = true) =>
   Effect.gen(function* () {
@@ -89,6 +93,7 @@ const setup = (password?: string, persist = true) =>
       locations: Context.get(context, LocationServiceMap.Service),
       bus: Context.get(context, Bus.Service),
       llm: Context.get(context, TestLLM.Test),
+      jobs: Context.get(context, Job.Service),
       base: `/api/session/${selected.id}`,
     }
   })
@@ -331,3 +336,128 @@ it.live("U20 generated client dispatches once on committed response loss and rep
     expect(yield* f.llm.requests()).toEqual([])
   }),
 )
+
+for (const password of ["u21-synthetic", undefined])
+  it.live(
+    `U21 direct HTTP reload preserves native ${password ? "authenticated" : "optional-auth"} routing and no-provider behavior`,
+    () =>
+      Effect.gen(function* () {
+        const f = yield* setup(password)
+        yield* f.bus.publish(SessionEvent.InstructionsUpdated, { sessionID: f.selected.id, delta: {} })
+        if (password) expect((yield* f.request(`${f.base}/context/reload`, {}, false)).status).toBe(401)
+        const before = yield* f.sessions.get(f.selected.id)
+        const history = yield* f.sessions.messages({ sessionID: before.id })
+        const response = yield* f.request(`${f.base}/context/reload`, {})
+        expect(response.status).toBe(200)
+        expect(yield* Effect.promise(() => response.json())).toEqual({ data: { type: "idle_complete" } })
+        expect(yield* f.sessions.get(before.id)).toEqual(before)
+        expect(yield* f.sessions.messages({ sessionID: before.id })).toEqual(history)
+        expect(yield* InstructionState.current(f.db, before.id)).toBeUndefined()
+        expect((yield* f.request("/api/session/ses_missing/context/reload", {})).status).toBe(404)
+        const malformed = yield* Effect.promise(() =>
+          f.handler(
+            new Request(`http://opencode.local${f.base}/context/reload`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                ...(password ? { authorization: `Basic ${btoa(`opencode:${password}`)}` } : {}),
+              },
+              body: "{",
+            }),
+          ),
+        )
+        expect(malformed.status).toBe(400)
+        expect(yield* f.llm.requests()).toEqual([])
+      }),
+  )
+
+it.live("U21 HTTP returns reset failure with restoration and overlapping controls refuse rather than queue", () =>
+  Effect.gen(function* () {
+    const f = yield* setup("u21-synthetic")
+    yield* f.bus.publish(SessionEvent.InstructionsUpdated, { sessionID: f.selected.id, delta: {} })
+    yield* MkChadAdmission.make(f.db).withSession(
+      f.selected.id,
+      Effect.gen(function* () {
+        const response = yield* f.request(`${f.base}/context/reload`, {})
+        expect(yield* Effect.promise(() => response.json())).toEqual({
+          data: { type: "refused", reason: "control_in_progress" },
+        })
+      }),
+    )
+    yield* f.db
+      .run(
+        "CREATE TRIGGER u21_http_reset_fail BEFORE DELETE ON instruction_state BEGIN SELECT RAISE(ABORT, 'reset failed'); END",
+      )
+      .pipe(Effect.orDie)
+    const failed = yield* f.request(`${f.base}/context/reload`, {})
+    expect(yield* Effect.promise(() => failed.json())).toEqual({
+      data: { type: "failed_before_reset", interrupted: false, reason: "reset_failed" },
+    })
+    expect(yield* InstructionState.current(f.db, f.selected.id)).toBeDefined()
+    yield* f.sessions.synthetic({ sessionID: f.selected.id, text: "admission restored", resume: false })
+    expect(yield* f.llm.requests()).toEqual([])
+  }),
+)
+
+it.live("U21 HTTP reports interrupted completion for a native background Job without provider work", () =>
+  Effect.gen(function* () {
+    const f = yield* setup("u21-synthetic")
+    yield* f.jobs.start({
+      id: "u21-http-job",
+      type: "shell",
+      metadata: { sessionID: f.selected.id },
+      run: Effect.never,
+    })
+    const response = yield* f.request(`${f.base}/context/reload`, {})
+    expect(yield* Effect.promise(() => response.json())).toEqual({ data: { type: "interrupted_complete" } })
+    expect(yield* f.jobs.activeCount(f.selected.id)).toBe(0)
+    yield* MkChadAdmission.make(f.db).work({ sessionID: f.selected.id }, Effect.void)
+    expect(yield* f.llm.requests()).toEqual([])
+  }),
+)
+
+for (const loss of ["before-dispatch", "after-commit"] as const)
+  it.live(`U21 generated client sends at most once on ${loss} loss and exact reads do not repeat reset`, () =>
+    Effect.gen(function* () {
+      const f = yield* setup("u21-synthetic")
+      yield* f.bus.publish(SessionEvent.InstructionsUpdated, { sessionID: f.selected.id, delta: {} })
+      let mutations = 0
+      const client = OpenCode.make({
+        baseUrl: "http://opencode.local",
+        headers: { authorization: `Basic ${btoa("opencode:u21-synthetic")}` },
+        fetch: Object.assign(
+          async (input: RequestInfo | URL, init?: RequestInit) => {
+            const request = input instanceof Request ? input : new Request(input, init)
+            if (request.method !== "POST") return f.handler(request)
+            mutations++
+            if (loss === "after-commit") {
+              const response = await f.handler(request)
+              expect(response.status).toBe(200)
+              await response.arrayBuffer()
+            }
+            throw new Error(`U21 simulated ${loss} response loss`)
+          },
+          { preconnect: () => undefined },
+        ),
+      })
+      const failure = yield* Effect.promise(() =>
+        client.session.reloadContext({ sessionID: f.selected.id }).then(
+          () => undefined,
+          (error: unknown) => error,
+        ),
+      )
+      expect(failure).toBeDefined()
+      expect(mutations).toBe(1)
+      const reset = yield* f.db.select().from(EventTable).all().pipe(Effect.orDie)
+      expect(
+        reset.filter((event) => event.type === Bus.versionedType(SessionEvent.InstructionsReset.type, 1)),
+      ).toHaveLength(loss === "after-commit" ? 1 : 0)
+      const selected = yield* Effect.promise(() => client.session.get({ sessionID: f.selected.id }))
+      expect(selected.id).toBe(f.selected.id)
+      const inspection = yield* Effect.promise(() => client.session.inspect({ sessionID: f.selected.id }))
+      expect(inspection.control.control).toBe("none")
+      expect(yield* InstructionState.current(f.db, f.selected.id)).toEqual(loss === "after-commit" ? undefined : {})
+      expect(mutations).toBe(1)
+      expect(yield* f.llm.requests()).toEqual([])
+    }),
+  )

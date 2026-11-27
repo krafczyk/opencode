@@ -41,7 +41,7 @@ function missingForm(id: Form.ID) {
  * native errors. Mutations/admitted execution remain native-owned, not relay-owned.
  * Typed MkChad admission refusal maps to InvalidRequestError/control_in_progress
  * with the native session/location scope; other errors and defects keep their policy.
- * Direct inspect/changeDirectory delegate once to the native control owner and
+ * Direct inspect/changeDirectory/reloadContext delegate once to the native control owner and
  * return its typed disposition; they do not enqueue a native move or prompt.
  */
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
@@ -72,6 +72,9 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
 
     return handlers
       .handle("session.inspect", (ctx) => controls.inspect(ctx.params.sessionID).pipe(Effect.map((data) => ({ data }))))
+      .handle("session.reloadContext", (ctx) =>
+        controls.reloadContext({ sessionID: ctx.params.sessionID }).pipe(Effect.map((data) => ({ data }))),
+      )
       .handle("session.changeDirectory", (ctx) =>
         controls
           .changeDirectory({ sessionID: ctx.params.sessionID, ...ctx.payload })

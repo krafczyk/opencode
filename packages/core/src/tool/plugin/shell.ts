@@ -186,7 +186,10 @@ export const Plugin = {
           sessions
             .synthetic({
               ...notification,
-              ...(deferred && owner._tag === "Some" && owner.value.stopped() ? { resume: false } : {}),
+              ...((deferred && owner._tag === "Some" && owner.value.stopped()) ||
+              (info.notificationID && jobs.completionMayResume?.(info.notificationID) === false)
+                ? { resume: false }
+                : {}),
             })
             .pipe(Effect.andThen(info.notificationID ? jobs.completeBackground(info.notificationID) : Effect.void))
         const retry = Effect.suspend(() =>

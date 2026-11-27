@@ -111,6 +111,8 @@ import type {
   SessionInspectOutput,
   SessionChangeDirectoryInput,
   SessionChangeDirectoryOutput,
+  SessionReloadContextInput,
+  SessionReloadContextOutput,
   MessageListInput,
   MessageListOutput,
   ModelListInput,
@@ -813,6 +815,14 @@ const EndpointSessionChangeDirectory = (raw: RawClient["server.session"]) => (in
     ),
   )
 
+const EndpointSessionReloadContext = (raw: RawClient["server.session"]) => (input: SessionReloadContextInput) =>
+  preserveEffect<SessionReloadContextOutput>()(
+    raw["session.reloadContext"]({ params: { sessionID: input["sessionID"] }, payload: {} }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   list: EndpointSessionList(raw),
   stats: EndpointSessionStats(raw),
@@ -869,6 +879,7 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   view: EndpointSessionView(raw),
   inspect: EndpointSessionInspect(raw),
   changeDirectory: EndpointSessionChangeDirectory(raw),
+  reloadContext: EndpointSessionReloadContext(raw),
 })
 
 const EndpointMessageList = (raw: RawClient["server.message"]) => (input: MessageListInput) =>

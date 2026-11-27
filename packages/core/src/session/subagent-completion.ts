@@ -1,3 +1,4 @@
+/** Native child-completion text and admission/acknowledgement, including exact context-control wake suppression. */
 export * as SubagentCompletion from "./subagent-completion.js"
 
 import { Effect } from "effect"
@@ -18,9 +19,10 @@ export function text(message: SessionMessage.Info | undefined) {
   )
 }
 
+/** Deliver one native subagent notification and acknowledge its existing marker after admission. Explicit resume=false, stopped-attempt policy or an exact notification parked by context reload suppresses automatic wake only. Native admission/acknowledgement failures propagate; payload and ordinary completion policy are unchanged. */
 export const deliver = Effect.fnUntraced(function* (
   sessions: Pick<Session.Interface, "synthetic">,
-  jobs: Pick<Job.Interface, "completeBackground">,
+  jobs: Pick<Job.Interface, "completeBackground" | "completionMayResume">,
   input: Pick<Job.Info, "status" | "output" | "error" | "notificationID"> & {
     recovery: Extract<Job.Recovery, { kind: "subagent" }>
     resume?: boolean
@@ -37,7 +39,9 @@ export const deliver = Effect.fnUntraced(function* (
   yield* sessions.synthetic({
     ...(input.notificationID ? { id: input.notificationID } : {}),
     sessionID: recovery.parentSessionID,
-    ...(input.resume === false ? { resume: false } : {}),
+    ...(input.resume === false || (input.notificationID && jobs.completionMayResume?.(input.notificationID) === false)
+      ? { resume: false }
+      : {}),
     description: recovery.description,
     text: `<subagent sessionID="${recovery.childSessionID}" state="${input.status}" description="${recovery.description}">\n${text}\n</subagent>`,
     metadata: { source: "subagent", childID: recovery.childSessionID, agent: recovery.agent, state: input.status },

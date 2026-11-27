@@ -1,7 +1,7 @@
 /** Process-local per-key busy-period owner, coalesced wakeups and exclusive UUID resource lifetime. No durable or clustered ownership is inferred. */
 export * as SessionRunCoordinator from "./run-coordinator.js"
 
-import { Deferred, Effect, Exit, Fiber, FiberSet, Scope } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, FiberSet, Scope } from "effect"
 import type { Promotable } from "./inbox.js"
 import { randomUUID } from "node:crypto"
 import { NativeResources } from "./native-resources.js"
@@ -17,6 +17,8 @@ export interface Owned<E> {
 
 /** Serializes execution for each key while allowing different keys to run concurrently. */
 export interface Coordinator<Key, E, Reason = never> {
+  /** MkChad-only quiescence: interrupt the captured busy period and await successful actual resource closure and lifecycle finalization. Original closure failures remain observable after visible idle. Does not admit or wake successors; caller owns an admission fence and deadline. */
+  readonly quiesceForControl: (key: Key, reason?: Reason) => Effect.Effect<void>
   /** Snapshots keys with an execution owned by this coordinator. */
   readonly active: Effect.Effect<ReadonlySet<Key>>
   /** Checks ownership for one key, including cleanup and terminal settlement. */
@@ -105,6 +107,7 @@ export const make = <Key, E, Reason = never>(options: {
 }): Effect.Effect<Coordinator<Key, E, Reason>, never, Scope.Scope> =>
   Effect.gen(function* () {
     const executions = new Map<Key, Execution<E, Reason>>()
+    const failedClosures = new Map<Key, Effect.Effect<void>>()
     const fork = yield* FiberSet.makeRuntime<never, void, never>()
 
     const loop = (key: Key, execution: Execution<E, Reason>, force: boolean): Effect.Effect<void, E, Scope.Scope> =>
@@ -171,6 +174,7 @@ export const make = <Key, E, Reason = never>(options: {
             // Cancellation can beat the initial yield, before any drain resources exist.
             Effect.gen(function* () {
               const closed = yield* (resources ? Scope.close(resources, exit) : Effect.void).pipe(Effect.exit)
+              if (Exit.isFailure(closed)) failedClosures.set(key, Effect.failCause(closed.cause))
               yield* Deferred.done(execution.resources, closed)
               return yield* closed
             }).pipe(Effect.uninterruptible),
@@ -283,6 +287,18 @@ export const make = <Key, E, Reason = never>(options: {
       })
 
     return {
+      quiesceForControl: (key, reason) =>
+        Effect.gen(function* () {
+          const execution = executions.get(key)
+          yield* interrupt(key, reason)
+          if (execution) {
+            yield* Deferred.await(execution.resources)
+            const completed = yield* Deferred.await(execution.done).pipe(Effect.exit)
+            if (Exit.isFailure(completed) && !Cause.hasInterruptsOnly(completed.cause))
+              return yield* Effect.die(Cause.squash(completed.cause))
+          }
+          yield* failedClosures.get(key) ?? Effect.void
+        }),
       active: Effect.sync(() => new Set(executions.keys())),
       isActive,
       run,

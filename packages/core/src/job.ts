@@ -1,7 +1,20 @@
 /** Process-global native Job owner, visible history and opt-in exact execution retirement. */
 export * as Job from "./job.js"
 
-import { Array, Cause, Clock, Context, Deferred, Effect, Exit, Layer, Schema, Scope, SynchronizedRef } from "effect"
+import {
+  Array,
+  Cause,
+  Clock,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Schema,
+  Scope,
+  SynchronizedRef,
+} from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { randomUUID } from "node:crypto"
 import { KV } from "./kv.js"
@@ -158,7 +171,15 @@ export type BackgroundAllInput = {
 
 /** Native process-local owner and observational history API. Tracked admission is opt-in; only exact settled acknowledgement releases retained execution facts. */
 export interface Interface {
-  /** Count this Session's native jobs (including descendants) still running or closing. Session ancestry survives settled intermediates only while their subtree has unsettled Jobs. Reads owner metadata/closure gates only, never outputs, and starts no work. */
+  /** Native completion observer hint for an exact notification parked by explicit context reload. False suppresses only its automatic wake; admission/acknowledgement still occur. Omission preserves ordinary native observers. Read-only, process-local, and cleared on acknowledgement. */
+  readonly completionMayResume?: (notificationID: SessionMessage.ID) => boolean
+  /** MkChad-only drain of the selected Session's unsettled Jobs and transitive descendants. Parks exact pending notification wakes before interruption. Optional settleSession composes native execution/Shell settlement for each selected ID concurrently with Job closure; verifySettled checks all captured IDs after both gates, without depending on those services here. Retains descendant identity through settlement/verification, including failure and caller timeout; only success releases it. Native-owned closure continues after caller interruption. Returns whether Jobs needed draining; original failures propagate and tracked receipts remain unconsumed. Caller owns the admission fence and deadline. */
+  readonly quiesceForControl?: (
+    sessionID: SessionSchema.ID,
+    settleSession?: (sessionID: SessionSchema.ID) => Effect.Effect<void>,
+    verifySettled?: (sessionIDs: ReadonlySet<SessionSchema.ID>) => Effect.Effect<void>,
+  ) => Effect.Effect<boolean>
+  /** Count this Session's native jobs (including descendants) still running or closing. Session ancestry survives settled intermediates while their subtree has unsettled Jobs or an explicit control retains descendants for native settlement. This counts Jobs, not independently owned Session executions. Reads owner metadata/closure gates only, never outputs, and starts no work. */
   readonly activeCount: (sessionID: SessionSchema.ID) => Effect.Effect<number>
   readonly get: (id: string) => Effect.Effect<Info | undefined>
   /** Start native work or join an already-running ID. Returns visible Info without awaiting completion. The owner provides the run's resource Scope; run failures become native terminal outcomes. Ordinary history needs native consumption, not tracked acknowledgement. */
@@ -254,11 +275,30 @@ function decrementSession(input: Map<SessionSchema.ID, number>, sessionID: Sessi
 export const make = Effect.gen(function* () {
   const kv = yield* KV.Service
   const unsettled = new Set<Active>()
+  const parkedNotifications = new Set<SessionMessage.ID>()
   const ancestry = new Map<SessionSchema.ID, SessionSchema.ID>()
+  const controlSessions = new Map<SessionSchema.ID, Set<SessionSchema.ID>>()
   const state: State = {
     jobs: yield* SynchronizedRef.make(new Map()),
     scope: yield* Scope.Scope,
     executions: new Map(),
+  }
+
+  const pruneAncestry = () => {
+    // A control keeps the same IDs while independently owned child executions close,
+    // even after their resume-waiter Jobs (or intermediate bridges) have settled.
+    const sessions = new Set<string>([...controlSessions.values()].flatMap((ids) => [...ids]))
+    for (const active of unsettled) {
+      sessions.add(active.info.id)
+      sessions.add(String(active.info.metadata?.sessionID ?? ""))
+      if (active.recovery?.kind === "subagent") sessions.add(active.recovery.childSessionID)
+      if (active.recovery?.kind === "shell") sessions.add(active.recovery.sessionID)
+    }
+    for (let size = -1; size !== sessions.size; ) {
+      size = sessions.size
+      for (const [child, parent] of ancestry) if (sessions.has(child)) sessions.add(parent)
+    }
+    for (const child of ancestry.keys()) if (!sessions.has(child)) ancestry.delete(child)
   }
 
   const consume = (id: string, generation: Scope.Closeable) =>
@@ -396,20 +436,7 @@ export const make = Effect.gen(function* () {
                 yield* Scope.close(owner, Exit.void).pipe(Effect.exit)
                 if (Exit.isSuccess(result)) {
                   unsettled.delete(job)
-                  // Independent background Jobs can outlive their subagent bridge.
-                  // Retain only the ID edges needed by the remaining unsettled subtree.
-                  const sessions = new Set<string>()
-                  for (const active of unsettled) {
-                    sessions.add(active.info.id)
-                    sessions.add(String(active.info.metadata?.sessionID ?? ""))
-                    if (active.recovery?.kind === "subagent") sessions.add(active.recovery.childSessionID)
-                    if (active.recovery?.kind === "shell") sessions.add(active.recovery.sessionID)
-                  }
-                  for (let size = -1; size !== sessions.size; ) {
-                    size = sessions.size
-                    for (const [child, parent] of ancestry) if (sessions.has(child)) sessions.add(parent)
-                  }
-                  for (const child of ancestry.keys()) if (!sessions.has(child)) ancestry.delete(child)
+                  pruneAncestry()
                 }
                 return yield* result
               }).pipe(Effect.uninterruptible)
@@ -651,6 +678,7 @@ export const make = Effect.gen(function* () {
     SynchronizedRef.updateEffect(state.jobs, (jobs) =>
       Effect.gen(function* () {
         yield* kv.remove(`${backgroundPrefix}${notificationID}`)
+        parkedNotifications.delete(notificationID)
         const entry = [...jobs].find(([, job]) => job.info.notificationID === notificationID)
         if (!entry || entry[1].info.status === "running") return jobs
         const next = new Map(jobs)
@@ -660,23 +688,83 @@ export const make = Effect.gen(function* () {
     ),
   )
 
+  const selectedSessions = (
+    sessionID: SessionSchema.ID,
+    retained: Iterable<SessionSchema.ID> = [],
+    background: readonly Background[] = [],
+  ) => {
+    const sessions = new Set<SessionSchema.ID>([sessionID, ...retained])
+    for (let size = -1; size !== sessions.size; ) {
+      size = sessions.size
+      for (const [child, parent] of ancestry) if (sessions.has(parent)) sessions.add(child)
+      for (const [parent, children] of controlSessions)
+        if (sessions.has(parent)) for (const child of children) sessions.add(child)
+      for (const item of background)
+        if (item.recovery.kind === "subagent" && sessions.has(item.recovery.parentSessionID))
+          sessions.add(item.recovery.childSessionID)
+    }
+    return sessions
+  }
+
+  const selectedJobs = (sessions: ReadonlySet<string>) =>
+    [...unsettled].filter(
+      (job) =>
+        sessions.has(job.info.id) ||
+        sessions.has(String(job.info.metadata?.sessionID ?? "")) ||
+        (job.recovery?.kind === "subagent" && sessions.has(job.recovery.parentSessionID)) ||
+        (job.recovery?.kind === "shell" && sessions.has(job.recovery.sessionID)),
+    )
+
+  const quiesceForControl: NonNullable<Interface["quiesceForControl"]> = (sessionID, settleSession, verifySettled) =>
+    Effect.gen(function* () {
+      const sessions = selectedSessions(sessionID)
+      controlSessions.set(sessionID, sessions)
+      // Keep cancellation and composed native closure in this owner. The bounded
+      // caller joins; it cannot abandon child identity by timing out mid-finalizer.
+      const closing = yield* Effect.gen(function* () {
+        let active = false
+        do {
+          const background = yield* pendingBackground
+          for (const id of selectedSessions(sessionID, sessions, background)) sessions.add(id)
+          for (const item of background)
+            if (sessions.has(item.recovery.kind === "shell" ? item.recovery.sessionID : item.recovery.parentSessionID))
+              parkedNotifications.add(item.notificationID)
+          const selected = selectedJobs(sessions)
+          active ||= selected.length > 0
+          yield* Effect.all(
+            [
+              Effect.forEach(sessions, (id) => settleSession?.(id) ?? Effect.void, {
+                concurrency: "unbounded",
+                discard: true,
+              }),
+              Effect.forEach(
+                selected,
+                (job) =>
+                  Effect.gen(function* () {
+                    const current = (yield* SynchronizedRef.get(state.jobs)).get(job.info.id)
+                    if (current?.scope === job.scope) yield* cancel(job.info.id)
+                    yield* job.close
+                  }),
+                { concurrency: "unbounded", discard: true },
+              ),
+            ],
+            { concurrency: "unbounded", discard: true },
+          )
+        } while (selectedJobs(selectedSessions(sessionID, sessions)).length > 0)
+        yield* verifySettled?.(sessions) ?? Effect.void
+        if (controlSessions.get(sessionID) === sessions) controlSessions.delete(sessionID)
+        pruneAncestry()
+        return active
+      }).pipe(Effect.forkIn(state.scope))
+      return yield* Fiber.join(closing)
+    })
+
   return Service.of({
+    completionMayResume: (notificationID) => !parkedNotifications.has(notificationID),
+    quiesceForControl,
     activeCount: (sessionID) =>
       Effect.gen(function* () {
-        const jobs = [...unsettled]
-        const sessions = new Set<string>([sessionID])
-        for (let size = -1; size !== sessions.size; ) {
-          size = sessions.size
-          for (const [child, parent] of ancestry) if (sessions.has(parent)) sessions.add(child)
-        }
-        const selected = jobs.filter(
-          (job) =>
-            sessions.has(job.info.id) ||
-            sessions.has(String(job.info.metadata?.sessionID ?? "")) ||
-            (job.recovery?.kind === "subagent" && sessions.has(job.recovery.parentSessionID)) ||
-            (job.recovery?.kind === "shell" && sessions.has(job.recovery.sessionID)),
-        )
-        return selected.length
+        return selectedJobs(selectedSessions(sessionID)).length
       }),
     get,
     start,
