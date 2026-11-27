@@ -16,8 +16,12 @@ export type Target =
   | { readonly sessionID: Session.ID; readonly destination?: Location.Ref }
   | { readonly location: Location.Ref; readonly sessionID?: Session.ID }
 type Placement = { readonly sessionID?: Session.ID; readonly locations: readonly string[] }
-type Claim = Placement & { readonly done: Deferred.Deferred<void> }
-type Fence = Placement & { readonly scope: "session" | "location"; readonly done: Deferred.Deferred<void> }
+type Claim = Placement & { readonly done: Deferred.Deferred<void>; readonly globalForm: boolean }
+type Fence = Placement & {
+  readonly scope: "session" | "location"
+  readonly done: Deferred.Deferred<void>
+  readonly reload: boolean
+}
 class Ownership extends Context.Service<
   Ownership,
   { readonly claims: readonly Claim[]; readonly fences: readonly Fence[] }
@@ -70,10 +74,11 @@ function create(db: Database.Interface["db"]) {
   const ownership = Effect.serviceOption(Ownership).pipe(
     Effect.map((value) => (value._tag === "Some" ? value.value : { claims: [], fences: [] })),
   )
-  const refused = (target: Placement, owned: Effect.Success<typeof ownership>) => {
+  const refused = (target: Placement, owned: Effect.Success<typeof ownership>, globalForm = false) => {
     const fence = [...fences].find(
       (fence) =>
         overlaps(fence, target) &&
+        (!globalForm || fence.reload) &&
         !owned.fences.includes(fence) &&
         !owned.claims.some((claim) => claims.has(claim) && overlaps(claim, fence)),
     )
@@ -84,6 +89,7 @@ function create(db: Database.Interface["db"]) {
   const work = <A, E, R>(
     target: Target,
     effect: Effect.Effect<A, E, R>,
+    globalForm = false,
   ): Effect.Effect<A, E | MkChadControls.InProgress, R> =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -91,8 +97,8 @@ function create(db: Database.Interface["db"]) {
         const claim = yield* mutex.withPermit(
           Effect.gen(function* () {
             const located = yield* placement(target)
-            yield* refused(located, owned)
-            const claim = { ...located, done: Deferred.makeUnsafe<void>() }
+            yield* refused(located, owned, globalForm)
+            const claim = { ...located, globalForm, done: Deferred.makeUnsafe<void>() }
             claims.add(claim)
             return claim
           }),
@@ -110,7 +116,7 @@ function create(db: Database.Interface["db"]) {
       }),
     )
 
-  const control = <A, E, R>(target: Target, scope: Fence["scope"], effect: Effect.Effect<A, E, R>) =>
+  const control = <A, E, R>(target: Target, scope: Fence["scope"], effect: Effect.Effect<A, E, R>, reload = false) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const owned = yield* ownership
@@ -119,13 +125,15 @@ function create(db: Database.Interface["db"]) {
             const located = yield* placement(target)
             const conflict = [...fences].find((fence) => overlaps(fence, located) && !owned.fences.includes(fence))
             if (conflict) return yield* new MkChadControls.InProgress({ scope: conflict.scope })
-            const fence = { ...located, scope, done: Deferred.makeUnsafe<void>() }
+            const fence = { ...located, scope, reload, done: Deferred.makeUnsafe<void>() }
             fences.add(fence)
             return { fence }
           }),
         )
         const awaitClaims: Effect.Effect<void> = Effect.suspend(() => {
-          const pending = [...claims].filter((claim) => overlaps(claim, acquired.fence))
+          const pending = [...claims].filter(
+            (claim) => overlaps(claim, acquired.fence) && (!claim.globalForm || acquired.fence.reload),
+          )
           return pending.length === 0
             ? Effect.void
             : Effect.forEach(pending, (claim) => Deferred.await(claim.done), { discard: true }).pipe(
@@ -165,7 +173,9 @@ function create(db: Database.Interface["db"]) {
     )
 
   return {
-    work,
+    work: <A, E, R>(target: Target, effect: Effect.Effect<A, E, R>) => work(target, effect),
+    /** Register a native global Form under its exact Location. Only U35 reload fences drain/refuse this claim; ordinary Session/Location controls preserve the native global-Form escape hatch. Results/errors/interruption release the claim. No graph, Form or provider work starts here. */
+    globalForm: <A, E, R>(location: Location.Ref, effect: Effect.Effect<A, E, R>) => work({ location }, effect, true),
     /** Wait interruptibly for conflicting controls at the target's fresh placement to release. Grants no claim or bypass: callers must retry ordinary admission and handle another InProgress race. Completion owners must hand off their current resource gate before waiting, so a draining control never waits for its own release. */
     whenOpen: (target: Target) =>
       mutex
@@ -182,13 +192,16 @@ function create(db: Database.Interface["db"]) {
     /** Fence only this exact Location, resident sessions and inbound placement; another worktree of the same Project proceeds. Always restore on exit. */
     withLocation: <A, E, R>(location: Location.Ref, effect: Effect.Effect<A, E, R>) =>
       control({ location }, "location", effect),
-    /** Observe claims/control affecting a durable session/location without waiting, waking, or acquiring a lease. */
+    /** U35 exact-Location ownership, additionally ordering native global-Form registration before inspection/disposal. Other admission and synchronous restoration match withLocation; earlier U19/U20/U21 controls retain their global-Form behavior. */
+    withLocationReload: <A, E, R>(location: Location.Ref, effect: Effect.Effect<A, E, R>) =>
+      control({ location }, "location", effect, true),
+    /** Observe ordinary Session claims/control without waiting, waking, or acquiring a lease. Reload-only global-Form claims are excluded; U35 explicitly drains them and counts whole-Location Forms. */
     observe: (sessionID: Session.ID, location: Location.Ref) =>
       Effect.sync(() => {
         const target = { sessionID, locations: [key(location)] }
         return {
           control: [...fences].find((fence) => overlaps(fence, target))?.scope ?? ("none" as const),
-          claims: [...claims].filter((claim) => overlaps(claim, target)).length,
+          claims: [...claims].filter((claim) => !claim.globalForm && overlaps(claim, target)).length,
         }
       }),
   }

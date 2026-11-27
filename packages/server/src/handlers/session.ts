@@ -728,6 +728,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             .pipe(
               Effect.catchTags({
                 "Form.AlreadyExistsError": (error) => new ConflictError({ resource: error.id, message: error.message }),
+                "MkChadControls.InProgress": controlInProgress,
                 "Form.InvalidFormError": (error) =>
                   new InvalidRequestError({ message: error.message, field: "fields" }),
               }),

@@ -160,12 +160,12 @@ mapping also covers the customization subjects in preserved v1 history.
 - **CE child rendering — U11, U22 (pending):** routed child-session task
   cards in TUI/App and CE role labels (`254ed08da2`, `a14eac77ed`,
   `632078fd23`); use native-v2 CE and protect the separate v1 entrypoint.
-- **Session/project controls — U19–U21 source/focused; U22–U24, U35 pending:**
+- **Session/project controls — U19–U21/U35 source/focused; U22–U24 pending:**
   scoped admission, aggregate inspection and atomic selected-session directory
   control are implemented. U20 exposes the direct directory/inspection routes and
   replay-consistent registration intent described below. Selected context reload
-  now has the U21 quiescent native-owner boundary below. Guarded Location reload
-  and client presentation remain with their later owners.
+  now has the U21 quiescent native-owner boundary below. U35 implements guarded
+  exact-Location reload below; client presentation remains with its later owners.
   Preserve control semantics rather than recreate old runtime APIs.
 - **Control consumers — U20–U24, U35 and U14–U17, U22–U24 (pending):**
   remaining session control API, App selected controls, TUI reconciliation and
@@ -1734,7 +1734,9 @@ execution services nor durable state. Its returned operations are:
   Location key, including workspace identity. It conflicts with resident Session
   controls and inbound placement, rather than every worktree of a Project.
 - `observe(sessionID, location)`: read the matching control category and in-flight
-  claim count without acquiring ownership, waiting, or starting work.
+  ordinary Session claim count without acquiring ownership, waiting, or starting
+  work. Reload-only global-Form registration claims are excluded; U35 drains them
+  explicitly and checks whole-Location pending Forms.
 - `whenOpen(target)`: wait interruptibly for conflicting controls at fresh native
   placement to release. This grants no claim or bypass; callers retry ordinary
   admission and handle another `InProgress` race. The host-only Session facade
@@ -2683,3 +2685,320 @@ Final receipts report no timeout or remaining child handles. Canonical/snapshot
 equality and whitespace checks pass. Installed/compiled/managed-client qualification
 remains with its later owners; source and HTTP fixture success does not claim live
 adoption or authorize publication.
+
+## U35: guarded selected exact-Location reload
+
+U35 implements **R11/R15/R16, F4, AE10 and KTD3/KTD8**, against clean child
+`49f584bf2c5e2283b876dd90bddb546060076eb5` on `mkchad-v1-2`.
+`behavior_changed: true`. This is isolated source/native-owner/HTTP evidence;
+installed qualification and client presentation remain later work. The settled
+trusted-operator security disposition is unchanged: ordinary native optional shared
+authentication, request-selected context, permissions and validation apply. Identity
+is targeting, not a new principal, ACL or directory-confinement boundary.
+
+### Direct API and admission order
+
+`@opencode/core/mkchad-location-reload` exports `MkChadLocationReload.Service`
+and its process-global `node`. `reload(input: MkChadControls.ReloadLocationInput)`
+accepts `{ sessionID: Session.ID, expectedLocation: Location.Ref }`. Missing Sessions
+fail with native `Session.NotFoundError`; unexpected pre-disposal read defects
+propagate. Schema owns only browser-safe input/result definitions.
+
+The operation acquires the selected Session lease, derives its exact durable Location,
+compares the expected directory **and workspace identity**, then acquires compatible
+exact-Location ownership. It drains earlier short registration claims, rechecks
+durable placement, and inspects every resident Session through U19's aggregate
+reader. Active/retrying execution, unresolved durable execution claims, Jobs,
+queued/steered input, permissions/Forms and unknown observations refuse before
+disposal. Whole-target native permission/Form counts and Shell running/closing
+owner counts additionally cover interactions and processes not attributed to a
+resident Session. Eligibility does not load transcript or interaction bodies.
+Unsupported workspace observation retains U19's unknown/blocking disposition.
+Another worktree of the same Project remains usable, including active execution.
+
+`MkChadAdmission.withLocationReload(location, effect)` uses U19's ordering and
+restoration, additionally ordering native global-Form registration against U35.
+`globalForm(location, effect)` drains earlier registration into a visible blocker
+and refuses new global creation only during this reload. Ordinary U19/U20/U21
+Session/Location controls retain their prior global-Form escape hatch. Native HTTP
+global creation acquires that short claim before selecting a graph. Actual Core
+`Form.create` also claims global registration through cache insertion and Created
+publication, using its captured native Location and Database owner. This covers
+direct `Form.ask` and both MCP elicitation modes, whose installed SDK callbacks
+invoke the captured Form service outside HTTP routing. `Form.ask` waits for its
+answer **after** registration releases its claim. `Form.locationNode` wires those
+owners into native Instance graphs; standalone unlocated Form layers retain their
+native behavior. Session Form creation retains its earlier admission behavior.
+Core callers receive typed `MkChadControls.InProgress`; HTTP uses the existing 400
+`InvalidRequestError`/`control_in_progress` mapping. MCP maps only that refusal to
+an Error with `MkChad location control in progress`, preserving the SDK's existing
+request-error transport rather than returning a cancellation result or retrying.
+Reads/replies/cancellation remain
+available and normal routing/validation is preserved. Native moves and direct
+directory/context controls share the same ordering; no inbound placement commits
+or new work starts through the reload fence.
+
+### Actual native closure, readiness and bounded outcomes
+
+`LocationServiceMap.invalidateForControl(locations, ref)` is a separate narrow
+native lifecycle seam. Before detaching routing it installs a map-owned exact-ref
+acquisition gate and pins the actual ready RcMap entry. Native `get`, `contextEffect`
+and `contextEffectOption` wait interruptibly on that gate; ordinary reads, including
+`GET /api/location`, cannot start a replacement while old closure is unsettled or
+expose it before activation settles. Other refs retain ordinary acquisition behavior.
+The owning transition uses the native RcMap directly after successful old closure.
+
+The pin prevents the last departing borrower from becoming the first Scope closer
+during invalidation/shutdown. The transition awaits that entry's **actual first
+`Scope.close`**, preserving its failure, and releases the pin in guaranteed cleanup.
+A second `Scope.close` returns immediately even while the first one's finalizers
+are unfinished; it is never used as a join or proof of successful disposal. Only
+successful old Scope closure permits replacement acquisition, and native `Plugin.awaitActivation`
+must settle before completion. Native plugin setup failures remain inventory facts
+under native policy; this adds no stricter plugin-success criterion. Actual native
+disposal/bootstrap failure is reported rather than treated as readiness. No cached
+target bootstraps once; an already-acquiring target refuses as unavailable.
+
+Before disposal, this U35 transition irreversibly retires the pinned graph's
+captured Shell owner through `Shell.retireForControl()`. Native Shell preparation
+still holds no admission claim while awaiting `create.before` or the optional
+`before` callback. If that preparation resumes after successful replacement and
+admission restoration, the old owner returns the existing typed
+`MkChadControls.InProgress` (`scope: "location"`) **inside final `controls.work`
+registration, before spawn**, without creating a command, output file or process.
+There is no automatic retry; an explicit normal create through the fresh owner
+uses native behavior. Ordinary Scope finalization and native global reload do not
+set this U35 retirement state; ordinary preparation and cancellation are unchanged.
+
+The native **all-Location `LocationServiceMap.reload` / `POST /api/location/reload`**
+stays separately named, unguarded compatibility behavior. Its existing generator
+body and handler retain their invalidation/bootstrap and shutdown/continuation
+semantics. A narrow caller-context exemption bypasses only U35 acquisition gates;
+it is consumed before lookup so replacement graphs cannot inherit the exemption.
+Ordinary validation is unchanged. U35 adds no
+global-reload hardening, native conformance/security gate or durable operation ledger.
+
+One native service-owned fiber owns the transition and its admission fences. Caller
+interruption or response loss does not release them during native disposal/bootstrap.
+Observation has a **ten-second bound**, including U19's five-second admission-drain
+bound. If a native finalizer or bootstrap is still unsettled, the caller receives
+uncertainty; the owner continues the same transition and retains exact admission
+and the acquisition gate until terminality. This is not an automatic second mutation. An indefinitely
+unsettled native owner remains fenced and uncertain, never falsely restored/ready.
+Ordinary inspection shows that fence; it is not a causal operation receipt.
+
+`MkChadControls.ReloadLocationResult` distinguishes:
+
+- `refused`, reason `stale_context`, `blocked` or `control_in_progress`: before disposal.
+- `completed`: actual old-owner closure and replacement activation, after synchronous
+  uninterruptible admission restoration.
+- `recovery_failed`: actual terminal lifecycle failure, with admission restored and
+  no successful-replacement claim. Original failure Causes are logged.
+- `uncertain`: lifecycle/admission restoration cannot be confirmed within the bound.
+
+Persisted Session identity, history, placement, instruction baselines, unrelated
+Locations and the shared server are preserved. The control generates no prompt,
+model-visible tool call or provider request. Exact reads can reconcile current state
+after a lost response, but cannot establish causality; never automatically resend
+the mutation. A later explicit invocation is a new operation.
+
+### Transport and generated clients
+
+**POST `/api/location/reload-selected`**, payload `{ sessionID }`, returns
+`{ data: ReloadLocationResult }`. The existing request-selected Location ref supplies
+`expectedLocation` without booting it before eligibility. Query
+`location[directory]`, native directory header/default selection and authentication
+retain native behavior. Stale request-selected context refuses rather than substituting
+the Project's primary directory. Missing Session and malformed JSON retain native
+404/400 responses. `handlers/mkchad-location-reload.ts` forwards decoded input once
+and translates only the native missing-Session error.
+
+Generated Promise/Effect APIs expose
+`client.location.reloadSelected({ sessionID, location: { directory } })` and unwrap
+`data`. Standard generation produced the four changed outputs; none was hand-edited.
+Client runtime dependencies remain Schema/Protocol, with no Core/Server imports.
+
+### Evidence and remaining integration gates
+
+Receipts and complete output are under
+`/tmp/mkchad-v1/opencode-v2-port/u35/runs/<label>/`. Every executable check used the
+provided `u35/run.py`, authorized Bun 1.4.2, fresh HOME/all XDG/cache/tmp/service roots
+and explicit `OPENCODE_DB`, serially in the sole U19 snapshot. The full handback is
+`/tmp/mkchad-v1/opencode-v2-port/u35/result.md`.
+
+New tests use real Location graphs, native plugin activation/finalizers, database
+events, real gated execution and Shell processes, Deferred readiness and TestClock.
+They cover retained old borrowers, cold bootstrap, stale directory/workspace,
+resident active/retrying/pending work and unknown observations, whole-owner Forms
+and opaque Shell metadata, native disposer/bootstrap failure, acquiring/activation
+gates, caller interruption/deadline, admission restoration, both directions of
+context/move races, U20 markerless Project bindings, other-worktree execution and
+generated-client loss before dispatch/after completion with one dispatch/no retry.
+
+The initial `native-closure-red-01` fails the required actual-old-closure assertion
+after ordinary invalidation; the separate U35 seam fixes that gap. A subsequent
+`global-form-red-01` observes HTTP 200 creation during actual old-owner closure.
+An initial generic Form claim broke two existing U20 escape-hatch assertions;
+the U35-specific claim fixes that regression without changing those tests.
+Earlier native tests and the native global reload's invalidation/bootstrap logic
+remain unchanged.
+
+The table below records initial U35 verification. The bounded lifecycle follow-up
+after it supersedes the old acquisition/closure evidence and test totals.
+
+| Check | Observed result | Receipt label |
+|---|---|---|
+| Focused U35 Core, custom runner | **30 passed, zero failures**, 206 assertions | `core-focused-final-01` |
+| Affected Core, including unchanged U19/U20/U21 and native Location/config/execution/resource suites | **641 passed, 19 inherited skips, zero failures**, 27 files | `core-affected-final-01` |
+| Affected Server, including all eight new U35 HTTP/client cases and unchanged earlier controls/forms | **52 passed, zero failures**, 14 files | `server-affected-final-02` |
+| Unchanged Promise/Effect Client suites | **58 passed, zero failures**, two files | `client-affected-01` |
+| Core / Server package typechecks | **Passed** | `core-types-final-01`, `server-types-final-01` |
+| Schema / Protocol / Client package typechecks | **Passed** | `schema-types-01`, `protocol-types-01`, `client-types-01` |
+| Pinned changed-file oxlint / Prettier 3.6.2 | **Zero warnings/errors / passed** | `lint-changed-01`, `format-check-final-01` |
+
+The 19 skips are inherited native platform/tool/UID guards, not U35 proof; no new
+U35 test is skipped. The first affected Core argv included a nonexistent
+`session-inbox.test.ts` filter; it supplied no coverage and is absent from the final
+27-existing-file selection. Native prompt/inbox behavior is exercised by the
+unchanged `session-prompt.test.ts`. Existing configuration and supervisor reload
+tests ran unchanged; no new test of native global reload was introduced.
+
+#### Bounded lifecycle follow-up: findings #1 and #2
+
+`fix-lifecycle-read-red-02` issues the actual ordinary `GET /api/location` through
+the native router/middleware while an old graph finalizer is held. Before the fix,
+that read inserts a new RcMap entry before old closure (`expected false`, `received
+true`). `fix-lifecycle-read-green-01` passes with no entry/build, pending HTTP and
+direct context readers, interruptible HTTP waiting, then one replacement and HTTP
+200 after release. The native activation case additionally holds ordinary
+`contextEffect`/`contextEffectOption` readers despite a completed replacement build.
+
+`fix-lifecycle-borrower-red-01` releases the last actual reader during a held native
+shutdown listener. Both cases fail with old Scope `Closed` instead of `Open`: the
+reader started the first close. The pin fixes that ordering. Three cases then hold
+an actual graph finalizer and prove no replacement, confirmed completion or admission
+restoration before settlement. Successful first closure yields `completed`; failing
+first closure yields `recovery_failed` with no replacement, even though a later
+`Scope.close` succeeds. The deadline case returns `uncertain`, retains both gates
+and interrupts a waiting reader before eventual settlement/restoration.
+
+Final follow-up evidence, in the same isolated runner/snapshot:
+
+| Check | Observed result | Receipt label |
+|---|---|---|
+| Initial borrower pin proof | **3 passed, zero failures**, 60 assertions | `fix-lifecycle-borrower-green-01` |
+| Final affected Core, including U35 and unchanged native/control tests | **644 passed, 19 inherited skips, zero failures**, 4357 assertions, 27 files | `fix-lifecycle-core-affected-01` |
+| Final affected Server, including actual read route and unchanged global-Form escape/reply tests | **53 passed, zero failures**, 488 assertions, 14 files | `fix-lifecycle-server-affected-01` |
+| Final Core / Server package typechecks | **Passed** | `fix-lifecycle-core-types-final-01`, `fix-lifecycle-server-types-final-01` |
+| Four changed TS files, pinned oxlint / Prettier 3.6.2 | **Zero warnings/errors / passed** | `fix-lifecycle-lint-01`, `fix-lifecycle-format-check-01` |
+
+The follow-up changes only the native acquisition seam, U35 lifecycle seam, the two
+U35 test files and this documentation. The existing native tests are unchanged.
+Protocol/HttpApi/Schema/generated outputs are unchanged by this follow-up, so no
+new generation is required. Full exact commands, source/index preservation evidence
+and dispositions are in `/tmp/mkchad-v1/opencode-v2-port/u35/fix-lifecycle-result.md`.
+
+#### Bounded Form follow-up: findings #4 and #5
+
+Both findings were reproduced before their respective production edits, serially.
+`fix-forms-4-red-02` fails all four focused cases: native direct registration does
+not participate in the five-second drain, and late direct/schema-MCP/URL-MCP asks
+publish Created after the actual whole-Location count has computed zero. The MCP
+cases use a real stdio SDK peer and the installed `elicitation/create` callback;
+they do not wrap producers in an artificial admission claim.
+
+After the Core registration fix, holding native Created publication makes U35
+honor its existing five-second drain bound. Once publication is released, a reload
+refuses `blocked` while the unanswered Form stays pending and replyable, proving
+the answer wait does not retain the claim. Late asks instead refuse before Created;
+the real callback reports the existing request error, and the exact reload completes
+with no newly created/cancelled interaction. `fix-forms-4-green-02` passes all four.
+An intermediate run exposed an empty native error message; the bounded MCP refusal
+translation above fixes it without changing any other MCP failure policy.
+
+`fix-forms-5-red-01` holds actual earlier global registration in an already-ready
+graph while an eligible U20 directory change runs: the move is refused instead of
+completed. Excluding `claim.globalForm` from ordinary `observe().claims` fixes it.
+`fix-forms-5-green-01` completes the move before registration is released, observes
+zero ordinary claims, and then answers the surviving global Form. The unchanged
+U20 HTTP cases also still create/get/cancel global Forms through both an already-held
+Session fence and an already-held ordinary Location fence.
+
+| Check | Observed result | Receipt label |
+|---|---|---|
+| Focused U35/admission/native Form | **54 passed, zero failures**, 366 assertions, three files | `fix-forms-focused-01` |
+| Affected Core, including integrated lifecycle gates and unchanged U19/U20/U21, native Location/config/resource/MCP tests | **728 passed, 19 inherited skips, zero failures**, 4785 assertions, 29 files | `fix-forms-core-affected-01` |
+| Affected Server, including unchanged U20 global escape/reply/cancel and U35 HTTP/lifecycle cases | **53 passed, zero failures**, 488 assertions, 14 files | `fix-forms-server-affected-01` |
+| Core / Server package typechecks | **Passed** | `fix-forms-core-types-final-01`, `fix-forms-server-types-final-01` |
+
+Five new U35 cases and one stdio fixture were added; pre-existing tests remain
+unchanged. The integrated lifecycle pin/acquisition implementation and Server
+lifecycle tests are byte-preserved. No Protocol/HttpApi/event/Schema/generated
+contract changes are made by this follow-up, so no new generation is required.
+Full commands, intermediate dispositions, changed paths and preservation evidence
+are in `/tmp/mkchad-v1/opencode-v2-port/u35/fix-forms-result.md`.
+
+#### Bounded Shell follow-up: finding #3
+
+`fix-retired-shell-red-01` holds the actual old graph's `create.before` hook with
+Deferred, completes the exact reload and observes restored admission before
+releasing preparation. The delayed request then incorrectly spawns once, publishes
+Created and writes both output capture and command marker files. The hook is
+registered in the actual old entry Scope; disposing its registration does not
+cancel its already-awaited callback.
+
+`fix-retired-shell-green-03` passes after the U35-only retirement check. It observes
+typed Location refusal, zero spawner calls/events/files and empty old/new command
+lists. An explicit fresh-owner retry then executes once, exits zero, and supports
+normal get/output with the expected file contents; provider requests remain zero.
+
+| Check | Observed result | Receipt label |
+|---|---|---|
+| Focused U35/admission/native Form | **55 passed, zero failures**, 386 assertions | `fix-retired-shell-focused-01` |
+| Affected Core, including integrated lifecycle/Form/MCP and unchanged native regressions | **729 passed, 19 inherited skips, zero failures**, 4805 assertions, 29 files | `fix-retired-shell-core-affected-01` |
+| Existing Server reload/control/admission/Form suites | **34 passed, zero failures**, 294 assertions, four files | `fix-retired-shell-server-affected-01` |
+| Core / Server package typechecks | **Passed** | `fix-retired-shell-core-types-01`, `fix-retired-shell-server-types-01` |
+
+Only Shell, the U35 lifecycle seam, one added U35 test and this guide change in this
+follow-up. Existing lifecycle pin/acquisition and native Form/MCP ordering fixes
+are preserved, as are ordinary native preparation/cancellation and global reload.
+No public Protocol/HttpApi/event change requires generation. Exact attempts, paths
+and preservation evidence are in
+`/tmp/mkchad-v1/opencode-v2-port/u35/fix-retired-shell-result.md`.
+
+Standard `generate-01` succeeds. `check-generated-01` regenerates successfully but
+exits 1 at its historical snapshot-index comparison, which includes intended
+U19/U20/U21/U35 output differences. This worker result is not a passing literal
+candidate-index gate; completed coordinator gates are recorded below. No service
+was launched and no installed/live claim follows from source qualification.
+
+### Authoritative U35 integration verification
+
+The nine-lens review and independent validator confirmed five ordering defects.
+All five are fixed and verified: exact-ref readers wait for old closure/replacement
+activation; the control pins the native entry to own the first Scope close; delayed
+Shell preparation refuses through the old retired owner; native MCP/direct/HTTP
+global Forms share U35 registration ordering; and those reload-only claims remain
+outside ordinary Session activity. External cross-model review was unavailable;
+the local adversarial fallback completed. The supported native security stance and
+separately named unguarded all-Location reload remain unchanged.
+
+The coordinator ran the final integrated checks serially in the sole prepared
+snapshot, each with fresh startup roots and exact-owned teardown:
+
+| Check | Observed result | Receipt label |
+|---|---|---|
+| Affected Core and retained U19–U21 regression coverage | **1292 passed, 20 inherited skips, zero failures**, 59 files | `host-final-core-01` |
+| Server direct controls, lifecycle, Form and existing route coverage | **53 passed, zero failures**, 14 files | `host-final-server-01` |
+| Existing Promise/Effect Client suites | **58 passed, zero failures**, two files | `host-final-client-01` |
+| Literal `bun run check:generated` | **Passed**, generated bytes unchanged | `host-check-generated-01` |
+| Root `bun run check` | **Passed**, all **36** typecheck tasks successful; **1488** inherited lint advisories, zero errors | `host-root-check-01` |
+
+The generator check used an explicit private candidate index over the snapshot
+baseline containing only the four intended generated files. Regeneration matched
+those bytes without modifying the canonical or default snapshot index. Final
+canonical/snapshot equality includes the generated outputs and new native MCP
+stdio fixture. Existing tests remain unchanged. Final receipts report no timeout
+or remaining child handles, and whitespace checks pass. This is source/service/HTTP
+qualification; installed/compiled/UI/plugin/private-data/live acceptance remains
+with the later declared owners and does not follow from these checks.

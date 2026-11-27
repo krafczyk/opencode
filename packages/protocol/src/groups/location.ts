@@ -1,7 +1,9 @@
 import { Location } from "@opencode/schema/location"
+import { MkChadControls } from "@opencode/schema/mkchad-controls"
+import { Session } from "@opencode/schema/session"
 import { Context, Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
-import { ServiceUnavailableError } from "../errors.js"
+import { ServiceUnavailableError, SessionNotFoundError } from "../errors.js"
 
 export const LocationQuery = Schema.Struct({
   location: Schema.optional(
@@ -26,8 +28,8 @@ export const locationQueryOpenApi = OpenApi.annotations({
   },
 })
 
-// Middleware is applied per endpoint: reload acts on every loaded location and
-// must not boot the caller's location first.
+// Middleware is applied per endpoint: neither reload operation may boot the
+// caller's Location before its own target selection or policy checks.
 export const makeLocationGroup = <LocationId extends HttpApiMiddleware.AnyId, LocationService>(
   locationMiddleware: Context.Key<LocationId, LocationService>,
 ) =>
@@ -44,6 +46,23 @@ export const makeLocationGroup = <LocationId extends HttpApiMiddleware.AnyId, Lo
             identifier: "location.get",
             summary: "Get location",
             description: "Resolve the requested location or the server default location.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.post("location.reloadSelected", "/api/location/reload-selected", {
+        query: LocationQuery,
+        payload: Schema.Struct({ sessionID: Session.ID }),
+        success: Schema.Struct({ data: MkChadControls.ReloadLocationResult }),
+        error: SessionNotFoundError,
+      })
+        .annotateMerge(locationQueryOpenApi)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "location.reloadSelected",
+            summary: "Guarded selected Location reload",
+            description:
+              "Derive the selected Session's durable exact Location and refuse stale request-selected context or resident work before disposal. Close only that old native owner and await replacement activation; preserve history, placement, other Locations and the server. Confirmed outcomes follow admission restoration. Timeout or response loss is uncertain: never automatically retry. No prompt or provider request is created. Uses ordinary native authentication and trusted request context, not object authorization.",
           }),
         ),
     )

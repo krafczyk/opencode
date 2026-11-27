@@ -26,7 +26,7 @@ import { ShellResult } from "./shell/result.js"
 import { NativeResources } from "./session/native-resources.js"
 import { Database } from "./database/database.js"
 import { MkChadAdmission } from "./session/mkchad-admission.js"
-import type { MkChadControls } from "@opencode/schema/mkchad-controls"
+import { MkChadControls } from "@opencode/schema/mkchad-controls"
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Shell.NotFoundError", {
   id: Shell.ID,
@@ -68,9 +68,13 @@ type Active = {
  * ordinary background behavior or grant execution/permission authority.
  */
 export interface Interface {
+  /** U35-only irreversible retirement of this captured owner before exact-Location disposal. Delayed create preparation then fails InProgress at final admission before spawning; this starts/stops no process and changes no ordinary finalizer or native global-reload policy. */
+  readonly retireForControl?: () => Effect.Effect<void>
+  /** U35 read-only count of this Location's running/closing process owners, including opaque/omitted Session metadata and failed closure. Does not return output, stop a process or await settlement. Missing compatibility observation is unknown. */
+  readonly activeCountForControl?: () => Effect.Effect<number>
   /** MkChad-only stop/settlement for shells carrying this native Session ID. Calls optional synchronous onSelected once when resources are captured, before starting stops or awaiting closure, so the caller can record interruption even if settlement fails or times out. Uses captured native kill/output/process gates, including already-terminal commands still closing; leaves unrelated commands and retained output intact. Returns whether resources needed interruption/draining after successful closure. Closure failures propagate; caller owns fencing/deadline. */
   readonly quiesceForControl?: (sessionID: SessionSchema.ID, onSelected?: () => void) => Effect.Effect<boolean>
-  /** Spawn authorized caller input after native hooks and optional before callback; returns running Info or native spawn/callback failure. The actual Location and any recognized native metadata.sessionID participate in MkChad admission before hooks and again at spawn registration, returning InProgress for an active control. Metadata remains optional and opaque. Preparation/permission waits hold no claim. Under inherited attempt ownership, retain successful actual process-scope and auxiliary-fiber closure gates before returning; terminal Info alone is never settlement. No scratch cleanup occurs. */
+  /** Spawn authorized caller input after native hooks and optional before callback; returns running Info or native spawn/callback failure. The actual Location and any recognized native metadata.sessionID participate in MkChad admission before hooks and again at spawn registration, returning InProgress for an active control or a captured owner retired by U35. Retirement is checked inside final admission before spawning; no automatic retry occurs. Metadata remains optional and opaque. Preparation/permission waits hold no claim. Under inherited attempt ownership, retain successful actual process-scope and auxiliary-fiber closure gates before returning; terminal Info alone is never settlement. No scratch cleanup occurs. */
   readonly create: <E = never, R = never>(
     input: CreateInput,
     before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
@@ -148,6 +152,7 @@ const layer = () =>
         { sessionID: unknown; stop: Effect.Effect<void>; closed: Effect.Effect<void> }
       >()
       const exitOrder: Shell.ID[] = []
+      let retiredForControl = false
 
       const outputDir = path.join(global.data, DIRECTORY, location.project.id)
       const { mkdir, unlink } = yield* Effect.promise(() => import("fs/promises"))
@@ -332,6 +337,7 @@ const layer = () =>
           Effect.scoped(
             Effect.gen(function* () {
               const register = Effect.gen(function* () {
+                if (retiredForControl) return yield* new MkChadControls.InProgress({ scope: "location" })
                 const handle = yield* environment.spawner
                   .spawn(
                     ChildProcess.make(invocation.shell, args, {
@@ -515,6 +521,11 @@ const layer = () =>
       })
 
       return Service.of({
+        retireForControl: () =>
+          Effect.sync(() => {
+            retiredForControl = true
+          }),
+        activeCountForControl: () => Effect.sync(() => controlStops.size),
         create,
         list,
         get,

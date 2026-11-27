@@ -11,6 +11,8 @@ import type {
   ServerConnectOutput,
   LocationGetInput,
   LocationGetOutput,
+  LocationReloadSelectedInput,
+  LocationReloadSelectedOutput,
   LocationReloadOutput,
   AgentListInput,
   AgentListOutput,
@@ -340,11 +342,23 @@ const EndpointLocationGet = (raw: RawClient["server.location"]) => (input?: Loca
     raw["location.get"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointLocationReloadSelected = (raw: RawClient["server.location"]) => (input: LocationReloadSelectedInput) =>
+  preserveEffect<LocationReloadSelectedOutput>()(
+    raw["location.reloadSelected"]({
+      query: { location: input["location"] },
+      payload: { sessionID: input["sessionID"] },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointLocationReload = (raw: RawClient["server.location"]) => () =>
   preserveEffect<LocationReloadOutput>()(raw["location.reload"]({}).pipe(Effect.mapError(mapClientError)))
 
 const adaptGroupLocation = (raw: RawClient["server.location"]) => ({
   get: EndpointLocationGet(raw),
+  reloadSelected: EndpointLocationReloadSelected(raw),
   reload: EndpointLocationReload(raw),
 })
 

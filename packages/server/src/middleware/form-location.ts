@@ -1,6 +1,8 @@
 import { Instance } from "@opencode/core/instance/service"
 import { LocationServiceMap } from "@opencode/core/location-services"
 import { Session } from "@opencode/core/session"
+import { Database } from "@opencode/core/database/database"
+import { MkChadAdmission } from "@opencode/core/session/mkchad-admission"
 import { LocationNotFoundError, InvalidRequestError, SessionNotFoundError } from "@opencode/protocol/errors"
 import { Effect, Layer, Schema } from "effect"
 import { HttpRouter, HttpServerRequest } from "effect/http"
@@ -10,8 +12,9 @@ import { controlInProgress } from "../handlers/mkchad-admission-error"
 
 /**
  * Select the native Form owner. Session form creation claims fresh placement through
- * registration and maps active MkChad fences to HTTP 400; reads/settlement and the
- * global sentinel retain native routing.
+ * registration and maps active MkChad fences to HTTP 400. Global creation claims
+ * only against U35 reload fences before graph selection, preserving its escape
+ * hatch for other controls. Reads/settlement retain native routing.
  */
 export class FormLocationMiddleware extends HttpApiMiddleware.Service<
   FormLocationMiddleware,
@@ -27,6 +30,7 @@ export const formLocationLayer = Layer.effect(
     const sessions = yield* Session.Service
     const instances = yield* Instance.Service
     const locations = yield* LocationServiceMap.Service
+    const admission = MkChadAdmission.make((yield* Database.Service).db)
 
     return FormLocationMiddleware.of((effect) =>
       Effect.gen(function* () {
@@ -36,7 +40,12 @@ export const formLocationLayer = Layer.effect(
           // the session row lookup because some MCP elicitations cannot currently be attributed to
           // a real session. Keep this undocumented and remove once elicitations carry session ownership.
           const request = yield* HttpServerRequest.HttpServerRequest
-          return yield* effect.pipe(Effect.provide(locations.get(requestRef(request))), locationErrors)
+          const ref = requestRef(request)
+          const located = effect.pipe(Effect.provide(locations.get(ref)), locationErrors)
+          if (request.method !== "POST" || route.params.formID !== undefined) return yield* located
+          return yield* admission
+            .globalForm(ref, located)
+            .pipe(Effect.catchTag("MkChadControls.InProgress", controlInProgress))
         }
 
         const located = Effect.gen(function* () {

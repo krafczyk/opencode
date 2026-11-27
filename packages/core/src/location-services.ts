@@ -9,6 +9,12 @@ export { LocationServiceMap } from "./location-service-map.js"
 
 export type LocationServices = Instance.Services
 
+/**
+ * Build the native canonical Location cache with supplied node replacements.
+ * Graphs retain their native lifetime, build failures and shutdown behavior.
+ * Ordinary acquisitions wait interruptibly while a U35 exact-ref transition owns
+ * closure/readiness; separately named native global reload remains unguarded.
+ */
 export function buildLocationServiceMap(
   replacements: LayerNode.Replacements = [],
 ): Layer.Layer<LocationServiceMap.Service> {
@@ -57,9 +63,15 @@ export function buildLocationServiceMap(
       )
       const map = {
         ...inner,
-        get: (ref: Location.Ref) => inner.get(LocationServiceMap.canonical(ref)),
-        contextEffect: (ref: Location.Ref) => inner.contextEffect(LocationServiceMap.canonical(ref)),
-        contextEffectOption: (ref: Location.Ref) => inner.contextEffectOption(LocationServiceMap.canonical(ref)),
+        get: (ref: Location.Ref) => Layer.effectContext(map.contextEffect(ref)),
+        contextEffect: (ref: Location.Ref) =>
+          LocationServiceMap.withControlAcquisition(inner, ref, inner.contextEffect(LocationServiceMap.canonical(ref))),
+        contextEffectOption: (ref: Location.Ref) =>
+          LocationServiceMap.withControlAcquisition(
+            inner,
+            ref,
+            inner.contextEffectOption(LocationServiceMap.canonical(ref)),
+          ),
         invalidate: (ref: Location.Ref) =>
           Effect.suspend(() => {
             const key = LocationServiceMap.canonical(ref)

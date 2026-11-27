@@ -151,6 +151,7 @@ export function layer(ref: Location.Ref, options: Options = {}): Layer.Layer<Ser
   // defaults), then instance bindings (which win over everything).
   const replacements: LayerNode.Replacements = [
     ...(options.discovery === false ? vanillaReplacements : []),
+    Form.node.replace(Form.locationNode),
     ...(options.replacements ?? []),
     Location.node.replace(Location.boundNode(ref)),
     InstancePlugins.node.replace(InstancePlugins.bound(options.plugins ?? [])),

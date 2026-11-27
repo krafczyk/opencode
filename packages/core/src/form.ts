@@ -4,6 +4,10 @@ import { Form } from "@opencode/schema/form"
 import { Cache, Context, Deferred, Duration, Effect, Exit, Layer, Option, Schema } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "./bus.js"
+import { Database } from "./database/database.js"
+import { Location } from "./location.js"
+import { MkChadAdmission } from "./session/mkchad-admission.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 
 const RETENTION = Duration.minutes(10)
 
@@ -83,11 +87,17 @@ export interface ListInput {
 }
 
 export interface Interface {
-  /** Count pending forms for one Session without returning fields or answers; read-only. */
-  readonly pendingCount: (sessionID: NonNullable<Form.Info["sessionID"]>) => Effect.Effect<number>
+  /** Count pending forms for one Session, or the whole Location when omitted, without returning fields or answers; read-only. */
+  readonly pendingCount: (sessionID?: NonNullable<Form.Info["sessionID"]>) => Effect.Effect<number>
   readonly close: Effect.Effect<void>
-  readonly create: (input: CreateInput) => Effect.Effect<Info, AlreadyExistsError | InvalidFormError>
-  readonly ask: (input: CreateInput) => Effect.Effect<TerminalState, AlreadyExistsError | InvalidFormError>
+  /** Register/publish a Form. Location-owned global registration alone claims against U35 and may refuse InProgress before insertion; existing duplicate/field errors propagate. */
+  readonly create: (
+    input: CreateInput,
+  ) => Effect.Effect<Info, AlreadyExistsError | InvalidFormError | MkChadControls.InProgress>
+  /** Register as create, then wait outside the registration claim for answer/cancellation. Interruption retains native cancellation behavior; create failures propagate. */
+  readonly ask: (
+    input: CreateInput,
+  ) => Effect.Effect<TerminalState, AlreadyExistsError | InvalidFormError | MkChadControls.InProgress>
   readonly get: (id: ID) => Effect.Effect<Info, NotFoundError>
   readonly list: (input?: ListInput) => Effect.Effect<ReadonlyArray<Info>>
   readonly state: (id: ID) => Effect.Effect<State, NotFoundError>
@@ -107,6 +117,9 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
+    const location = Option.getOrUndefined(yield* Effect.serviceOption(Location.Service))
+    const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
+    const admission = database && location ? MkChadAdmission.make(database.db) : undefined
     let closed = false
     const forms = yield* Cache.makeWith<ID, Entry>(
       () => Effect.die(new Error("Form cache must be used via set/getSuccess, never get")),
@@ -123,8 +136,8 @@ export const layer = Layer.effect(
       ),
     )
 
-    const create = Effect.fn("Form.create")((input: CreateInput) =>
-      Effect.uninterruptible(
+    const create = Effect.fn("Form.create")((input: CreateInput) => {
+      const registration = Effect.uninterruptible(
         Effect.gen(function* () {
           const id = input.id ?? ID.create()
           const existing = yield* Cache.getSuccess(forms, id)
@@ -148,8 +161,11 @@ export const layer = Layer.effect(
           if (closed) yield* cancel(id).pipe(Effect.orDie)
           return form
         }),
-      ),
-    )
+      )
+      return input.sessionID === "global" && admission && location
+        ? admission.globalForm(location, registration)
+        : registration
+    })
 
     const ask = Effect.fn("Form.ask")((input: CreateInput) =>
       Effect.uninterruptibleMask((restore) =>
@@ -241,8 +257,10 @@ export const layer = Layer.effect(
         Cache.values(forms).pipe(
           Effect.map(
             (entries) =>
-              [...entries].filter((entry) => entry.form.sessionID === sessionID && entry.state.status === "pending")
-                .length,
+              [...entries].filter(
+                (entry) =>
+                  (sessionID === undefined || entry.form.sessionID === sessionID) && entry.state.status === "pending",
+              ).length,
           ),
         ),
     })
@@ -250,6 +268,13 @@ export const layer = Layer.effect(
 )
 
 export const node = makeLocationNode({ service: Service, layer, deps: [Bus.node] })
+
+/** Native Instance Form owner: capture its actual Location and shared Database for U35-only global registration. Standalone unlocated layer/node consumers retain native behavior. */
+export const locationNode = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [Bus.node, Location.node, Database.node],
+})
 
 export function validateAnswer(form: ReadonlyArray<Form.Field>, answer: Answer) {
   const fields = new Map(form.map((field) => [field.key, field] as const))
