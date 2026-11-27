@@ -14,6 +14,7 @@ import {
   batch,
   createEffect,
   createMemo,
+  createRenderEffect,
   createSignal,
   For,
   on,
@@ -46,6 +47,7 @@ const cache = new Map<
     toolOpen: Record<string, boolean | undefined>
     patchGroupKeys: Map<string, string>
     presentationKey?: string
+    mkchadPosition?: number
   }
 >()
 
@@ -56,6 +58,8 @@ type Projection = Pick<
 
 type Input = {
   active?: Accessor<boolean>
+  /** Preserve native offset only across an explicit selected-Session directory repair. */
+  preservePosition?: Accessor<boolean>
   sessionKey: Accessor<string>
   presentationKey?: Accessor<string>
   projection: Projection
@@ -90,6 +94,10 @@ type ViewProps = {
   renderRow: (row: Accessor<TimelineRow.TimelineRow>, onSizeChange?: () => void) => JSX.Element
 }
 
+/** Create the native virtualized transcript and its bounded measurement cache.
+ * Explicit selected-directory repair may retain one native offset across view replacement;
+ * ordinary construction, input/key handling, anchoring and disposal keep native behavior.
+ */
 export function createTimelineVirtualizer(input: Input) {
   const language = useLanguage()
   const active = () => input.active?.() !== false
@@ -188,6 +196,15 @@ export function createTimelineVirtualizer(input: Input) {
   let maxScroll = 0
   let virtualContent: HTMLDivElement | undefined
   let scrollTop = 0
+  let mkchadPosition = cached?.mkchadPosition
+  createRenderEffect(
+    on(
+      () => input.preservePosition?.(),
+      (preserve) => {
+        if (preserve) mkchadPosition = listRoot()?.scrollTop ?? mkchadPosition
+      },
+    ),
+  )
   let reportOffset: ((offset: number, scrolling: boolean) => void) | undefined
   let reportRect: ((rect: { width: number; height: number }) => void) | undefined
   let batchingColdSizes = false
@@ -238,7 +255,7 @@ export function createTimelineVirtualizer(input: Input) {
         settleColdBottom()
       })
     },
-    initialOffset: () => (input.pinned() ? Number.MAX_SAFE_INTEGER : 0),
+    initialOffset: () => cached?.mkchadPosition ?? (input.pinned() ? Number.MAX_SAFE_INTEGER : 0),
     initialMeasurementsCache: initialMeasurements,
     estimateSize: () => fallbackItemSize,
     // A newly observed element gets a real ResizeObserver box before paint. Reuse
@@ -922,6 +939,7 @@ export function createTimelineVirtualizer(input: Input) {
   onCleanup(() => {
     cache.delete(ownerSessionKey)
     cache.set(ownerSessionKey, {
+      ...(input.preservePosition?.() ? { mkchadPosition } : {}),
       measurements: virtualizer.takeSnapshot(),
       toolOpen: { ...toolOpen },
       patchGroupKeys,

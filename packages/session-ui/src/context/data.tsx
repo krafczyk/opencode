@@ -8,7 +8,8 @@ import type {
 import { createSimpleContext } from "@opencode/ui/context"
 import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
 
-export type SessionSummary = Pick<SessionInfo, "id" | "parentID" | "title" | "time">
+/** Native child display data; optional outcome preserves legacy/story callers. Never a settlement receipt. */
+export type SessionSummary = Pick<SessionInfo, "id" | "parentID" | "title" | "time" | "outcome">
 
 type ProviderCatalog = {
   all: Map<string, { models: Record<string, { name: string }> }>

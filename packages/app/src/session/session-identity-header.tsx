@@ -27,6 +27,7 @@ import { sessionHref } from "@/shell/routes/session"
 import { showToast } from "@/shell/notifications/toast"
 import { sessionTitle } from "./title"
 import { SessionWorkingIndicator } from "./header/session-working-indicator"
+import { MkchadControlsMenu } from "./mkchad-controls-menu"
 import "./session-identity-header.css"
 
 export function SessionTitleHeader(props: ParentProps) {
@@ -306,6 +307,7 @@ export function useOpenSessionRoute() {
   }
 }
 
+/** Render selected Session identity and native status controls while its timeline resolves. */
 export function SessionIdentityHeader(props: ParentProps<{ sessionID: string; session?: SessionInfo }>) {
   const server = useServer()
   const tabs = useTabs()
@@ -414,6 +416,7 @@ export function SessionIdentityHeader(props: ParentProps<{ sessionID: string; se
               <Show when={!parentID()}>{props.children}</Show>
             </div>
           </div>
+          <MkchadControlsMenu sessionID={props.sessionID} />
         </div>
       </SessionTitleHeader>
     </Show>

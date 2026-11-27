@@ -541,6 +541,26 @@ export interface UI {
   readonly slot: (claim: SlotClaim) => () => void
 }
 
+/** Read-only host repair for direct control adapters. Capture before dispatch; no mutation receipt is inferred. */
+export interface MkchadReconciliation {
+  /** Capture the selected Session and API lifetime, or return undefined outside a selected Session. */
+  captureSession():
+    | {
+        readonly sessionID: string
+        /** Generated client captured from the native connection owner. Use it for inspection and one direct mutation dispatch. */
+        readonly client: OpenCodeClient
+        /** Recheck immediately before dispatch and feedback after asynchronous inspection/dialogs. */
+        current(): boolean
+        /** Force exact native Client hydration and directory routing. Failure preserves history; stale targets do not route or toast. */
+        reconcile(): Promise<
+          | { readonly type: "completed"; readonly session: SessionInfo }
+          | { readonly type: "stale" }
+          | { readonly type: "failed"; readonly cause: unknown }
+        >
+      }
+    | undefined
+}
+
 export interface Context {
   readonly options: Readonly<Record<string, any>>
   readonly location: LocationRef | undefined
@@ -548,6 +568,8 @@ export interface Context {
   readonly renderer: CliRenderer
   readonly client: OpenCodeClient
   readonly data: Data
+  /** Optional for older/stock hosts. Direct adapters require this method before offering MkChad reconciliation. */
+  readonly mkchad?: MkchadReconciliation
   readonly attention: Attention
   readonly theme: ResolvedTheme
   readonly themeMode: "dark" | "light"

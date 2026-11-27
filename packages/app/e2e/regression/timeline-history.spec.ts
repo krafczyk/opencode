@@ -17,6 +17,40 @@ import { expectSessionTitle } from "../utils/waits"
 test.use({ serviceWorkers: "block" })
 
 test.describe("timeline history", () => {
+  test("MkChad re-sync retains older pages and the reader's visible rows", async ({ page }) => {
+    const requests: { before?: string; phase: "start" | "end" }[] = []
+    await openStressTarget(page, { onMessages: (request) => requests.push(request) })
+    const scroller = timelineScroller(page)
+    await scroller.hover()
+    await page.mouse.wheel(0, -100_000)
+    await expect.poll(() => requests.some((request) => request.before && request.phase === "end")).toBe(true)
+    await expect.poll(() => visibleTimeline(page).then((state) => state.covered)).toBe(true)
+    const before = await visibleTimeline(page)
+    const positions = () =>
+      scroller.evaluate((element, ids) => {
+        const top = element.getBoundingClientRect().top
+        return ids.map((id) => {
+          const part = element.querySelector<HTMLElement>(`[data-timeline-part-id="${id}"]`)
+          return part ? Math.round(part.getBoundingClientRect().top - top) : undefined
+        })
+      }, before.visibleParts)
+    const beforePositions = await positions()
+    const initialReads = requests.filter((request) => !request.before && request.phase === "end").length
+    await page.getByRole("button", { name: "Server status and session controls", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Re-sync session", exact: true }).click()
+    await expect(page.getByText("Session re-synced", { exact: true })).toBeVisible()
+    expect(requests.filter((request) => !request.before && request.phase === "end")).toHaveLength(initialReads + 1)
+    await expect
+      .poll(() =>
+        visibleTimeline(page).then((state) => ({
+          parts: state.visibleParts,
+          messages: state.visibleMessages,
+        })),
+      )
+      .toEqual({ parts: before.visibleParts, messages: before.visibleMessages })
+    await expect.poll(positions).toEqual(beforePositions)
+  })
+
   test("keeps visible rows fixed while an older page prepends", async ({ page }) => {
     const older = Promise.withResolvers<void>()
     const requests: { before?: string; phase: "start" | "end" }[] = []

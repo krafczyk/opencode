@@ -33,10 +33,10 @@ const taskDescription = (message: SessionMessageInfo, sessionID: string): string
   if (message.type !== "assistant") return
 
   const tool = message.content.findLast((item) => {
-    if (item.type !== "tool" || (item.name !== "task" && item.name !== "subagent")) return false
+    if (item.type !== "tool" || (item.name !== "task" && item.name !== "subagent" && item.name !== "ce_task"))
+      return false
 
-    const metadata =
-      item.state.status === "running" || item.state.status === "completed" ? item.state.metadata : undefined
+    const metadata = "metadata" in item.state ? item.state.metadata : undefined
 
     return metadata?.sessionId === sessionID || metadata?.sessionID === sessionID
   })

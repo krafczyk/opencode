@@ -917,7 +917,10 @@ function toolGroupType(
     !hasContextGroup &&
     (content.state.status !== "completed" ||
       ("metadata" in content.state && content.state.metadata?.status === "running")) &&
-    (content.name === "shell" || content.name === "execute" || content.name === "subagent")
+    (content.name === "shell" ||
+      content.name === "execute" ||
+      content.name === "subagent" ||
+      content.name === "ce_task")
   )
     return undefined
 

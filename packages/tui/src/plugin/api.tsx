@@ -32,6 +32,7 @@ import { useSessionTabs } from "../context/session-tabs"
 import { useOptionalPanel } from "../context/panel"
 import { useLocal } from "../context/local"
 import { abbreviateHome } from "../util/path-format"
+import { createMkchadReconciliation } from "../mkchad-reconcile"
 
 export type Dispose = () => Promise<void>
 
@@ -59,10 +60,11 @@ export type Registry = {
   active(): boolean
 }
 
-// The host services a plugin context adapts. Collected once by the provider
-// (hooks must run during component setup) and shared by every activation.
+/** Collect native host services during provider setup, including selected-Session
+ * reconciliation over the shared Client. Activations share these owners, never separate caches.
+ */
 export function usePluginHost() {
-  return {
+  const host = {
     owner: getOwner(),
     renderer: useRenderer(),
     client: useClient(),
@@ -83,11 +85,21 @@ export function usePluginHost() {
     panel: useOptionalPanel(),
     local: useLocal(),
   }
+  return {
+    ...host,
+    mkchad: createMkchadReconciliation({
+      api: () => host.client.api,
+      data: host.data,
+      selected: () => (host.route.data.type === "session" ? host.route.data.sessionID : undefined),
+      route: (location) => host.location.set(location),
+    }),
+  }
 }
 
-// Build the API surface handed to one plugin activation: host services
-// adapted to the plugin contract, with everything registered through it
-// unwinding via `owned` when the activation is disposed.
+/** Adapt host services to one plugin activation. Registered resources unwind through
+ * owned disposers. MkChad capture/current/repair expires with activation and supplies
+ * no arbitrary store writes, mutation retry or operation receipt.
+ */
 export function createPluginContext(input: {
   host: ReturnType<typeof usePluginHost>
   id: string
@@ -158,6 +170,12 @@ export function createPluginContext(input: {
     renderer: host.renderer,
     client: host.client.api,
     data: host.data,
+    mkchad: {
+      captureSession() {
+        if (!cleanups) return
+        return host.mkchad.captureSession(() => !!cleanups)
+      },
+    },
     attention: host.attention,
     get theme() {
       return host.themes.currentTokens()

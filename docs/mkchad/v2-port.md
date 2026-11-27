@@ -157,20 +157,21 @@ mapping also covers the customization subjects in preserved v1 history.
   CE consumer integration remains U11–U12. See the current U8 contract below.
 - **Prompt input — U8, U11, U28:** U8 supplies native-v2 reference/attachment
   host seams (`6e17419cc5`); CE consumers and migration remain U11/U28.
-- **CE child rendering — U11, U22 (pending):** routed child-session task
+- **CE child rendering — U11; U22 source/native fixtures:** routed child-session task
   cards in TUI/App and CE role labels (`254ed08da2`, `a14eac77ed`,
-  `632078fd23`); use native-v2 CE and protect the separate v1 entrypoint.
-- **Session/project controls — U19–U21/U35 source/focused; U22–U24 pending:**
+  `632078fd23`); U22 consumes the native-v2 CE display projection described below.
+- **Session/project controls — U19–U22/U35 source/focused; U23–U24 pending:**
   scoped admission, aggregate inspection and atomic selected-session directory
   control are implemented. U20 exposes the direct directory/inspection routes and
   replay-consistent registration intent described below. Selected context reload
   now has the U21 quiescent native-owner boundary below. U35 implements guarded
-  exact-Location reload below; client presentation remains with its later owners.
+  exact-Location reload below. U22 implements web presentation and shared Client/TUI
+  reconciliation; standalone TUI actions and MkChad adoption remain with U23/U24.
   Preserve control semantics rather than recreate old runtime APIs.
-- **Control consumers — U20–U24, U35 and U14–U17, U22–U24 (pending):**
-  remaining session control API, App selected controls, TUI reconciliation and
-  hardened control lifecycle; the latter group owns exact synchronization/recovery.
-- **App recovery — U14–U17, U22–U24 (pending):** confirmed resync
+- **Control consumers — U20–U22/U35 source/fixtures; U23–U24 pending:**
+  direct App controls and host-owned TUI reconciliation share the native Client.
+  U23/U24 own the remaining standalone control adapter and MkChad integration.
+- **App recovery — U14–U17/U22 source/fixtures; U23–U24 pending:** confirmed resync
   completion, status reconciliation and stale-state recovery (`5256999e0d`,
   `8fe3978c9e`, `8fa31614fa`). Installed evidence must verify recovery, not
   just imports.
@@ -3002,3 +3003,195 @@ stdio fixture. Existing tests remain unchanged. Final receipts report no timeout
 or remaining child handles, and whitespace checks pass. This is source/service/HTTP
 qualification; installed/compiled/UI/plugin/private-data/live acceptance remains
 with the later declared owners and does not follow from these checks.
+
+## U22: shared exact repair, direct controls and CE child presentation
+
+U22 implements the Client/App/TUI source boundary for R11–R16/F4 and the CE child
+presentation portion of F2. It adds no Core/Server/Protocol mutation contract,
+authentication, authorization, directory policy or credential transport. All
+mutations use the existing generated APIs and their closed typed outcomes.
+
+### Shared Client repair
+
+`data.session.reconcile(sessionID: string, options?: { after?: object }): Promise<SessionInfo>` belongs to the
+existing native Client store. It waits for ordinary metadata/family/message fills
+and an already-running older-page load, then performs one trailing exact metadata
+and latest-message/activity reads. Concurrent equivalent repairs share the same Promise.
+An ordinary predecessor cannot replace an already-loaded transcript after repair
+has taken ownership. Successful repair retains older pages/cursors, optimistic
+admissions and concurrent native events; unaffected fetched fields remain fresh.
+All reads must succeed before publication. Read failure preserves the existing
+timeline, and API replacement/disposal rejects publication. It performs no prompt,
+tool, provider request, mutation retry or stream/service replacement.
+
+The returned Session is the live-merged record published to the store, including
+placement changes observed during the reads. Transcript repair uses overlap IDs
+and native list order, retaining loaded prefixes and their older-page cursors even
+when creation timestamps coincide or disagree with durable order. Observed revert
+and cancellation removals suppress stale fetched rows without deleting subsequent
+native or optimistic admissions. Assistant tool parts merge by native call ID;
+text/reasoning use native part positions, so live progress preserves its fields
+without discarding a fetched sibling completion. A family fill still registers
+children while exact repair protects loaded parent metadata; family requests made
+during repair wait for it and then fill descendants. Terminal/viewed invalidation
+and sync demands after read dispatch coalesce into one trailing exact observational
+refresh, preserving loaded history through that refresh as well.
+
+The optional local `after` token identifies a confirmed control response. A repair
+for that token cannot join a forced read started before that response; it queues a
+trailing exact read. Calls queued before that trailing read begins coalesce. The
+token is never serialized and is not an operation receipt or mutation authority.
+Web controls and the TUI reconciliation handle supply a fresh token after control
+completion so an overlapping observational re-sync cannot mask the changed state.
+
+The native App status menu exposes **Re-sync session**, inspection, selected
+context reload, directory change and guarded selected-Location reload. The pinned
+v2 header had no retained v1 server-status popover, so U22 supplies a native Menu
+in that header/status area and the narrow-screen native controls row. Dialogs load
+lazily and use native focus, theme, store and feedback components. Control lifetime
+belongs to the Session route above directory-scoped view replacement. Inspection
+supplies durable placement, counts, activity, pending categories and directory
+choices; neither editor cwd nor Project primary substitutes for the selected
+Session's directory. Directory mutation sends that inspected `expectedSource`.
+Location reload sends that inspected exact `location.directory`.
+
+Feedback distinguishes no-op, refusal before mutation, precommit/reset failure,
+confirmed completion, recovery failure, uncertainty/response loss, and confirmed
+server mutation followed by failed local repair. No-op plus failed repair has its
+own truthful feedback. Lost responses are never resent or converted into success
+by later reads. Re-sync/inspection are explicit observational recovery actions.
+Server/route/selection replacement suppresses stale feedback and routing.
+Each control dialog has an explicit native dialog ID. Dismissal/disposal ends its
+local inspection/state updates and closure, while an already-dispatched action
+still settles through the route-owned control/feedback owner. A late completion
+cannot close a successor dialog or replace its draft.
+
+Directory repair hydrates the exact ID outside filtered lists and lets native
+Location providers follow its durable placement. History/drafts remain in their
+native owners. Only this explicit control carries native follow intent and one
+native virtualizer offset through directory-scoped view replacement; ordinary
+timeline, keymap, Form and navigation semantics remain unchanged. The status menu
+returns focus without scrolling the underlying transcript.
+
+### Narrow TUI adapter API
+
+`Plugin.Context.mkchad` is optional on older/stock hosts. U23 must require it before
+offering these operations. `captureSession()` returns undefined outside a selected
+Session, otherwise `{ sessionID, client, current, reconcile }`:
+
+- `client` is the generated client captured from the native connection owner.
+- `current()` checks the captured Session/API/activation lifetime. Check it before
+  dispatch after an asynchronous inspection/dialog and before feedback.
+- `reconcile()` forces the shared Client repair, refreshes native Location data,
+  and follows the exact selected Session's durable directory. It returns
+  `{type: "completed", session}`, `{type: "stale"}`, or `{type: "failed", cause}`.
+  A stale result changes no successor routing; failure preserves the transcript.
+  Activation liveness is checked inside the host at asynchronous continuations,
+  including before Location hydration/routing and completion/failure reporting.
+  If durable placement changes during Location hydration, reconciliation returns
+  stale without routing the obsolete directory; native selected-Session effects
+  continue following the shared record.
+
+This is read reconciliation, not an operation receipt or an arbitrary cache-write
+API. Capture before one direct mutation dispatch; report confirmed mutation plus
+failed repair separately, and never retry a mutation after loss. The standalone
+U23 plugin and MkChad U24 host are independently owned later units.
+
+### CE labels and native child cards
+
+`mkchadChild` is a display-only shared projection. It reads actual U8 native
+`sessionID/status` and U11 `role/instance` preparing/settling/result metadata.
+Requested labels are the missing-metadata fallback; an omitted instance uses the
+native tool-call ID, matching U11's default. Legacy `sessionId` records
+remain navigable and are marked migrated. It never guesses a child from output or
+titles. Web and TUI render `ce_task` through native child cards/navigation and
+native grouping/detail policy. Running, failed, cancelled and completed display
+states can use the loaded child's native outcome/activity. Visible completion,
+migration, role labels and navigation confer no serving or cleanup authority.
+Actual serving and retirement remain with U8/U11/U12's correlated native owners.
+
+### Evidence boundary
+
+The complete U22 handback is
+`/tmp/mkchad-v1/opencode-v2-port/u22/result.md`; immutable command receipts and full
+logs are under its `runs/<label>/`. Execution uses the sole U19 source/dependency
+snapshot and U22's clean HOME/XDG/cache/tmp/service/DB wrapper with authorized Bun
+1.4.2. Chromium is task-local. Production-build browser fixtures and production
+OpenTUI fixtures exercise the changed controls/cards and navigation, without a
+paid provider or live state. The existing production timeline benchmark has a
+before/after comparison; no new performance gate is added.
+
+The bounded Client review-fix handback is
+`/tmp/mkchad-v1/opencode-v2-port/u22/fix-client-result.md`. Its native-store/generated-client
+regressions cover page ordering, concurrent placement, trailing terminal/viewed
+reads, family composition, post-revert admissions and independent assistant parts.
+This follow-up has Client source/test/type evidence only; it does not add browser
+or installed qualification to the earlier U22 evidence.
+
+The bounded UI review-fix handback is
+`/tmp/mkchad-v1/opencode-v2-port/u22/fix-ui-result.md`. It records native generated-Client
+move/hydration tests, actual plugin-context activation cleanup, and the existing
+production-build browser keeper's event-before-directory-response and late-dialog
+completion schedules. Its source/fixture evidence is not installed qualification.
+
+New feature copy follows the owning packages' English-source-only workflow and
+existing runtime fallback. No non-English translation or native-speaker review is
+claimed, and no locale/parity assertion is weakened. Generated server contracts
+are unchanged; consumer checks, rather than hand-edited generated output, cover
+the direct calls. These are source/native-fixture/browser results, not compiled
+installed-package, real external CE-serving, live-adoption or release qualification.
+The coordinator owns final root checks, installed integration and commits.
+
+### U22 authoritative source closeout
+
+Nine read-only review lenses and one independent eight-finding validation batch
+identified introduced repair/lifetime defects. The bounded Client and UI follow-ups
+fixed all eight with proof-first regressions; original failing attempts, review
+findings and correction receipts remain in the task evidence. The cross-model pass
+could not attest this host's serving family, so the adversarial lens ran locally;
+no cross-model corroboration is claimed. No security disposition was added.
+
+The coordinator reran the affected checks serially on matching canonical/snapshot
+bytes. Labels below resolve to `u22/runs/<label>/command.json` and `output.log`:
+
+| Gate | Final result | Label |
+| --- | --- | --- |
+| Shared Client repair/data/inbox/connection/pagination and generated consumers | **163 passed, zero failures**, 12 files | `host-client` |
+| TUI repair, real activation cleanup, child cards/navigation, native plugin/session/editor consumers | **109 passed, zero failures**, 12 files | `host-tui` |
+| App controls/timeline/resolution/language/native locale | **50 passed, zero failures**, 7 files | `host-app` |
+| Native Session UI suite | **249 passed, zero failures** | `host-session-ui` |
+| Native Plugin suite | **9 passed, zero failures** | `host-plugin` |
+| Native UI locale suite | **19 passed, zero failures** | `host-ui-locale` |
+| Native App browser-condition suite | **168 passed, zero failures**, 38 files | `host-app-browser-native` |
+| Production-build Chromium: desktop/narrow direct controls, event-before-response directory move/history/draft/viewport/CE navigation, late dialog completion, exact re-sync and native prepend anchoring | **5 passed**, one worker, retries zero | `host-browser` |
+| Repository `bun run check` | **36/36 typecheck tasks passed; lint zero errors** | `host-root-check` |
+
+The root lint reports **1589 advisory warnings**, versus the recorded pre-U22
+1488; the successful check is not a warning-free claim. No unrelated warning
+cleanup or stricter validation was introduced. No public Protocol/Server contract
+changed, so generated output was not changed or regenerated.
+
+The separate App `bun run typecheck:e2e` remains **failed with four native
+diagnostics**: `e2e/performance/terminals/probe.ts:61`,
+`e2e/performance/timeline/session-timeline-stream-probe.ts:148` and
+`e2e/regression/timeline-stream.spec.ts:1822,1825`. `host-e2e-baseline` restored
+pre-U22 source bytes within the sole disposable snapshot, reproduced the same
+four diagnostics, then restored and checked the U22 candidate bytes. Its zero exit
+means successful classification; the underlying native typecheck still exited 2.
+The final UI correction's `fix-ui-e2e-types-final` reports those same four errors
+and none in changed files. The MkChad-only boundary leaves those unchanged-native
+fixes outside this changeset; the failing gate has not been weakened or relabelled.
+
+Desktop and 390×844 dialog screenshots from `host-browser` were inspected. The
+existing production timeline benchmark comparison remains the one recorded in
+`result.md`: first-correct 541.2→549.8 ms, stable 616.1→647.9 ms, no wrong-destination
+samples. This is one before/after observation, not a statistical no-regression
+claim; the bounded review fixes did not change the timeline hot path.
+
+Final source equality, all run outcomes (including expected reds), review
+dispositions and remaining limits are recorded in
+`/tmp/mkchad-v1/opencode-v2-port/u22/host-final-audit.json`. Final authoritative
+receipts report no supervisor timeout or remaining child handles. These results
+qualify U22 at the source/native-fixture/browser boundary only; U23/U24 consumers,
+installed/compiled packaging, real external serving and live adoption retain
+their declared later gates.

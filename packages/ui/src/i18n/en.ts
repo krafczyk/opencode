@@ -205,6 +205,11 @@ const source = {
   "ui.tool.questions.numbered": "Questions {{number}}",
   "ui.tool.agent": "{{type}} Agent",
   "ui.tool.agent.default": "Agent",
+  "ui.tool.ce.running": "Running",
+  "ui.tool.ce.failed": "Failed",
+  "ui.tool.ce.cancelled": "Cancelled",
+  "ui.tool.ce.completed": "Completed",
+  "ui.tool.ce.migrated": "Migrated",
   "ui.tool.agent.delegating": "Delegating agent…",
   "ui.tool.skill": "Skill",
 

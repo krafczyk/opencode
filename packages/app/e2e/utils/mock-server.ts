@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test"
 import type { OpenCodeEvent, SessionMessageInfo } from "@opencode/client/promise"
 import { Permission } from "@opencode/schema/permission"
 import { Worktree } from "@opencode/schema/worktree"
+import { MkChadControls } from "@opencode/schema/mkchad-controls"
 import { Duration, Effect, Layer, Option, Predicate, Schema } from "effect"
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
@@ -83,6 +84,15 @@ export interface MockServerConfig {
   onMessage?: (input: { sessionID: string; messageID: string }) => void
   onRevertStage?: (input: { sessionID: string; messageID: string }) => void
   onSession?: (sessionID: string) => void
+  /** Direct MkChad fixture actions. Hooks return the same closed data payload as the generated API. */
+  mkchad?: (input: {
+    action: "inspect" | "directory" | "context" | "location"
+    sessionID: string
+    directory: string
+    body?: unknown
+  }) => unknown | Promise<unknown>
+  /** Hold a directory response after its native move event is delivered, to exercise event-before-response ordering. */
+  beforeDirectoryResponse?: () => Promise<void>
   events?: () => OpenCodeEvent[]
   eventRetry?: number
   // Idle event streams send a comment every 15 s like the real server. Set false only to test the client's stall watchdog.
@@ -308,7 +318,7 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
 
   // Server-side events the mock publishes itself; delivery failures other than a missing document fail the test.
   const emit = (events: OpenCodeEvent[]) =>
-    void push(events).catch((cause: unknown) => {
+    push(events).catch((cause: unknown) => {
       if (page.isClosed() || retryableDelivery(cause)) return
       throw cause
     })
@@ -490,7 +500,10 @@ export async function mockServers(page: Page, servers: Record<string, Omit<MockS
 }
 
 // `emit` publishes the events a real server sends after a mutation (without a page, nothing is published).
-export function createMockServerHandler(config: MockServerConfig, emit: (events: OpenCodeEvent[]) => void = () => {}) {
+export function createMockServerHandler(
+  config: MockServerConfig,
+  emit: (events: OpenCodeEvent[]) => void | Promise<void> = () => {},
+) {
   const pty = createPty(config)
 
   const web = HttpRouter.toWebHandler(
@@ -500,6 +513,7 @@ export function createMockServerHandler(config: MockServerConfig, emit: (events:
           cursors: new Map<string, string>(),
           nextCursor: 0,
           sessionCreates: 0,
+          sessionMoves: 0,
           pty,
           emit,
           mcp: new Map<string, MockMcpStatus>(),
@@ -683,8 +697,9 @@ function mockHandlers(
     cursors: Map<string, string>
     nextCursor: number
     sessionCreates: number
+    sessionMoves: number
     pty: ReturnType<typeof createPty>
-    emit: (events: OpenCodeEvent[]) => void
+    emit: (events: OpenCodeEvent[]) => void | Promise<void>
     // MCP status overrides by `<directory>\n<server>`, and OAuth attempt creation times by attempt ID.
     mcp: Map<string, MockMcpStatus>
     attempts: Map<string, number>
@@ -1183,6 +1198,71 @@ function mockHandlers(
               ? Effect.succeed({ data: currentSession(session, config.directory) })
               : Effect.fail(new MockNotFound({ message: "Session not found" }))
           }),
+        mkchadInspect: (ctx) =>
+          config.mkchad
+            ? Effect.promise(async () => ({
+                data: await config.mkchad!({
+                  action: "inspect",
+                  sessionID: ctx.params.sessionID,
+                  directory: requestDirectory(config, ctx.request),
+                }),
+              }))
+            : unsupported("inspect Session", "mkchad"),
+        mkchadDirectory: (ctx) =>
+          config.mkchad
+            ? Effect.promise(async () => {
+                const data = Schema.decodeUnknownSync(MkChadControls.ChangeDirectoryResult)(
+                  await config.mkchad!({
+                    action: "directory",
+                    sessionID: ctx.params.sessionID,
+                    directory: requestDirectory(config, ctx.request),
+                    body: ctx.payload,
+                  }),
+                )
+                if (data.type === "completed") {
+                  const session = config.sessions.find((item) => item.id === ctx.params.sessionID)!
+                  Object.assign(session, data.session)
+                  const seq = ++state.sessionMoves
+                  await state.emit([
+                    {
+                      id: `evt_mock_move_${session.id}_${seq}`,
+                      type: "session.moved",
+                      created: Date.now(),
+                      durable: { aggregateID: data.session.id, seq, version: 1 },
+                      data: {
+                        sessionID: data.session.id,
+                        projectID: data.session.projectID,
+                        location: data.session.location,
+                        subpath: data.session.subpath,
+                      },
+                    },
+                  ])
+                }
+                await config.beforeDirectoryResponse?.()
+                return { data }
+              })
+            : unsupported("change Session directory", "mkchad"),
+        mkchadContext: (ctx) =>
+          config.mkchad
+            ? Effect.promise(async () => ({
+                data: await config.mkchad!({
+                  action: "context",
+                  sessionID: ctx.params.sessionID,
+                  directory: requestDirectory(config, ctx.request),
+                  body: ctx.payload,
+                }),
+              }))
+            : unsupported("reload Session context", "mkchad"),
+        mkchadLocation: (ctx) =>
+          config.mkchad
+            ? Effect.promise(async () => ({
+                data: await config.mkchad!({
+                  action: "location",
+                  sessionID: ctx.payload.sessionID,
+                  directory: requestDirectory(config, ctx.request),
+                }),
+              }))
+            : unsupported("reload selected Location", "mkchad"),
         sessionRemove: () => noContent,
         sessionShell: () => noContent,
         sessionForm: (ctx) =>

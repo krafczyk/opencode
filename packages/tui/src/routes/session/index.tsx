@@ -132,6 +132,7 @@ import { MkchadEditor } from "@opencode/schema/mkchad-editor"
 import { Schema } from "effect"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { rowsAfter, rowsBefore, rowWeight } from "./mount-budget"
+import { mkchadChild } from "@opencode/client/solid"
 export { InlineToolRow } from "./message-parts"
 export { toolDisplay } from "./message-parts"
 
@@ -152,6 +153,8 @@ const TRANSCRIPT_BACKFILL_CHUNK = 60
  * replacement; commands/navigation remain native, editing requires a live composer.
  * Cleanup permanently revokes its captured UI target without cancelling admitted
  * execution. Bridge failures surface fixed guidance and never replay mutations.
+ * Direct directory repair follows durable placement; CE children reuse native
+ * card navigation with role/instance labels that confer no settlement authority.
  */
 export function Session(props: {
   scrollRef?: (scroll: ScrollBoxRenderable | undefined) => void
@@ -288,6 +291,15 @@ export function Session(props: {
     })
   })
   const editor = useEditorContext()
+  // A direct directory repair can change placement without reconnecting the stream.
+  createEffect(
+    on(
+      () => session()?.location.directory,
+      (directory, previous) => {
+        if (previous && directory && directory !== previous) editor.reconnect(directory)
+      },
+    ),
+  )
   const [rowsSynced, setRowsSynced] = createSignal(false)
   const rows = createSessionRows(
     () => route.sessionID,
@@ -3228,7 +3240,20 @@ function Subagent(props: ToolProps) {
   const description = createMemo(() => stringValue(props.input.description))
   const continuation = createMemo(() => Boolean(stringValue(props.input.sessionID)))
   const model = createMemo(() => subagentModelLabel(stringValue(props.input.model), data.location.model.list()))
+  const ce = createMemo(() =>
+    props.tool === "ce_task"
+      ? mkchadChild({
+          metadata: props.metadata,
+          input: props.input,
+          status: props.part.state.status,
+          toolCallID: props.part.id,
+          outcome: sessionID() ? data.session.get(sessionID()!)?.outcome : undefined,
+          running: !!sessionID() && data.session.status(sessionID()!) === "running",
+        })
+      : undefined,
+  )
   const isRunning = createMemo(() => {
+    if (ce()) return ce()?.status === "running"
     const id = sessionID()
     return props.part.state.status === "running" || Boolean(id && data.session.status(id) === "running")
   })
@@ -3246,12 +3271,16 @@ function Subagent(props: ToolProps) {
         if (id) navigate({ type: "session", sessionID: id })
       }}
       status={
-        isBackgroundSubagent(props.metadata, props.part.state.status) ? (
+        ce() ? (
+          <StatusBadge>{`${ce()?.status ?? "running"}${ce()?.migrated ? " · migrated" : ""}`}</StatusBadge>
+        ) : isBackgroundSubagent(props.metadata, props.part.state.status) ? (
           <StatusBadge>Background</StatusBadge>
         ) : undefined
       }
     >
-      {`${continuation() ? "Continue subagent" : `${Locale.titlecase(stringValue(props.input.agent) ?? stringValue(props.input.subagent_type) ?? "General")} Subagent`} — ${description() ?? "Subagent"}${model() ? ` · ${model()}` : ""}`}
+      {ce()
+        ? `${[ce()?.role, ce()?.instance].filter(Boolean).join(" · ") || "CE task"} — ${description() ?? sessionID() ?? "CE task"}`
+        : `${continuation() ? "Continue subagent" : `${Locale.titlecase(stringValue(props.input.agent) ?? stringValue(props.input.subagent_type) ?? "General")} Subagent`} — ${description() ?? "Subagent"}${model() ? ` · ${model()}` : ""}`}
     </InlineTool>
   )
 }

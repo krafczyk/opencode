@@ -27,6 +27,8 @@ import { useCommand } from "@/shell/commands/command"
 import { SessionAncestorTrail, SessionProjectMenu, SessionTitleHeader } from "../session-identity-header"
 import { SessionHeaderSpacer } from "@/session/header/session-header"
 import { SessionRunningMenu } from "@/session/header/session-running-menu"
+import { MkchadControlsMenu } from "../mkchad-controls-menu"
+import { useMkchadControls } from "../mkchad-controls-context"
 
 type BlockingTask = { type: "shell" | "subagent"; partID: string; id?: string; label?: string }
 
@@ -124,6 +126,7 @@ function MessageTimelineView(
 ) {
   const language = useLanguage()
   const server = useServer()
+  const controls = useMkchadControls()
   const data = server.ctx.data
   const sdk = useWorkspaceLocation()
   const sessionID = props.data.sessionID
@@ -167,6 +170,7 @@ function MessageTimelineView(
 
   const virtualized = createTimelineVirtualizer({
     active: () => props.active !== false,
+    preservePosition: () => controls?.retaining() === sessionID(),
     sessionKey: () => `${server.key}/${props.data.sessionID()}`,
     presentationKey: () => JSON.stringify(props.data.timelineDetail()),
     projection,
@@ -577,6 +581,7 @@ function MessageTimelineView(
               <Show when={sessionID()} keyed>
                 {(_id) => (
                   <div class="shrink-0 flex items-center gap-2">
+                    <MkchadControlsMenu sessionID={_id} active={props.active} />
                     {props.search}
                     <ExtensionSlot
                       at="session.header"

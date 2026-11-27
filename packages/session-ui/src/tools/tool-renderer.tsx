@@ -1,4 +1,5 @@
 // Current Session tool presentation grouped by visual family.
+import { mkchadChild } from "@opencode/client/solid"
 import {
   Component,
   batch,
@@ -373,6 +374,14 @@ export function getToolInfo(
         title: webSearchProviderLabel(metadata?.provider, i18n),
         subtitle: typeof input.query === "string" ? input.query : undefined,
       }
+    case "ce_task": {
+      const child = mkchadChild({ input: input ?? {}, metadata: metadata ?? {} })
+      return {
+        icon: "task",
+        title: [child.role, child.instance].filter(Boolean).join(" · ") || i18n.t("ui.tool.agent.default"),
+        subtitle: typeof input.description === "string" ? input.description : undefined,
+      }
+    }
     case "subagent": {
       const raw = input.agent
       const type = typeof raw === "string" && raw ? raw[0].toUpperCase() + raw.slice(1) : undefined
@@ -572,8 +581,11 @@ export function CurrentContextToolGroup(props: {
                 ? i18n.t("ui.tool.skill")
                 : part.name === "subagent"
                   ? i18n.t("ui.tool.agent.default")
-                  : getToolInfo(part.name, undefined, part.name === "websearch" ? currentToolMetadata(part) : undefined)
-                      .title,
+                  : getToolInfo(
+                      part.name,
+                      part.name === "ce_task" ? currentToolInput(part) : undefined,
+                      part.name === "websearch" || part.name === "ce_task" ? currentToolMetadata(part) : undefined,
+                    ).title,
           ]
         }),
       ),
@@ -1425,6 +1437,7 @@ function ToolFileAccordion(props: {
   )
 }
 
+/** Render a native tool or its error card. CE role/instance and child links are display metadata, never serving or settlement receipts. */
 export function ToolDisplay(
   props: ToolProps & {
     id: string
@@ -1438,8 +1451,8 @@ export function ToolDisplay(
   const hideQuestion = () => props.tool === "question" && (props.status === "streaming" || props.status === "running")
 
   const taskId = createMemo(() => {
-    if (props.tool !== "subagent") return undefined
-    const value = props.metadata.sessionID
+    if (props.tool !== "subagent" && props.tool !== "ce_task") return undefined
+    const value = props.metadata.sessionID ?? (props.tool === "ce_task" ? props.metadata.sessionId : undefined)
 
     if (typeof value === "string" && value) return value
 
@@ -1449,7 +1462,7 @@ export function ToolDisplay(
   const taskHref = createMemo(() => sessionLink(taskId(), data.sessionHref))
 
   const taskSubtitle = createMemo(() => {
-    if (props.tool !== "subagent") return undefined
+    if (props.tool !== "subagent" && props.tool !== "ce_task") return undefined
     const value = props.input.description
 
     if (typeof value === "string" && value) return value
@@ -1483,7 +1496,18 @@ export function ToolDisplay(
                 <ToolErrorCard
                   tool={props.tool}
                   error={error()}
-                  title={props.tool === "websearch" ? webSearchProviderLabel(props.metadata.provider, i18n) : undefined}
+                  title={
+                    props.tool === "ce_task"
+                      ? [
+                          props.metadata.role ?? props.input.role,
+                          props.metadata.instance ?? props.input.instance ?? props.id,
+                        ]
+                          .filter((value): value is string => typeof value === "string")
+                          .join(" · ") || i18n.t("ui.tool.agent.default")
+                      : props.tool === "websearch"
+                        ? webSearchProviderLabel(props.metadata.provider, i18n)
+                        : undefined
+                  }
                   defaultOpen={props.defaultOpen}
                   open={props.open}
                   onOpenChange={props.onOpenChange}
@@ -1843,146 +1867,173 @@ ToolRegistry.register({
   },
 })
 
-ToolRegistry.register({
-  name: "subagent",
-  render(props) {
-    const data = useData()
-    const i18n = useI18n()
-    const delegating = () => props.status === "streaming"
+/** Native child card, also used for CE's display-only U8/U11 metadata projection. */
+function SubagentTool(props: ToolProps & { id?: string }) {
+  const data = useData()
+  const i18n = useI18n()
+  const delegating = () => props.status === "streaming"
 
-    const childSessionId = createMemo(() => {
-      const value = props.metadata.sessionID
+  const childSessionId = createMemo(() => {
+    const value = props.metadata.sessionID ?? (props.tool === "ce_task" ? props.metadata.sessionId : undefined)
 
-      if (typeof value === "string" && value) return value
+    if (typeof value === "string" && value) return value
 
-      return taskSession(props.input, data.sessionID, data.store.session)
-    })
+    if (props.tool !== "ce_task") return taskSession(props.input, data.sessionID, data.store.session)
+  })
 
-    const agent = createMemo(() => taskAgent(props.input.agent, data.store.agent))
-    const title = createMemo(() => agent().name ?? i18n.t("ui.tool.agent.default"))
-    const tone = createMemo(() => agent().color)
-    const v2Tone = createMemo(() => agent().v2Color)
+  const ce = createMemo(() =>
+    props.tool === "ce_task"
+      ? mkchadChild({
+          metadata: props.metadata,
+          input: props.input,
+          status: props.status,
+          toolCallID: props.id,
+          outcome: data.store.session.find((session) => session.id === childSessionId())?.outcome,
+          running: !!childSessionId() && data.store.session_status[childSessionId()!]?.type === "busy",
+        })
+      : undefined,
+  )
 
-    const background = createMemo(() => {
-      return props.metadata.background === true || (props.status === "completed" && props.metadata.status === "running")
-    })
+  const agent = createMemo(() => taskAgent(props.input.agent, data.store.agent))
+  const title = createMemo(() =>
+    ce()
+      ? [ce()?.role, ce()?.instance].filter(Boolean).join(" · ") || i18n.t("ui.tool.agent.default")
+      : (agent().name ?? i18n.t("ui.tool.agent.default")),
+  )
+  const tone = createMemo(() => agent().color)
+  const v2Tone = createMemo(() => agent().v2Color)
 
-    const subtitle = createMemo(() => {
-      const value =
-        typeof props.input.description === "string" && props.input.description
-          ? props.input.description
-          : childSessionId()
+  const background = createMemo(() => {
+    return props.metadata.background === true || (props.status === "completed" && props.metadata.status === "running")
+  })
 
-      if (!value) return value
+  const subtitle = createMemo(() => {
+    const value =
+      typeof props.input.description === "string" && props.input.description
+        ? props.input.description
+        : childSessionId()
 
-      if (background()) return `${value} (background)`
+    if (!value) return value
 
-      return value
-    })
+    if (background()) return `${value} (background)`
 
-    const running = createMemo(() => {
-      if (props.status === "streaming" || props.status === "running") return true
-      const id = childSessionId()
+    return value
+  })
 
-      if (!id) return false
+  const running = createMemo(() => {
+    if (ce()) return ce()?.status === "running"
+    if (props.status === "streaming" || props.status === "running") return true
+    const id = childSessionId()
 
-      return (data.store.session_status[id]?.type ?? "idle") !== "idle"
-    })
+    if (!id) return false
 
-    const href = createMemo(() => sessionLink(childSessionId(), data.sessionHref))
-    const clickable = createMemo(() => !!(childSessionId() && (data.navigateToSession || href())))
+    return (data.store.session_status[id]?.type ?? "idle") !== "idle"
+  })
 
-    const open = () => {
-      const id = childSessionId()
+  const href = createMemo(() => sessionLink(childSessionId(), data.sessionHref))
+  const clickable = createMemo(() => !!(childSessionId() && (data.navigateToSession || href())))
 
-      if (!id) return
-      data.navigateToSession?.(id)
-    }
+  const open = () => {
+    const id = childSessionId()
 
-    const navigate = (event: MouseEvent) => {
-      if (!data.navigateToSession) return
+    if (!id) return
+    data.navigateToSession?.(id)
+  }
 
-      if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-      event.preventDefault()
-      open()
-    }
+  const navigate = (event: MouseEvent) => {
+    if (!data.navigateToSession) return
 
-    const navigateKey = (event: KeyboardEvent) => {
-      if (!clickable() || href()) return
+    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    event.preventDefault()
+    open()
+  }
 
-      if (event.key !== "Enter" && event.key !== " ") return
-      event.preventDefault()
-      open()
-    }
+  const navigateKey = (event: KeyboardEvent) => {
+    if (!clickable() || href()) return
 
-    const trigger = () => (
-      <div
-        data-component="task-tool-card"
-        style={{
-          "--task-agent-color": v2Tone(),
-          "--task-agent-color-fallback": tone(),
-        }}
-      >
-        <div data-component="task-tool-surface">
-          <div data-slot="basic-tool-tool-info-structured">
-            <div data-slot="basic-tool-tool-info-main">
-              <Show
-                when={running()}
-                fallback={
-                  <span data-component="task-tool-icon">
-                    <Icon name="subagent" size="normal" />
-                  </span>
-                }
-              >
-                <span data-component="task-tool-spinner" style={{ color: tone() ?? "var(--icon-interactive-base)" }}>
-                  <SessionProgressIndicatorV2
-                    style={{ color: v2Tone() ?? "light-dark(var(--v2-text-text-base), #ffffff)" }}
-                  />
+    if (event.key !== "Enter" && event.key !== " ") return
+    event.preventDefault()
+    open()
+  }
+
+  const trigger = () => (
+    <div
+      data-component="task-tool-card"
+      style={{
+        "--task-agent-color": v2Tone(),
+        "--task-agent-color-fallback": tone(),
+      }}
+    >
+      <div data-component="task-tool-surface">
+        <div data-slot="basic-tool-tool-info-structured">
+          <div data-slot="basic-tool-tool-info-main">
+            <Show
+              when={running()}
+              fallback={
+                <span data-component="task-tool-icon">
+                  <Icon name="subagent" size="normal" />
                 </span>
-              </Show>
-              <span data-component="task-tool-title">{title()}</span>
-              <Show when={subtitle()}>
-                <span data-slot="basic-tool-tool-subtitle">{subtitle()}</span>
-              </Show>
-            </div>
-            <Show when={clickable()}>
-              <div data-component="task-tool-action">
-                <Icon name="chevron-right" size="normal" />
-              </div>
+              }
+            >
+              <span data-component="task-tool-spinner" style={{ color: tone() ?? "var(--icon-interactive-base)" }}>
+                <SessionProgressIndicatorV2
+                  style={{ color: v2Tone() ?? "light-dark(var(--v2-text-text-base), #ffffff)" }}
+                />
+              </span>
+            </Show>
+            <span data-component="task-tool-title">{title()}</span>
+            <Show when={subtitle()}>
+              <span data-slot="basic-tool-tool-subtitle">{subtitle()}</span>
+            </Show>
+            <Show when={ce()}>
+              {(child) => (
+                <span data-slot="basic-tool-tool-subtitle">
+                  {i18n.t(`ui.tool.ce.${child().status}`)}
+                  <Show when={child().migrated}> · {i18n.t("ui.tool.ce.migrated")}</Show>
+                </span>
+              )}
             </Show>
           </div>
+          <Show when={clickable()}>
+            <div data-component="task-tool-action">
+              <Icon name="chevron-right" size="normal" />
+            </div>
+          </Show>
         </div>
       </div>
-    )
+    </div>
+  )
 
-    return (
-      <Show
-        when={delegating()}
-        fallback={
-          <BasicTool
-            icon="task"
-            status={props.status}
-            trigger={trigger()}
-            hideDetails
-            triggerAsLink
-            triggerHref={href()}
-            clickable={clickable()}
-            onTriggerClick={navigate}
-            onTriggerKeyDown={navigateKey}
-          />
-        }
+  return (
+    <Show
+      when={delegating()}
+      fallback={
+        <BasicTool
+          icon="task"
+          status={props.status}
+          trigger={trigger()}
+          hideDetails
+          triggerAsLink
+          triggerHref={href()}
+          clickable={clickable()}
+          onTriggerClick={navigate}
+          onTriggerKeyDown={navigateKey}
+        />
+      }
+    >
+      <div
+        data-component="task-tool-delegating"
+        class="flex h-9 w-fit max-w-full items-center gap-2 rounded-[8px] bg-v2-background-bg-layer-02 p-2.5 text-[13px] font-[530] leading-text-compact tracking-[-0.04px]"
       >
-        <div
-          data-component="task-tool-delegating"
-          class="flex h-9 w-fit max-w-full items-center gap-2 rounded-[8px] bg-v2-background-bg-layer-02 p-2.5 text-[13px] font-[530] leading-text-compact tracking-[-0.04px]"
-        >
-          <Icon name="subagent" size="normal" class="shrink-0 text-v2-icon-icon-faint" />
-          <TextShimmer text={i18n.t("ui.tool.agent.delegating")} class="min-w-0 truncate" />
-        </div>
-      </Show>
-    )
-  },
-})
+        <Icon name="subagent" size="normal" class="shrink-0 text-v2-icon-icon-faint" />
+        <TextShimmer text={i18n.t("ui.tool.agent.delegating")} class="min-w-0 truncate" />
+      </div>
+    </Show>
+  )
+}
+
+ToolRegistry.register({ name: "subagent", render: SubagentTool })
+ToolRegistry.register({ name: "ce_task", render: SubagentTool })
 
 function ConsoleOutput(props: { copy: string; children: JSX.Element; variant?: "shell" }) {
   const i18n = useI18n()

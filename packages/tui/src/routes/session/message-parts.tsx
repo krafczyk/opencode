@@ -36,6 +36,7 @@ const toolDisplays = new Set([
 
 export function toolDisplay(tool: string) {
   const normalized = canonicalToolName(tool)
+  if (normalized === "ce_task") return "subagent"
   return toolDisplays.has(normalized) ? normalized : "generic"
 }
 

@@ -1,17 +1,23 @@
 import type { SessionMessageUser } from "@opencode/client/promise"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { useLocation } from "@solidjs/router"
-import { createEffect, on, onCleanup } from "solid-js"
+import { createEffect, createRenderEffect, on, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLayout } from "@/shell/state/layout"
 import type { SessionModel } from "../model"
 import { useSessionHashScroll } from "../use-session-hash-scroll"
 import { createTimelineModel } from "./model"
+import { useMkchadControls } from "../mkchad-controls-context"
 
+/** Own native follow/navigation state for the selected Session. A route-owned direct
+ * directory control transfers existing follow intent across its Location change;
+ * ordinary navigation retains native pin/reset behavior. Returns native view/action callbacks.
+ */
 export function createSessionTimelineInteraction(session: SessionModel) {
   const layout = useLayout()
   const location = useLocation<{ reveal?: string }>()
   const timeline = createTimelineModel({ session })
+  const controls = useMkchadControls()
 
   const [state, setState] = createStore<{
     messageID: string | undefined
@@ -40,6 +46,15 @@ export function createSessionTimelineInteraction(session: SessionModel) {
       dock: undefined,
     },
   })
+  let retainedPinned = true
+  createRenderEffect(
+    on(
+      () => controls?.retaining(),
+      (id) => {
+        if (id && id === session.identity.params.id) retainedPinned = state.follow.pinned
+      },
+    ),
+  )
 
   // The single source of truth for "follow the newest content". The virtualizer pins and unpins
   // it from scroll geometry; everything else only expresses explicit intent.
@@ -273,10 +288,22 @@ export function createSessionTimelineInteraction(session: SessionModel) {
       { defer: true },
     ),
   )
+  // Only an explicit MkChad directory control carries follow intent across placement.
+  createRenderEffect(
+    on(
+      session.identity.sessionKey,
+      (key) => {
+        if (controls?.retaining() !== session.identity.params.id) return
+        setState("follow", { sessionKey: key, pinned: retainedPinned })
+      },
+      { defer: true },
+    ),
+  )
   createEffect(
     on(
       session.identity.sessionKey,
       () => {
+        if (controls?.retaining() === session.identity.params.id) return
         pin()
         setState("messageID", undefined)
         setState("pendingMessage", undefined)

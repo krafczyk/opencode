@@ -285,6 +285,36 @@ const Group = HttpApiGroup.make("mock")
   .add(HttpApiEndpoint.post("sessionCreate", "/api/session", { payload: JsonPayload, success: Json }))
   .add(HttpApiEndpoint.get("sessionActive", "/api/session/active", { success: Json }))
   .add(
+    HttpApiEndpoint.get("mkchadInspect", "/api/session/:sessionID/inspect", {
+      params: SessionParams,
+      success: Json,
+      error: Unsupported,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("mkchadDirectory", "/api/session/:sessionID/directory", {
+      params: SessionParams,
+      payload: JsonPayload,
+      success: Json,
+      error: Unsupported,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("mkchadContext", "/api/session/:sessionID/context/reload", {
+      params: SessionParams,
+      payload: JsonPayload,
+      success: Json,
+      error: Unsupported,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("mkchadLocation", "/api/location/reload-selected", {
+      payload: Schema.Struct({ sessionID: Schema.String }),
+      success: Json,
+      error: Unsupported,
+    }),
+  )
+  .add(
     HttpApiEndpoint.get("sessionGet", "/api/session/:sessionID", {
       params: SessionParams,
       success: Json,

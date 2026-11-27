@@ -47,7 +47,7 @@ import {
   isPermissionNotFoundError,
   type SessionPromptInput,
 } from "../promise"
-import { createStore, produce, reconcile } from "solid-js/store"
+import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import type { SessionInbox } from "@opencode/schema/session-inbox"
 import { batch, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 
@@ -149,6 +149,67 @@ function formRequestOptions(sessionID: string, ref?: LocationRef) {
   }
 }
 
+// A direct repair observes live mutations only after its reads start. Unchanged fields
+// come from HTTP; changed fields come from the native store. Assistant parts merge separately.
+function repairLiveFields(before: unknown, current: unknown, fetched: unknown): unknown {
+  if (JSON.stringify(before) === JSON.stringify(current)) return fetched
+  if (
+    !before ||
+    !current ||
+    !fetched ||
+    typeof before !== "object" ||
+    typeof current !== "object" ||
+    typeof fetched !== "object" ||
+    Array.isArray(before) ||
+    Array.isArray(current) ||
+    Array.isArray(fetched)
+  )
+    return current
+  const previous = before as Record<string, unknown>
+  const live = current as Record<string, unknown>
+  const snapshot = fetched as Record<string, unknown>
+  return Object.fromEntries(
+    [...new Set([...Object.keys(snapshot), ...Object.keys(previous), ...Object.keys(live)])].map((key) => [
+      key,
+      repairLiveFields(previous[key], live[key], snapshot[key]),
+    ]),
+  )
+}
+
+function repairMessage(
+  before: SessionMessageInfo | undefined,
+  current: SessionMessageInfo,
+  fetched: SessionMessageInfo,
+): SessionMessageInfo {
+  const merged = repairLiveFields(before, current, fetched) as SessionMessageInfo
+  if (
+    before?.type !== "assistant" ||
+    current.type !== "assistant" ||
+    fetched.type !== "assistant" ||
+    merged.type !== "assistant"
+  )
+    return merged
+  // Tools have call IDs; text/reasoning parts have only native list positions. Live handlers
+  // append parts, so positional identities for those parts remain stable during the read.
+  const parts = (content: SessionMessageAssistant["content"]) =>
+    new Map(content.map((part, index) => [part.type === "tool" ? `tool:${part.id}` : `${part.type}:${index}`, part]))
+  const previous = parts(before.content)
+  const live = parts(current.content)
+  const snapshot = parts(fetched.content)
+  return {
+    ...merged,
+    type: "assistant",
+    content: [
+      ...[...snapshot].map(([id, part]) =>
+        live.has(id)
+          ? (repairLiveFields(previous.get(id), live.get(id), part) as SessionMessageAssistant["content"][number])
+          : part,
+      ),
+      ...[...live].filter(([id]) => !snapshot.has(id)).map(([, part]) => part),
+    ],
+  }
+}
+
 function createSync() {
   // `started` is false while a reload waits for the load it replaces. Invalidations that land in
   // that window are already covered, since the reload has not read anything yet.
@@ -189,6 +250,10 @@ function createSync() {
       const active = state.get(key)
       return active !== undefined && active !== true
     },
+    wait(key: string) {
+      const active = state.get(key)
+      return active && active !== true ? active.promise : undefined
+    },
     invalidate(key?: string) {
       if (key) {
         const active = state.get(key)
@@ -204,6 +269,11 @@ function createSync() {
   }
 }
 
+/** Create the native event/read store in a Solid owner. Explicit reads reject failures;
+ * event-driven reads report through config.onError. Session.reconcile is an exact,
+ * coalesced read repair that retains loaded pages and optimistic/live state. Cleanup
+ * revokes repair publication; this store neither owns transport authentication nor retries mutations.
+ */
 export function createData(config: CreateDataInput) {
   const api = config.api
   let disposed = false
@@ -259,6 +329,17 @@ export function createData(config: CreateDataInput) {
   const sync = createSync()
   let activeUpdates: Map<string, DataSessionStatus | undefined> | undefined
   const pendingUpdates = new Map<string, Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>>()
+  const repairs = new Map<
+    string,
+    {
+      promise: Promise<SessionInfo>
+      events: OpenCodeEvent[]
+      reading: boolean
+      invalidated: boolean
+      after?: object
+      trailing?: Promise<SessionInfo>
+    }
+  >()
 
   function setSessionActive(sessionID: string, status: DataSessionStatus) {
     activeUpdates?.set(sessionID, status)
@@ -1079,7 +1160,7 @@ export function createData(config: CreateDataInput) {
               ),
           )
         ) {
-          sync.invalidate(`session.message:${event.data.sessionID}`)
+          result.session.message.invalidate(event.data.sessionID)
           refresh(() => result.session.message.sync(event.data.sessionID))
         }
         // An event can overtake the first read; queue a revalidation when that read is still active.
@@ -1377,6 +1458,133 @@ export function createData(config: CreateDataInput) {
           registerSession(info.id)
         })
       },
+      /**
+       * Repair exact metadata, activity and the latest transcript window through this shared owner.
+       * Waits for ordinary fills, coalesces concurrent repairs, and publishes only after all
+       * reads succeed. Older pages, optimistic admissions and events received during the reads
+       * survive. Rejects read failure or loss of the API owner without replaying any mutation.
+       * Returns the live-merged Session published to the store, including placement outside
+       * a caller's list filter. Post-dispatch invalidation/sync demands coalesce into a
+       * trailing observational repair; family fills still hydrate descendants independently.
+       * An optional local after token identifies a confirmed control response: it cannot
+       * join a read started for an earlier token. Calls queued before the trailing read
+       * starts coalesce. The token is never serialized and grants no mutation authority.
+       */
+      reconcile(sessionID: string, options?: { after?: object }): Promise<SessionInfo> {
+        const active = repairs.get(sessionID)
+        if (active) {
+          if (!options?.after || active.after === options.after) return active.trailing ?? active.promise
+          return (active.trailing ??= active.promise
+            .catch(() => undefined)
+            .then(() => result.session.reconcile(sessionID, options)))
+        }
+        const client = api()
+        const deferred = Promise.withResolvers<SessionInfo>()
+        const entry = {
+          promise: deferred.promise,
+          events: [] as OpenCodeEvent[],
+          reading: false,
+          invalidated: false,
+          after: options?.after,
+        }
+        const waits = [
+          sync.wait(`session:${sessionID}`),
+          sync.wait(`session.family:${sessionID}`),
+          sync.wait(`session.message:${sessionID}`),
+          messageLoads.get(sessionID),
+        ]
+        repairs.set(sessionID, entry)
+        void (async () => {
+          await Promise.all(waits.map((wait) => wait?.catch(() => undefined)))
+          entry.events.length = 0
+          entry.reading = true
+          const before = structuredClone(unwrap(store.session.info[sessionID]))
+          const beforeMessages = new Map(
+            (store.session.message[sessionID] ?? []).map((item) => [item.id, structuredClone(unwrap(item))]),
+          )
+          const [info, response, activity] = await Promise.all([
+            client.session.get({ sessionID }),
+            client.message.list({
+              sessionID,
+              limit: config.initialMessageLimit?.() ?? messagePageLimit,
+              order: "desc",
+            }),
+            client.session.active(),
+          ])
+          if (disposed || client !== api() || entry.events.some((event) => event.type === "session.deleted"))
+            throw new Error("Session repair owner changed")
+          const fetched = response.data.toReversed()
+          const current = structuredClone(unwrap(store.session.message[sessionID] ?? []))
+          const currentByID = new Map(current.map((item) => [item.id, item]))
+          const touched = new Set(
+            current
+              .filter((item) => JSON.stringify(beforeMessages.get(item.id)) !== JSON.stringify(unwrap(item)))
+              .map((item) => item.id),
+          )
+          const ids = new Set(fetched.map((item) => item.id))
+          const overlap = current.findIndex((item) => ids.has(item.id))
+          // A complete gap has no overlap anchor. Only the pre-dispatch loaded range
+          // (including pages prepended during the read) precedes the new window.
+          const boundary = overlap === -1 ? current.findLastIndex((item) => beforeMessages.has(item.id)) + 1 : overlap
+          const prefix = response.cursor.next
+            ? current
+                .slice(0, boundary)
+                .filter((item) => !outbox.has(item.id) && !result.session.input.has(sessionID, item.id))
+            : []
+          const older = new Set(prefix.map((item) => item.id))
+          const retained = current.filter(
+            (item) =>
+              !ids.has(item.id) &&
+              !older.has(item.id) &&
+              (touched.has(item.id) || outbox.has(item.id) || result.session.input.has(sessionID, item.id)),
+          )
+          const removed = new Set(
+            entry.events.flatMap((event) => (event.type === "session.inbox.cancelled" ? [event.data.inboxID] : [])),
+          )
+          const revert = entry.events.findLast((event) => event.type === "session.revert.committed")
+          const messages = [
+            ...prefix,
+            ...fetched
+              .filter(
+                (item) =>
+                  revert?.type !== "session.revert.committed" || item.id < revert.data.to || currentByID.has(item.id),
+              )
+              .map((item) => {
+                const live = currentByID.get(item.id)
+                return touched.has(item.id) && live ? repairMessage(beforeMessages.get(item.id), live, item) : item
+              }),
+            ...retained,
+          ].filter((item) => !removed.has(item.id))
+          // Metadata events observed after dispatch win over the older HTTP snapshot.
+          const latest = store.session.info[sessionID]
+          const repairedInfo = before && latest ? (repairLiveFields(before, unwrap(latest), info) as SessionInfo) : info
+          const lifecycle = entry.events.findLast((event) => event.type.startsWith("session.execution."))
+          batch(() => {
+            result.session.remember(repairedInfo)
+            if (entry.invalidated) sync.invalidate(`session:${sessionID}`)
+            if (!entry.invalidated) sync.complete(`session.message:${sessionID}`)
+            setSessionActive(
+              sessionID,
+              lifecycle
+                ? lifecycle.type === "session.execution.started"
+                  ? "running"
+                  : "idle"
+                : Object.hasOwn(activity, sessionID)
+                  ? "running"
+                  : "idle",
+            )
+            messageIndex.set(sessionID, new Map(messages.map((item, index) => [item.id, index])))
+            setStore("session", "message", sessionID, reconcile(messages))
+            if (prefix.length === 0) setStore("session", "messageCursor", sessionID, response.cursor.next ?? undefined)
+          })
+          return repairedInfo
+        })()
+          .finally(() => {
+            if (repairs.get(sessionID) === entry) repairs.delete(sessionID)
+          })
+          .then(deferred.resolve, deferred.reject)
+        return entry.promise
+      },
       setStatus(sessionID: string, status: DataSessionStatus) {
         setSessionActive(sessionID, status)
       },
@@ -1652,7 +1860,15 @@ export function createData(config: CreateDataInput) {
           throw error
         })
       },
-      sync(sessionID: string, options?: { children?: boolean }) {
+      /** Fill metadata once per invalidation; children additionally fills the native family,
+       * including when an exact selected-Session repair is already active. Rejects read failures.
+       */
+      sync(sessionID: string, options?: { children?: boolean }): Promise<void> {
+        const repair = repairs.get(sessionID)
+        if (repair) {
+          const wait = repair.invalidated ? result.session.reconcile(sessionID, { after: repair }) : repair.promise
+          return wait.then(() => (options?.children ? result.session.sync(sessionID, options) : undefined))
+        }
         return sync.run(options?.children ? `session.family:${sessionID}` : `session:${sessionID}`, async () => {
           const [info, children] = await Promise.all([
             api().session.get({ sessionID }),
@@ -1662,7 +1878,7 @@ export function createData(config: CreateDataInput) {
                   .then((response) => response.data)
               : [],
           ])
-          const sessions = [info, ...children]
+          const sessions = repairs.has(sessionID) && store.session.info[sessionID] ? children : [info, ...children]
           batch(() => {
             setStore(
               "session",
@@ -1679,6 +1895,8 @@ export function createData(config: CreateDataInput) {
         })
       },
       invalidate(sessionID: string) {
+        const repair = repairs.get(sessionID)
+        if (repair?.reading) repair.invalidated = true
         sync.invalidate(`session:${sessionID}`)
       },
       message: {
@@ -1691,6 +1909,11 @@ export function createData(config: CreateDataInput) {
           return position === undefined ? undefined : messages?.[position]
         },
         sync(sessionID: string) {
+          const repair = repairs.get(sessionID)
+          if (repair)
+            return (repair.invalidated ? result.session.reconcile(sessionID, { after: repair }) : repair.promise).then(
+              () => undefined,
+            )
           return sync.run(`session.message:${sessionID}`, async () => {
             const response = await api().message.list({
               sessionID,
@@ -1698,6 +1921,9 @@ export function createData(config: CreateDataInput) {
               order: "desc",
             })
             const fetched = response.data.toReversed()
+            // A trailing exact repair owns publication once a loaded transcript exists.
+            // Its weaker predecessor must not discard older pages while the repair waits.
+            if (repairs.has(sessionID) && store.session.message[sessionID]?.length) return
             // Same protection as the pending sync: a re-fetch racing an
             // admission must not wipe its local transcript row.
             const ids = new Set(fetched.map((item) => item.id))
@@ -1789,6 +2015,8 @@ export function createData(config: CreateDataInput) {
           await request
         },
         invalidate(sessionID: string) {
+          const repair = repairs.get(sessionID)
+          if (repair?.reading) repair.invalidated = true
           sync.invalidate(`session.message:${sessionID}`)
         },
       },
@@ -2007,6 +2235,7 @@ export function createData(config: CreateDataInput) {
 
   onCleanup(
     config.event.listen(({ details }) => {
+      if ("data" in details && "sessionID" in details.data) repairs.get(details.data.sessionID)?.events.push(details)
       handleEvent(details)
     }),
   )

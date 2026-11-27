@@ -26,7 +26,9 @@ import { SessionErrorFallback } from "./route-error"
 import { createSessionResolution } from "./session-resolution"
 import { SessionScreenView } from "./screen"
 import { PreparingComposer } from "./preparing-composer"
+import { MkchadControlsProvider } from "./mkchad-controls-context"
 
+/** Resolve the native Session route; direct controls share this route's lifetime across directory-scoped views. */
 export function TargetSessionRouteContent() {
   const params = useParams<{ serverKey: string; id: string }>()
   const data = useData()
@@ -35,7 +37,7 @@ export function TargetSessionRouteContent() {
   const directory = createMemo(() => data.session.get(params.id)?.location.directory)
 
   return (
-    <>
+    <MkchadControlsProvider>
       <MarkSessionNotificationsViewed sessionID={() => params.id} />
       <ModelsProvider directory={directory}>
         <TargetSessionSettingsCommand />
@@ -45,7 +47,7 @@ export function TargetSessionRouteContent() {
           </Show>
         </SessionRouteErrorBoundary>
       </ModelsProvider>
-    </>
+    </MkchadControlsProvider>
   )
 }
 

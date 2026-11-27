@@ -92,6 +92,7 @@ export function timelinePreset(value: TimelineDetail) {
   )
 }
 
+/** Classify native transcript content for the selected detail policy. CE tasks use the subagent category without changing native placements. */
 export function timelineCategory(
   content: SessionMessageAssistant["content"][number],
 ): keyof TimelineDetail | undefined {
@@ -103,7 +104,7 @@ export function timelineCategory(
 
   if (["edit", "write", "patch", "apply_patch"].includes(content.name)) return "edit"
 
-  if (["subagent", "task"].includes(content.name)) return "subagents"
+  if (["subagent", "task", "ce_task"].includes(content.name)) return "subagents"
 
   return "tools"
 }
