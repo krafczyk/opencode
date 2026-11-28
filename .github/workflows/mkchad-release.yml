@@ -57,11 +57,9 @@ jobs:
             exit 1
           }
           git fetch --no-tags origin \
-            "+refs/heads/mkchad:refs/remotes/origin/mkchad" \
-            "+refs/heads/mkchad-v1:refs/remotes/origin/mkchad-v1"
-          if ! git merge-base --is-ancestor "$tag_commit" origin/mkchad && \
-             ! git merge-base --is-ancestor "$tag_commit" origin/mkchad-v1; then
-            echo "tagged commit must be reachable from protected mkchad or mkchad-v1"
+            "+refs/heads/mkchad-v1-2:refs/remotes/origin/mkchad-v1-2"
+          if ! git merge-base --is-ancestor "$tag_commit" origin/mkchad-v1-2; then
+            echo "tagged commit must be reachable from mkchad-v1-2 (remote protection is an operator prerequisite)"
             exit 1
           fi
 
@@ -91,17 +89,44 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.commit }}
 
+      - name: Isolate build and smoke startup roots
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/mkchad-bootstrap"
+          mkdir -p "$root"
+          for pair in HOME:home OPENCODE_TEST_HOME:home XDG_CONFIG_HOME:config XDG_DATA_HOME:data \
+            XDG_STATE_HOME:state XDG_CACHE_HOME:cache XDG_RUNTIME_DIR:runtime XDG_CONFIG_DIRS:config-dirs \
+            XDG_DATA_DIRS:data-dirs TMPDIR:tmp TMP:tmp TEMP:tmp BUN_INSTALL:bun \
+            BUN_INSTALL_CACHE_DIR:cache/bun BUN_RUNTIME_TRANSPILER_CACHE_PATH:cache/transpiler \
+            npm_config_cache:cache/npm npm_config_prefix:prefix OPENCODE_CONFIG_DIR:config/opencode OPENCODE_SERVICE_DIR:service; do
+            key="${pair%%:*}"
+            value="$root/${pair#*:}"
+            mkdir -p "$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+          done
+          touch "$root/npm-user.conf" "$root/npm-global.conf"
+          {
+            echo "npm_config_userconfig=$root/npm-user.conf"
+            echo "npm_config_globalconfig=$root/npm-global.conf"
+            echo "OPENCODE_DB=$root/data/fixture.db"
+            echo "OPENCODE_DISABLE_MODELS_FETCH=1"
+            echo "OPENCODE_DISABLE_AUTOUPDATE=1"
+            echo "OPENCODE_DISABLE_DEFAULT_PLUGINS=1"
+          } >> "$GITHUB_ENV"
+
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
       - name: Build the native package
-        working-directory: packages/opencode
+        working-directory: packages/cli
         env:
           OPENCODE_VERSION: ${{ needs.validate.outputs.version }}
+          OPENCODE_CHANNEL: stable
         run: bun run script/build.ts --single --skip-install
 
       - name: Pack and smoke-test the direct npm tarball
-        working-directory: packages/opencode
+        working-directory: packages/cli
         env:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.validate.outputs.version }}
@@ -110,20 +135,34 @@ jobs:
           asset="opencode-ai-$VERSION-$TARGET.tgz"
           output_dir="$RUNNER_TEMP/mkchad-release"
           tarball="$output_dir/$asset"
-          prefix="$RUNNER_TEMP/npm-prefix"
 
           bun run script/package-mkchad-release.ts \
-            --build-dir "dist/opencode-$TARGET" \
+            --build-dir "dist/cli-$TARGET" \
             --output-dir "$output_dir" \
             --target "$TARGET" \
             --version "$VERSION"
           test -f "$tarball"
-          npm install --global --prefix "$prefix" --ignore-scripts "$tarball"
-          test "$("$prefix/bin/opencode" --version)" = "$VERSION"
+          export MKCHAD_SMOKE_TARBALL="$tarball"
+          export MKCHAD_SMOKE_SHA256="$(sha256sum "$tarball" | cut -d ' ' -f 1)"
+          export MKCHAD_SMOKE_TARGET="$TARGET"
+          export MKCHAD_SMOKE_ROOT="$TMPDIR/mkchad-smoke"
+          export MKCHAD_SMOKE_COMMIT="$(git rev-parse HEAD)"
+          export MKCHAD_SMOKE_TREE="$(git rev-parse 'HEAD^{tree}')"
+          export MKCHAD_SMOKE_WEB="$PWD/dist/cli-$TARGET/app-archive.bin"
+          export MKCHAD_SMOKE_NODE="$(command -v node)"
+          export MKCHAD_SMOKE_NPM="$(realpath "$(command -v npm)")"
+          bun test test/mkchad-package-smoke.test.ts
 
-          # This command must return before any registry lookup or package-manager replacement.
-          managed_output="$("$prefix/bin/opencode" upgrade 9.9.9 --method npm 2>&1)"
-          [[ "$managed_output" == *"MkChad manages this OpenCode installation"* ]]
+      - name: Retain native qualification receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mkchad-smoke-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/mkchad-bootstrap/tmp/mkchad-smoke/evidence.json
+            ${{ runner.temp }}/mkchad-bootstrap/tmp/mkchad-smoke/tui.log
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Upload verified package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

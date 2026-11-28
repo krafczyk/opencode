@@ -232,6 +232,7 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
                   "hex",
                 ),
                 webSha256: Bun.SHA256.hash(archive, "hex"),
+                ...(opencodePty ? { pty: { version: opencodePty.version, sha256: opencodePty.sha256 } } : {}),
                 toolchain: { bun: Bun.version, revision: Bun.revision },
               },
             }

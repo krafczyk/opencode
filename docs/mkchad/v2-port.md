@@ -130,10 +130,10 @@ and upstream-update refusal. The upstream Bun builder supports those targets
 `--outdir`; these source options do not establish managed packaging success.
 Do not use `--skip-web-ui` as evidence of embedded-web parity.
 
-The preserved `.github/workflows/mkchad-release.yml` is **historical until
-U29 adapts it**: it still targets removed `packages/opencode` paths. Use U3's local
-packaging commands for the candidate. Its installed x64 proof is recorded below;
-both-architecture and immutable release qualification remain with U29–U33.
+The [native v2 release guide](v2-release.md) owns U29's adapted workflow,
+`packages/cli`/`dist/cli-linux-*` packaging, native installed smoke and architecture
+evidence limits. Historical U3 installed x64 proof is recorded below;
+final architecture and immutable release qualification retain their separate gates.
 
 ## Reconciled fork dispositions and implementation owners
 
@@ -494,10 +494,11 @@ the installed HTTP test must establish that behavior.
   exactly `package/package.json` and `package/bin/opencode`. It has no wrapper,
   install script, stock-binary download or `opencode2` shadow entrypoint.
 
-The historical release workflow still references the v1 package layout; use the
-local commands above for this candidate. Both-architecture qualification and the
-final immutable release workflow remain U29's responsibility. Local artifact
-checksums identify the tested files, not a remote publication.
+U29's [native v2 release guide](v2-release.md) supersedes the historical workflow
+layout and adds executable architecture validation and current installed smoke.
+The local commands above remain the owning builder/packer entrypoints. Local
+artifact checksums identify tested files, not remote publication or unavailable
+second-architecture qualification.
 
 ### Refusal and plugin disposition
 

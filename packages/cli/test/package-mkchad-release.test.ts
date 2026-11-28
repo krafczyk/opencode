@@ -21,7 +21,10 @@ async function fixture(target = "linux-x64") {
   directories.push(root)
   await fs.mkdir(path.join(root, "bin"))
   const binary = path.join(root, "bin/opencode")
-  await Bun.write(binary, `#!/bin/sh\nprintf '${version}\\n'\n`)
+  const header = Buffer.alloc(64)
+  header.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1])
+  header.writeUInt16LE(target === "linux-x64" ? 62 : 183, 18)
+  await Bun.write(binary, header)
   await fs.chmod(binary, 0o755)
   const archive = AppArchive.encode([["index.html", brotliCompressSync(Buffer.from("<html>fixture</html>"))]])
   await Bun.write(path.join(root, "app-archive.bin"), archive)
@@ -110,6 +113,27 @@ test("an existing reviewed tarball survives a failed second pack", async () => {
   await expect(packageMkchadRelease(data.input)).rejects.toThrow("EEXIST")
   expect(await Bun.file(result.tarball).bytes()).toEqual(before)
   expect((await fs.readdir(data.input.outputDir)).filter((name) => name.startsWith(".opencode-ai-"))).toEqual([])
+})
+
+// R20/AE2: matching metadata and checksums must not disguise a wrong native target.
+test.each(["linux-x64", "linux-arm64"])("refuses wrong executable architecture for %s", async (target) => {
+  const data = await fixture(target)
+  const binary = path.join(data.root, "bin/opencode")
+  const bytes = Buffer.from(await Bun.file(binary).bytes())
+  bytes.writeUInt16LE(target === "linux-x64" ? 183 : 62, 18)
+  await Bun.write(binary, bytes)
+  data.manifest.mkchad.binarySha256 = Bun.SHA256.hash(bytes, "hex")
+  await Bun.write(path.join(data.root, "package.json"), JSON.stringify(data.manifest))
+  await expect(packageMkchadRelease(data.input)).rejects.toThrow("ELF architecture")
+})
+
+test("refuses a script masquerading as a compiled managed executable", async () => {
+  const data = await fixture()
+  const bytes = Buffer.from("#!/bin/sh\nexit 0\n")
+  await Bun.write(path.join(data.root, "bin/opencode"), bytes)
+  data.manifest.mkchad.binarySha256 = Bun.SHA256.hash(bytes, "hex")
+  await Bun.write(path.join(data.root, "package.json"), JSON.stringify(data.manifest))
+  await expect(packageMkchadRelease(data.input)).rejects.toThrow("ELF architecture")
 })
 
 const candidate = process.env.MKCHAD_PACKAGE_TARBALL

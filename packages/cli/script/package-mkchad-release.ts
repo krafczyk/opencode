@@ -37,7 +37,9 @@ export function createManifest(input: { target: string; version: string }) {
  * Validate a compiled CLI build and pack the preserved direct-install tarball.
  * @param input Build directory (cli-linux-*), output directory, glibc target and
  * full managed version. Build metadata must bind the binary and nonempty embedded
- * web archive to the pinned MkChad source. This is local evidence, not remote trust.
+ * web archive to the pinned MkChad source. The payload must have a matching ELF64
+ * little-endian architecture header; this is static validation, not native execution
+ * or integrated-source attestation. This is local evidence, not remote trust.
  * @returns Absolute/relative tarball path, following the supplied output directory.
  * @throws Error on invalid metadata/payload, existing asset, filesystem/pack failure.
  * Creates output/staging directories; removes owned staging on completion/failure.
@@ -68,8 +70,16 @@ export async function packageMkchadRelease(input: {
     throw new Error("generated target does not match glibc target")
   if (!checkCompatibility(source, generated.mkchad, source.capabilities).compatible)
     throw new Error("generated MkChad source identity is incompatible")
-  if (generated.mkchad.binarySha256 !== Bun.SHA256.hash(await Bun.file(binary).arrayBuffer(), "hex"))
+  const bytes = await Bun.file(binary).bytes()
+  if (generated.mkchad.binarySha256 !== Bun.SHA256.hash(bytes, "hex"))
     throw new Error("generated binary checksum does not match")
+  const header = Buffer.from(bytes.subarray(0, 64))
+  if (
+    header.length < 64 ||
+    !header.subarray(0, 7).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1])) ||
+    header.readUInt16LE(18) !== (input.target === "linux-x64" ? 62 : 183)
+  )
+    throw new Error("generated ELF architecture does not match target")
   const archive = await Bun.file(path.join(input.buildDir, "app-archive.bin")).bytes()
   if (generated.mkchad.webSha256 !== Bun.SHA256.hash(archive, "hex"))
     throw new Error("generated web checksum does not match")
