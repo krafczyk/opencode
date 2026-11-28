@@ -3195,3 +3195,208 @@ receipts report no supervisor timeout or remaining child handles. These results
 qualify U22 at the source/native-fixture/browser boundary only; U23/U24 consumers,
 installed/compiled packaging, real external serving and live adoption retain
 their declared later gates.
+
+## U28 native migration-preservation prerequisite
+
+This narrow R19 prerequisite changes **Bun V1 transcript migration for managed
+MkChad Apps**. `V1Migration.run` selects it from the existing `App.Metadata.version`
+containing `-mkchad.`. Server forwards `options.app` to the migration layer as well
+as its application graph; compiled CLI already supplies its full build version in
+those options. The suffix selects behavior, not provenance or capability admission.
+Ordinary native versions (including the default unknown/local identity) retain the
+pinned migration profile. Node's migration entrypoint remains a no-op.
+
+The pure `transformSession` boundary accepts optional `mkchad: true`, raw
+`legacyPermission` JSON and `legacyFileContext` for focused callers. The latter
+contains the **original** session `directory` and nullable `path`, plus candidate
+`roots` captured from its original project's `worktree` and `sandboxes`. Runtime
+captures projects on a fresh migration before synthetic global-project insertion
+or auxiliary import,
+then reads permissions and placement from the original legacy `session` row after
+schema bootstrap, rather than the intentionally cleared `session_v2.permission`.
+It neither changes old schema migrations nor
+imports credentials/configuration through a new path. No Protocol/HttpApi or
+shared Schema contract changes are introduced.
+
+### Explicit transformations
+
+- **Routed subtasks:** a subtask-only user becomes a native System history notice
+  at the original message ID and time. Its visible JSON records the part ID, full
+  prompt, description, agent, optional model and command. Mixed user messages retain
+  their ordinary text/attachments and include those records in source part-ID order.
+  These records say “history only; not scheduled.” Subtask assistants are retained
+  using the existing native assistant/tool-state conversion, including interrupted
+  pending tools; no task result or execution is invented.
+- **Unpaired, unfinished or failed compaction:** the request becomes a System
+  history notice with its original identity and full compaction-part JSON. It says
+  “not completed”; any unfinished/failed summary assistant is retained separately.
+  It is neither a completed checkpoint nor an inbox item. The existing successful
+  request/summary collapse remains a completed checkpoint only with actual completed,
+  non-error summary evidence. Its original request and summary identities/parts are
+  accounted for in the metadata below.
+- **External attachments:** native `Prompt.FileAttachment` requires actual base64
+  data. Rather than fabricate bytes, the user history contains a recorded-reference
+  JSON object with the exact original URL (including query/fragment), MIME, filename,
+  part ID and complete optional file/symbol/resource source. This preserves the
+  reference as visible history, not as a newly materialized v2 file attachment.
+  No external file is read and no URI is fetched. Embedded data URLs retain native
+  base64 conversion. External **bytes remain unproven** until the operator's declared
+  U28 input capture and reconciliation; the recorded reference is not byte acceptance.
+- **Source accounting:** projected messages carry inert `metadata.mkchadV1` with
+  original message/part IDs and decoded source message/part records. Synthetic
+  splitting retains the native deterministic extra ID and adjacency, with both
+  outputs referring to their original source. Completed compactions account for
+  their paired summary there. This is history metadata, not routing authority,
+  a replay prefix, or recoverable work. It duplicates source payloads in the
+  projection and must receive the same transcript privacy treatment.
+- **Revert:** a current-schema message boundary is retained only when that exact
+  message has a visible output. Supported snapshot/files fields retain their
+  current-schema references; this does not capture snapshot bytes or apply a revert.
+- **Session permissions:** ordered legacy `{permission, pattern, action}` rules
+  become `{action, resource, effect}` without sorting. Literal `bash` maps to
+  `shell`, `task` to `subagent`; other supported literal actions and `*` retain their
+  spelling. Patterns and allow/deny/ask effects remain exact, including empty lists.
+  Resource patterns consisting entirely of one or more `*` characters are universal
+  under the native matcher and require no source-coordinate context. Null/absent
+  permissions, empty rulesets, and rules for other literal actions likewise do not
+  require file context. Scoped rules whose action is `read`, `edit` or `*` require
+  exactly one captured absolute root for which the legacy slash-normalized
+  `relative(root, original.directory)` equals the original non-null `session.path`.
+  That identified base must equal the retained Session Location directory. This
+  supports a same-base sandbox even when the project's canonical worktree differs;
+  it does not infer a base by walking backwards from a possibly stale session path
+  or from assistant-message paths, current Git discovery or a fallback project.
+  Patterns are never prefix-stripped/rebased and rule order is never changed.
+  Even at an equal base, scoped patterns must start with a literal relative first
+  path segment other than `.`/`..`, without `*`, `?` or `:` in that segment (for
+  example `private/*`, `private/**`, `.config/*`, `.env`). Native matching is anchored:
+  such patterns cannot match the root's changed empty-versus-dot resource or any
+  external relative-escape/absolute resource. Wildcards in later segments remain
+  unchanged. Leading wildcards, root/parent prefixes, absolute paths and drive
+  prefixes are refused rather than presumed equivalent: equal bases alone do not
+  align v1's relative external resources with v2's absolute ones.
+  Native last-match evaluation and configured/saved permission policy remain owners.
+
+### Refusal, restart and evidence limits
+
+Managed migration refuses malformed/orphan source rows, cross-session source rows,
+outputs invalid under existing current message schemas, compaction requests with
+additional mixed parts or missing/nonpreceding tail references, and malformed
+permission JSON. It also refuses permission actions `write`, `patch`, `apply_patch`
+or `todowrite`, and nontrivial action wildcard expressions: collapsing retired
+actions or rewriting wildcard matching would not establish equivalent policy.
+Scoped `read`/`edit`/`*` rules also refuse when the source file-resource base is
+unknown (missing/null/inconsistent source path, missing source project/root,
+unsupported host path spelling or no unique corroborating root) or differs from
+the retained Location. In particular `/repo/subdir` with source base `/repo` is
+refused, even if a particular prefix rewrite looks plausible. Equal-base scoped
+patterns outside the literal-first-segment subset likewise refuse with an
+unproven external/root-coordinate reason. Universal rules
+remain supported in that session without guessing wildcard equivalence. This is
+a managed migration preservation/refusal boundary; native FileAccess resources,
+permission policy and ordinary native callers are unchanged.
+On a partial migration (an existing sessions-phase cursor/state), project rows may
+already contain synthetic or auxiliary data. There is no original-root journal in
+the native state, so runtime does **not** treat those rows as authoritative file
+context on retry. Preflight checks all original legacy session permissions,
+including rows already behind the cursor: any scoped file rule is explicitly
+refused as an unknown base before further mutation or completion. Restore the
+retained original input set before retrying that case.
+Null/absent, empty, universal and other-action rules still use native cursor recovery.
+
+All part-level reverts are refused: current runtime commit operates on whole
+messages even though its compatibility schema can store a part ID. Legacy `diff`,
+unknown/unrepresentable revert fields, and missing/collapsed message boundaries
+are also refused rather than cleared. Diagnostics identify the session and reason
+without echoing transcript/permission payloads.
+
+Fresh-run refusal fails the current session transaction and cursor update;
+partial-run permission preflight refusal leaves its existing cursor untouched. The existing
+migration layer exposes `status: "error"`, never a completed marker for that run.
+Earlier committed sessions and initial native event clearing remain committed.
+The existing cursor, reserved watermark and optional-event-tail conventions are
+unchanged. Migration creates no inbox/pending items or execution claims. A database
+already marked migrated is **not repaired**: restore the complete retained originals
+before candidate retry. Auxiliary-source preflight/collision accounting and complete
+rollback capture remain with the parent U28 rehearsal.
+
+Focused real-SQLite tests cover these transformations, native-schema decoding,
+ordered effective permissions, actual FileAccess-produced nested/root/sandbox
+resources and scoped-coordinate refusal, refusal/rollback/status/retry, concurrent run calls,
+and file-backed close/reopen with stable history and no queued work. A production
+route-startup test covers managed profile selection and an unchanged ordinary-native
+control through the authenticated migration/history APIs. Existing native migration
+assertions are preserved. Task receipts and red/green details live in
+`/tmp/mkchad-v1/opencode-v2-port/u28/native-preservation/result.md`.
+Finding #2 correction receipts and exact supported/refused coordinate semantics
+are recorded in the sibling `fix-permissions-result.md`.
+
+The implementation leaf handback is source/focused evidence. Coordinator
+verification and installed preservation are recorded below; earlier U22 compiled
+binaries do not contain this fix. Complete U28 reconciliation/restore, private
+migration and live adoption are not established by this prerequisite.
+
+### Managed visible-history consumer correction (finding #1)
+
+The production Session UI timeline and TUI notice presenters expose `System.text`
+for inert System messages carrying `metadata.mkchadV1`. The existing short
+description remains the heading; the recorded body is always readable beneath it,
+wraps without truncating its JSON, and is selectable as plain text. This includes
+the subtask-only and incomplete-compaction records above. The marker does not
+create a task card, child navigation, scheduling, resume or execution controls.
+Ordinary native System notices and synthetic completion notices retain their
+existing presentation. The body displays recorded data verbatim; it adds no new
+UI copy, translation or count-sensitive labels.
+
+The shared synthetic consumer fixture is captured from actual managed
+`transformSession` output, including duplicated source-accounting metadata. Tests
+inspect the production-rendered body rather than raw API JSON or metadata
+substrings: the Session UI notice browser keeper checks both complete bodies,
+wrapping, placement and selection with managed/native controls; the TUI regression
+checks real transcript frames and selection with the same controls. Existing native
+notice regressions remain unchanged. Receipts, proof-first failures, package types,
+the existing production timeline benchmark comparison and evidence limits are in
+`/tmp/mkchad-v1/opencode-v2-port/u28/native-preservation/fix-visible-history-result.md`.
+These consumer/source and isolated browser/OpenTUI fixtures do not establish
+installed managed migration or complete U28 acceptance; the host owns those gates.
+
+### Authoritative preservation-prerequisite verification
+
+Coordinator acceptance passed 182 affected Core tests across six files, 13 Server
+tests, 70 existing timeline unit tests, 21 affected TUI tests and five production
+notice browser cases. The canonical root check passed all 36 typecheck tasks and
+reported zero lint errors with 1,589 retained advisory warnings. No public
+Protocol/HttpApi or generated contract changed. The independent review's two
+validated findings (permission resource coordinates and hidden notice bodies) were
+fixed with recorded real-producer/red-before-fix evidence; narrow coverage
+suggestions remain separate. Cross-model attestation was unavailable, so local
+adversarial review covered that lens without claiming cross-model corroboration.
+
+A source-matched compiled-Bun Linux x64 package was built with embedded web assets
+and installed offline. Package SHA-256 is
+`e3fd906ccf1d3c2ec6bd4254f9e8a919306b4918832c774fcb5a3a260f62262c`;
+actual installed executable SHA-256 is
+`f39f71915310c115fc828dcb3797cf2a28165ea6ea4d545c8bda8178fd8e99ce`.
+The installed server migrated a fresh source-derived v1 fixture and independently
+matched all four expected visible SQL/API outputs, complete recorded source
+payloads/references, supported message revert, equivalent universal permission,
+and reserved watermark without adding queued work. A second actual process launch
+preserved the entire SQL inventory and the session/history API values unchanged.
+The empty instruction baseline remained empty; no nonempty-baseline or later-event
+proof is inferred. Original declared fixture inputs and sidecar absences remain
+retained and hash-accounted.
+
+Receipts live beneath `/tmp/mkchad-v1/opencode-v2-port/u28/runs/host-np-*-final`,
+`host-u28-preservation-build-01` and `np-installed-host-acceptance-01`. Earlier
+installed attempts retain a corrected pagination/field fixture failure and an
+inode-exhaustion failure, neither counted as passing evidence. Completed task-local
+transpiler caches alone were retired to recover inode capacity; sources,
+dependencies, build outputs, fixtures and receipts were preserved.
+
+This proves installed migration/API/reopen for the stated synthetic absent-auxiliary
+fixture, plus source/browser/OpenTUI presentation. It does not establish installed
+web/TUI rendering, external attachment bytes, auxiliary overlap handling, later
+event/transfer/move stability, complete exact-v1 restore, either-architecture release
+qualification, private-data migration or live adoption. Parent U28 owns its remaining
+acceptance ledger and recovery cases. This documentation-only closeout follows the
+measured build and does not require another unchanged-code build.

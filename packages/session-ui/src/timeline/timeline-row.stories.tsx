@@ -5,6 +5,7 @@ import type { SessionDocument } from "../document"
 import { SessionTimeline } from "./session-timeline"
 import type { ReasoningMode } from "./projection"
 import { CurrentSessionProviders, CurrentSessionTimelineStory } from "../storybook/current-session-story"
+import mkchadV1History from "../storybook/mkchad-v1-history.json"
 import {
   CURRENT_SESSION_ID,
   STORY_MODEL,
@@ -51,6 +52,46 @@ export const StreamingReasoningAndText = {
       document={streamingDocument}
       width="560px"
     />
+  ),
+}
+
+// Captured from the managed U28 transformer; metadata deliberately duplicates the body facts.
+export const MkchadHistory = {
+  args: { managed: true },
+  render: (args: { managed: boolean }) => (
+    <CurrentSessionProviders
+      document={{ sessionID: CURRENT_SESSION_ID, messages: [], status: { type: "idle" }, diffs: [] }}
+    >
+      <SessionTimeline
+        document={{
+          sessionID: CURRENT_SESSION_ID,
+          status: { type: "idle" },
+          diffs: [],
+          messages: [
+            ...mkchadV1History.map((message) => ({
+              ...message,
+              type: "system" as const,
+              metadata: args.managed ? message.metadata : undefined,
+            })),
+            {
+              id: "msg_native_instructions",
+              type: "system",
+              description: "Instructions updated: AGENTS.md",
+              text: "Native instruction body stays hidden",
+              time: { created: 3 },
+            },
+            {
+              id: "msg_native_synthetic",
+              type: "synthetic",
+              description: "Native synthetic notice",
+              text: "Synthetic body stays hidden",
+              metadata: { mkchadV1: {} },
+              time: { created: 4 },
+            },
+          ],
+        }}
+      />
+    </CurrentSessionProviders>
   ),
 }
 

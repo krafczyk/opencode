@@ -92,6 +92,8 @@ const applicationServices = LayerNode.group(applicationServiceNodes)
  * URLs, and overrides replace native graph nodes. Returns a scoped Effect Layer;
  * acquisition failures propagate and closing it shuts down its native owners.
  * Subagent receipts remain owned across Location reload until exact retirement.
+ * The same options.app identity selects managed V1 migration preservation;
+ * migration refusal remains observable through the existing migration status API.
  */
 export function createRoutes(
   options: ServerOptions = {},
@@ -116,6 +118,7 @@ type InstanceNode = (
  * Options and overrides configure the same application-lifetime owners as createRoutes;
  * instances optionally supplies private Location graph construction. Returns a
  * scoped Layer, propagating acquisition errors and shutting owners down on close.
+ * options.app also selects the same managed V1 migration preservation profile.
  */
 export function createEmbeddedRoutes(
   options: ServerOptions = {},
@@ -206,7 +209,7 @@ function makeRoutes<AuthError, AuthServices>(
         Layer.provideMerge(services),
         Layer.provideMerge(HttpRouter.layer),
       )
-      return Layer.merge(api, V1Migration.layer.pipe(Layer.provide(services)))
+      return Layer.merge(api, V1Migration.layer.pipe(Layer.provide(Layer.merge(services, App.layer(options.app)))))
     }),
   )
 }

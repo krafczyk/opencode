@@ -11,10 +11,19 @@ import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Global } from "@opencode/util/global"
-import { Effect, Fiber, Layer, Logger, Schedule, Schema, Scope } from "effect"
+import { App } from "@opencode/core/app"
+import { Agent } from "@opencode/core/agent"
+import { Permission } from "@opencode/core/permission"
+import { FileAccess } from "@opencode/core/file-access"
+import { Tool } from "@opencode/core/tool"
+import { Location } from "@opencode/core/location"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Cause, Effect, Exit, Fiber, Layer, Logger, Schedule, Schema, Scope } from "effect"
 import { eq, sql } from "drizzle-orm"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { tmpdir } from "./fixture/tmpdir"
+import { location } from "./fixture/location"
+import { permissionLayer } from "./lib/permission"
 import path from "path"
 
 const makeDb = EffectDrizzleSqlite.makeWithDefaults()
@@ -127,6 +136,279 @@ const transform = (messages: V1Migration.SourceMessage[], parts: V1Migration.Sou
 }
 
 describe("V1Migration.transformSession", () => {
+  test("MkChad U28 preserves routed history and external references without scheduling work", () => {
+    const source = user("msg_u28_route")
+    const routed = part("prt_route", source.id, {
+      type: "subtask",
+      prompt: "inspect @file",
+      description: "Review",
+      agent: "review",
+      command: "review",
+      model: { providerID: "p", modelID: "m" },
+    })
+    const file = part("prt_uri", source.id, {
+      type: "file",
+      url: "file:///unavailable/u28.txt?line=4",
+      filename: "u28.txt",
+      mime: "text/plain",
+      source: {
+        type: "resource",
+        clientName: "fixture",
+        uri: "resource://original",
+        text: { value: "@file", start: 8, end: 13 },
+      },
+    })
+    const result = V1Migration.transformSession({
+      session: session(),
+      messages: [source],
+      parts: [file, routed],
+      mkchad: true,
+    })
+    expect(result.messages).toHaveLength(1)
+    expect(result.messages[0]).toMatchObject({ id: source.id, seq: 0, type: "user" })
+    const visible = String(result.messages[0].data.text)
+    for (const value of [
+      "inspect @file",
+      "Review",
+      "review",
+      "prt_route",
+      "file:///unavailable/u28.txt?line=4",
+      "resource://original",
+      "prt_uri",
+    ])
+      expect(visible).toContain(value)
+    expect(visible).not.toContain("Attachment unavailable after migration")
+    expect(result.messages[0].data.files).toBeUndefined()
+    expect(result.messages[0].data.metadata).toMatchObject({
+      mkchadV1: { messageID: source.id, partIDs: [routed.id, file.id] },
+    })
+    Schema.decodeUnknownSync(SessionMessage.Info)({ id: source.id, type: "user", ...result.messages[0].data })
+    const only = V1Migration.transformSession({ session: session(), messages: [source], parts: [routed], mkchad: true })
+    expect(only.messages[0]).toMatchObject({ id: source.id, type: "system" })
+    expect(only.messages[0].data.text).toContain("history only")
+  })
+
+  test("MkChad U28 retains unpaired and failed compaction requests without a completed checkpoint", () => {
+    const request = user("msg_u28_compact")
+    const failed = assistant("msg_u28_failed", request.id, {
+      summary: true,
+      error: { name: "UnknownError", data: { message: "failed" } },
+    })
+    const source = part("prt_compact", request.id, { type: "compaction", auto: true, overflow: true })
+    for (const messages of [[request], [request, failed]]) {
+      const result = V1Migration.transformSession({ session: session(), messages, parts: [source], mkchad: true })
+      expect(result.messages[0]).toMatchObject({ id: request.id, type: "system", seq: 0 })
+      expect(result.messages[0].data.text).toContain("not completed")
+      expect(result.messages[0].data.text).toContain("prt_compact")
+      expect(result.messages.some((row) => row.type === "compaction")).toBe(false)
+      expect(result.messages.map((row) => row.id)).toEqual(messages.map((row) => row.id))
+      result.messages.forEach((row) =>
+        Schema.decodeUnknownSync(SessionMessage.Info)({ id: row.id, type: row.type, ...row.data }),
+      )
+    }
+  })
+
+  test("MkChad U28 preserves a message revert and refuses unmappable part/diff/missing boundaries", () => {
+    const source = user("msg_u28_revert")
+    const input = { messages: [source], parts: [], mkchad: true }
+    const valid = V1Migration.transformSession({
+      ...input,
+      session: session({ revert: { messageID: SessionMessage.ID.make(source.id) } }),
+    })
+    expect(valid.session.revert).toEqual({ messageID: SessionMessage.ID.make(source.id) })
+    for (const revert of [
+      { messageID: source.id, partID: "prt_missing" },
+      { messageID: source.id, diff: "patch" },
+      { messageID: "msg_missing" },
+    ])
+      expect(() =>
+        V1Migration.transformSession({
+          ...input,
+          session: session({ revert: revert as NonNullable<ReturnType<typeof session>["revert"]> }),
+        }),
+      ).toThrow("MkChad V1 preservation refused")
+  })
+
+  test("MkChad U28 refuses malformed required rows rather than reporting a lossy completion", () => {
+    expect(() =>
+      V1Migration.transformSession({
+        session: session(),
+        messages: [{ ...user("msg_bad"), data: "{" }],
+        parts: [],
+        mkchad: true,
+      }),
+    ).toThrow("MkChad V1 preservation refused")
+    const source = user("msg_valid")
+    for (const input of [
+      { messages: [source], parts: [part("prt_bad", source.id, { type: "future" })] },
+      { messages: [source], parts: [part("prt_orphan", "msg_missing", { type: "text", text: "required" })] },
+      { messages: [{ ...source, session_id: "ses_foreign" }], parts: [] },
+      { messages: [user("msgLooseV1")], parts: [] },
+    ])
+      expect(() => V1Migration.transformSession({ session: session(), ...input, mkchad: true })).toThrow(
+        "MkChad V1 preservation refused",
+      )
+  })
+
+  test("MkChad U28 accounts for completed compaction sources and refuses unmappable references", () => {
+    const request = user("msg_u28_completed", {}, 10)
+    const summary = assistant("msg_u28_summary", request.id, { summary: true }, 20)
+    const parts = [
+      part("prt_request", request.id, { type: "compaction", auto: false }),
+      part("prt_summary", summary.id, { type: "text", text: "actual summary" }),
+    ]
+    const input = { session: session(), messages: [request, summary], parts, mkchad: true }
+    const completed = V1Migration.transformSession(input)
+    expect(completed.messages).toHaveLength(1)
+    expect(completed.messages[0]).toMatchObject({
+      id: request.id,
+      type: "compaction",
+      data: { status: "completed", summary: "actual summary" },
+    })
+    const metadata = completed.messages[0].data.metadata as { mkchadV1: { sources: { messageID: string }[] } }
+    expect(metadata.mkchadV1.sources.map((source) => source.messageID)).toEqual([request.id, summary.id])
+    Schema.decodeUnknownSync(SessionMessage.Info)({ id: request.id, type: "compaction", ...completed.messages[0].data })
+    expect(() =>
+      V1Migration.transformSession({
+        ...input,
+        session: session({ revert: { messageID: SessionMessage.ID.make(summary.id) } }),
+      }),
+    ).toThrow("revert message boundary has no visible output")
+    for (const tail_start_id of ["msg_missing", request.id])
+      expect(() =>
+        V1Migration.transformSession({
+          ...input,
+          parts: [part("prt_request", request.id, { type: "compaction", auto: false, tail_start_id })],
+        }),
+      ).toThrow("unmappable compaction references")
+    const unfinished = assistant(summary.id, request.id, { summary: true, time: { created: 20 } }, 20)
+    const pending = V1Migration.transformSession({ ...input, messages: [request, unfinished] })
+    expect(pending.messages.map((message) => [message.id, message.type])).toEqual([
+      [request.id, "system"],
+      [summary.id, "assistant"],
+    ])
+    expect(pending.messages[1].data.time).toEqual({ created: 20 })
+  })
+
+  test("MkChad U28 preserves permission order and explicitly refuses non-equivalent action mappings", () => {
+    const input = { session: session(), messages: [], parts: [], mkchad: true }
+    expect(V1Migration.transformSession({ ...input, legacyPermission: "[]" }).session.permission).toEqual([])
+    for (const legacyPermission of [
+      "{",
+      '[{"permission":"read","pattern":"*","action":"invalid"}]',
+      '[{"permission":"write","pattern":"*","action":"allow"}]',
+      '[{"permission":"bash*","pattern":"*","action":"deny"}]',
+    ])
+      expect(() => V1Migration.transformSession({ ...input, legacyPermission })).toThrow(
+        "MkChad V1 preservation refused",
+      )
+  })
+
+  test("MkChad U28 keeps coordinate-independent permission rules ordered without source context", () => {
+    const legacyPermission = JSON.stringify([
+      { permission: "*", pattern: "*", action: "deny" },
+      { permission: "read", pattern: "**", action: "allow" },
+      { permission: "edit", pattern: "*", action: "ask" },
+      { permission: "bash", pattern: "git *", action: "deny" },
+      { permission: "task", pattern: "review", action: "allow" },
+    ])
+    const input = {
+      session: session({ directory: "/repo/subdir", path: "subdir" }),
+      messages: [],
+      parts: [],
+      mkchad: true,
+    }
+    const permission = V1Migration.transformSession({ ...input, legacyPermission }).session.permission
+    expect(permission).toEqual([
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "read", resource: "**", effect: "allow" },
+      { action: "edit", resource: "*", effect: "ask" },
+      { action: "shell", resource: "git *", effect: "deny" },
+      { action: "subagent", resource: "review", effect: "allow" },
+    ])
+    for (const resource of ["private/key", "../private/key", "/outside/key"])
+      expect(Permission.evaluate("read", resource, permission ?? []).effect).toBe("allow")
+    expect(V1Migration.transformSession({ ...input, legacyPermission: "[]" }).session.permission).toEqual([])
+    expect(V1Migration.transformSession({ ...input, legacyPermission: null }).session.permission).toBeNull()
+  })
+
+  test("MkChad U28 refuses scoped file rules without a corroborated original resource context", () => {
+    for (const permission of ["read", "edit", "*"])
+      for (const legacyFileContext of [
+        undefined,
+        { directory: "/repo", path: null, roots: ["/repo"] },
+        { directory: "/repo", path: "subdir", roots: ["/repo"] },
+        { directory: "/repo", path: "", roots: ["/stale"] },
+      ])
+        expect(() =>
+          V1Migration.transformSession({
+            session: session({ directory: "/repo" }),
+            messages: [],
+            parts: [],
+            mkchad: true,
+            legacyPermission: JSON.stringify([{ permission, pattern: "private/*", action: "deny" }]),
+            legacyFileContext,
+          }),
+        ).toThrow("scoped file permission resource base is unknown")
+  })
+
+  test("MkChad U28 does not infer arbitrary file wildcard equivalence from equal bases", () => {
+    const input = {
+      session: session({ directory: "/repo" }),
+      messages: [],
+      parts: [],
+      mkchad: true,
+      legacyFileContext: { directory: "/repo", path: "", roots: ["/repo"] },
+    }
+    for (const permission of ["read", "edit", "*"])
+      for (const pattern of [".", "../private/*", "/repo/*", "*private*", "priv?te/*", "C:/private/*"])
+        expect(() =>
+          V1Migration.transformSession({
+            ...input,
+            legacyPermission: JSON.stringify([{ permission, pattern, action: "deny" }]),
+          }),
+        ).toThrow("file permission pattern has unproven external/root coordinates")
+    for (const pattern of ["private/*", "private/**", ".config/*", ".env"])
+      expect(
+        V1Migration.transformSession({
+          ...input,
+          legacyPermission: JSON.stringify([{ permission: "read", pattern, action: "deny" }]),
+        }).session.permission,
+      ).toEqual([{ action: "read", resource: pattern, effect: "deny" }])
+  })
+
+  test("MkChad U28 retains subtask assistant outcomes and split source identities as recorded history", () => {
+    const source = user("msg_000000000099aaaaaaaaaaaaaa")
+    const answer = assistant("msg_u28_task_answer", source.id)
+    const parts = [
+      part("prt_1", source.id, { type: "text", text: "ordinary" }),
+      part("prt_2", source.id, { type: "text", text: "synthetic", synthetic: true }),
+      part("prt_3", source.id, { type: "subtask", prompt: "recorded", description: "routed", agent: "review" }),
+      part("prt_4", answer.id, {
+        type: "tool",
+        callID: "call_u28",
+        tool: "task",
+        state: { status: "pending", input: {}, raw: "{}" },
+      }),
+    ]
+    const result = V1Migration.transformSession({ session: session(), messages: [source, answer], parts, mkchad: true })
+    expect(result.messages.map((row) => row.type)).toEqual(["user", "synthetic", "assistant", "system"])
+    expect(result.messages[0].id).toBe(source.id)
+    expect(result.messages[1].id).not.toBe(source.id)
+    expect(result.messages[1].data.metadata).toMatchObject({
+      mkchadV1: { messageID: source.id, partIDs: ["prt_1", "prt_2", "prt_3"] },
+    })
+    expect(result.messages[2]).toMatchObject({
+      id: answer.id,
+      data: {
+        content: [{ type: "tool", id: "call_u28", state: { status: "error", error: { type: "tool.interrupted" } } }],
+      },
+    })
+    result.messages.forEach((row) =>
+      Schema.decodeUnknownSync(SessionMessage.Info)({ id: row.id, type: row.type, ...row.data }),
+    )
+  })
+
   test("maps ordinary user text, agents, ignored fields, order, and timestamps", () => {
     const message = user("msg_000000000001aaaaaaaaaaaaaa", {
       system: "discard",
@@ -886,6 +1168,381 @@ describe("V1Migration database workflow", () => {
       }),
     )
 
+  const fileAccess = (directory: string, projectDirectory: string) =>
+    Effect.provide(
+      LayerNode.compile(FileAccess.node, {
+        replacements: [
+          Permission.node.replace(permissionLayer()),
+          Location.node.replace(
+            Layer.succeed(
+              Location.Service,
+              location(
+                { directory: AbsolutePath.make(directory) },
+                { projectDirectory: AbsolutePath.make(projectDirectory) },
+              ),
+            ),
+          ),
+        ],
+      }),
+    )
+
+  for (const action of ["read", "edit", "*"])
+    for (const scope of ["subdir/private", "private"])
+      test(`MkChad U28 refuses scoped ${action}:${scope} permissions with changed worktree coordinates before completion`, async () => {
+        await database(
+          Effect.gen(function* () {
+            const { db } = yield* Database.Service
+            const legacyPermission = JSON.stringify([
+              { permission: action, pattern: "*", action: "allow" },
+              { permission: action, pattern: `${scope}/*`, action: "deny" },
+            ])
+            yield* db.run(sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes)
+          VALUES ('u28-project', '/repo', 1, 2, '[]')`)
+            yield* db.run(sql`INSERT INTO session (id, project_id, slug, directory, path, title, version, time_created, time_updated, permission)
+          VALUES ('ses_test', 'u28-project', 'test', '/repo/subdir', 'subdir', 'Test', '1', 1, 2, ${legacyPermission})`)
+            const target = yield* Effect.gen(function* () {
+              const access = yield* FileAccess.Service
+              return yield* access.resolve({ path: `/repo/${scope}/key` })
+            }).pipe(fileAccess("/repo/subdir", "/repo"))
+            expect(target.resource).toBe(scope === "private" ? "../private/key" : "private/key")
+            expect(target.externalDirectory).toBeUndefined()
+            const sourceResource = path.relative("/repo", target.absolute)
+            expect(sourceResource).toBe(`${scope}/key`)
+            const sourceRules: Permission.Ruleset = [
+              { action, resource: "*", effect: "allow" },
+              { action, resource: `${scope}/*`, effect: "deny" },
+            ]
+            const requested = action === "edit" ? "edit" : "read"
+            expect(Permission.evaluate(requested, sourceResource, sourceRules).effect).toBe("deny")
+            const result = yield* V1Migration.run().pipe(Effect.exit)
+            if (Exit.isSuccess(result)) {
+              const migrated = yield* db.select().from(SessionTable).get()
+              expect(Permission.evaluate(requested, target.resource, migrated?.permission ?? []).effect).toBe("deny")
+            }
+            expect(Exit.isFailure(result)).toBe(true)
+            if (Exit.isFailure(result))
+              expect(Cause.pretty(result.cause)).toContain(
+                "scoped file permission resource base differs from retained Location",
+              )
+            expect(yield* db.all(sql`SELECT * FROM session_v2`)).toEqual([])
+            expect(yield* db.get(sql`SELECT value FROM kv WHERE key = 'migration.v1-v2'`)).toEqual({
+              value: '{"phase":"sessions"}',
+            })
+            expect(yield* db.get(sql`SELECT permission FROM session`)).toEqual({ permission: legacyPermission })
+          }).pipe(Effect.provide(App.layer({ version: "2.0.26-mkchad.1" }))),
+        )
+      })
+
+  test("MkChad U28 reads legacy sandbox context and preserves same-coordinate scoped rule order", async () => {
+    await database(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        yield* db.run(sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes)
+        VALUES ('u28-project', '/canonical', 1, 2, '["/repo"]')`)
+        yield* db.run(sql`INSERT INTO session (id, project_id, slug, directory, path, title, version, time_created, time_updated, permission)
+        VALUES ('ses_test', 'u28-project', 'test', '/repo', '', 'Test', '1', 1, 2,
+        '[{"permission":"read","pattern":"*","action":"allow"},{"permission":"read","pattern":"private/*","action":"deny"},{"permission":"edit","pattern":"private/*","action":"ask"}]')`)
+        expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+        const migrated = yield* db.select().from(SessionTable).get()
+        expect(migrated?.permission).toEqual([
+          { action: "read", resource: "*", effect: "allow" },
+          { action: "read", resource: "private/*", effect: "deny" },
+          { action: "edit", resource: "private/*", effect: "ask" },
+        ])
+        yield* Effect.gen(function* () {
+          const access = yield* FileAccess.Service
+          const target = yield* access.resolve({ path: "private/key" })
+          expect(target.resource).toBe(path.relative("/repo", target.absolute))
+          expect(Permission.evaluate("read", target.resource, migrated?.permission ?? []).effect).toBe("deny")
+          expect(Permission.evaluate("edit", target.resource, migrated?.permission ?? []).effect).toBe("ask")
+          const publicTarget = yield* access.resolve({ path: "public/key" })
+          expect(Permission.evaluate("read", publicTarget.resource, migrated?.permission ?? []).effect).toBe("allow")
+        }).pipe(fileAccess("/repo", "/repo"))
+        yield* Effect.gen(function* () {
+          const access = yield* FileAccess.Service
+          const blocked = yield* access
+            .authorizeRead("private/key", {
+              agent: Agent.ID.make("build"),
+              sessionID: SessionSchema.ID.make("ses_test"),
+              messageID: SessionMessage.ID.make("msg_permission_probe"),
+              id: Tool.CallID.make("call_permission_probe"),
+            })
+            .pipe(Effect.flip)
+          expect(blocked).toBeInstanceOf(Permission.BlockedError)
+          expect(blocked).toMatchObject({ permission: "read", resources: ["private/key"] })
+          const allowed = yield* access.authorizeRead("public/key", {
+            agent: Agent.ID.make("build"),
+            sessionID: SessionSchema.ID.make("ses_test"),
+            messageID: SessionMessage.ID.make("msg_permission_probe"),
+            id: Tool.CallID.make("call_permission_probe"),
+          })
+          expect(allowed.resource).toBe("public/key")
+        }).pipe(
+          Effect.provide(
+            LayerNode.compile(FileAccess.node, {
+              replacements: [
+                Database.node.replace(Layer.succeed(Database.Service, { db })),
+                Location.node.replace(
+                  Layer.succeed(Location.Service, location({ directory: AbsolutePath.make("/repo") })),
+                ),
+              ],
+            }),
+          ),
+        )
+      }).pipe(Effect.provide(App.layer({ version: "2.0.26-mkchad.1" }))),
+    )
+  })
+
+  for (const managed of [true, false])
+    test(`MkChad U28 keeps ${managed ? "universal managed recovery" : "ordinary native scoped migration"} unchanged`, async () => {
+      await database(
+        Effect.gen(function* () {
+          const { db } = yield* Database.Service
+          yield* db.run(sql`INSERT INTO session (id, project_id, slug, directory, path, title, version, time_created, time_updated, permission)
+          VALUES ('ses_test', 'global', 'test', '/repo/subdir', 'subdir', 'Test', '1', 1, 2,
+          ${
+            managed
+              ? '[{"permission":"*","pattern":"*","action":"deny"},{"permission":"read","pattern":"**","action":"allow"}]'
+              : '[{"permission":"read","pattern":"subdir/private/*","action":"deny"}]'
+          })`)
+          yield* db.run(
+            sql`INSERT INTO kv (key, value, time_created, time_updated) VALUES ('migration.v1-v2', '{"phase":"sessions"}', 1, 2)`,
+          )
+          expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+          const migrated = yield* db.select().from(SessionTable).get()
+          expect(migrated?.permission).toEqual(
+            managed
+              ? [
+                  { action: "*", resource: "*", effect: "deny" },
+                  { action: "read", resource: "**", effect: "allow" },
+                ]
+              : null,
+          )
+          expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+        }).pipe(Effect.provide(App.layer({ version: managed ? "2.0.26-mkchad.1" : "2.0.26" }))),
+      )
+    })
+
+  test("MkChad U28 refuses unproven scoped permissions behind a partial migration cursor", async () => {
+    await database(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        yield* db.run(sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes)
+          VALUES ('u28-project', '/repo', 1, 2, '[]')`)
+        yield* db.run(sql`INSERT INTO session (id, project_id, slug, directory, path, title, version, time_created, time_updated, permission)
+          VALUES ('ses_z', 'u28-project', 'test', '/repo/subdir', 'subdir', 'Test', '1', 1, 2,
+          '[{"permission":"read","pattern":"subdir/private/*","action":"deny"}]')`)
+        yield* db.run(sql`INSERT INTO kv (key, value, time_created, time_updated)
+          VALUES ('migration.v1-v2', '{"phase":"sessions","cursor":"ses_a"}', 1, 2)`)
+        const result = yield* V1Migration.run().pipe(Effect.exit)
+        expect(Exit.isFailure(result)).toBe(true)
+        if (Exit.isFailure(result))
+          expect(Cause.pretty(result.cause)).toContain("scoped file permission resource base is unknown")
+        expect(yield* db.get(sql`SELECT value FROM kv WHERE key = 'migration.v1-v2'`)).toEqual({
+          value: '{"phase":"sessions","cursor":"ses_a"}',
+        })
+      }).pipe(Effect.provide(App.layer({ version: "2.0.26-mkchad.1" }))),
+    )
+  })
+
+  for (const rootTarget of [false, true])
+    test(`MkChad U28 refuses unproven same-base ${rootTarget ? "root" : "external"} file-resource patterns`, async () => {
+      await using tmp = await tmpdir()
+      const directory = path.join(tmp.path, "repo")
+      await database(
+        Effect.gen(function* () {
+          const { db } = yield* Database.Service
+          const pattern = rootTarget ? "." : "../outside/*"
+          const legacyPermission = JSON.stringify([
+            { permission: "read", pattern: "*", action: "allow" },
+            { permission: "read", pattern, action: "deny" },
+          ])
+          yield* db.run(sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes)
+            VALUES ('u28-project', ${directory}, 1, 2, '[]')`)
+          yield* db.run(sql`INSERT INTO session (id, project_id, slug, directory, path, title, version, time_created, time_updated, permission)
+            VALUES ('ses_test', 'u28-project', 'test', ${directory}, '', 'Test', '1', 1, 2, ${legacyPermission})`)
+          const target = yield* Effect.gen(function* () {
+            const access = yield* FileAccess.Service
+            return yield* access.resolve({
+              path: rootTarget ? directory : path.join(tmp.path, "outside", "key"),
+              kind: rootTarget ? "directory" : "file",
+            })
+          }).pipe(fileAccess(directory, directory))
+          const sourceResource = path.relative(directory, target.absolute)
+          expect(sourceResource).toBe(rootTarget ? "" : "../outside/key")
+          expect(target.resource).toBe(rootTarget ? "." : path.join(tmp.path, "outside", "key"))
+          const sourceRules: Permission.Ruleset = [
+            { action: "read", resource: "*", effect: "allow" },
+            { action: "read", resource: pattern, effect: "deny" },
+          ]
+          const sourceEffect = Permission.evaluate("read", sourceResource, sourceRules).effect
+          expect(sourceEffect).toBe(rootTarget ? "allow" : "deny")
+          const result = yield* V1Migration.run().pipe(Effect.exit)
+          if (Exit.isSuccess(result)) {
+            const migrated = yield* db.select().from(SessionTable).get()
+            expect(Permission.evaluate("read", target.resource, migrated?.permission ?? []).effect).toBe(sourceEffect)
+          }
+          expect(Exit.isFailure(result)).toBe(true)
+          if (Exit.isFailure(result))
+            expect(Cause.pretty(result.cause)).toContain(
+              "file permission pattern has unproven external/root coordinates",
+            )
+          expect(yield* db.all(sql`SELECT * FROM session_v2`)).toEqual([])
+        }).pipe(Effect.provide(App.layer({ version: "2.0.26-mkchad.1" }))),
+      )
+    })
+
+  test("MkChad U28 managed entrypoint preserves SQL history, revert, ordered effective permissions and restart", async () => {
+    await database(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        yield* db.run(
+          sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('global', '/tmp/test', 1, 2, '[]')`,
+        )
+        yield* db.run(
+          sql`INSERT INTO session (id, project_id, slug, directory, path, title, version, time_created, time_updated, revert, permission) VALUES ('ses_test', 'global', 'test', '/tmp/test', '', 'Test', '1', 1, 2, '{"messageID":"msg_u28_sql"}', '[{"permission":"read","pattern":"*","action":"allow"},{"permission":"read","pattern":"private/*","action":"deny"},{"permission":"bash","pattern":"*","action":"ask"}]')`,
+        )
+        const source = user("msg_u28_sql")
+        const route = part("prt_sql", source.id, {
+          type: "subtask",
+          prompt: "retained prompt",
+          description: "recorded",
+          agent: "review",
+        })
+        yield* db.run(sql`INSERT INTO message VALUES (${source.id}, 'ses_test', 10, 11, ${source.data})`)
+        yield* db.run(sql`INSERT INTO part VALUES (${route.id}, ${source.id}, 'ses_test', 1, 2, ${route.data})`)
+        expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+        const result = yield* db.select().from(SessionTable).get()
+        expect(result?.revert).toEqual({ messageID: SessionMessage.ID.make(source.id) })
+        expect(result?.permission).toEqual([
+          { action: "read", resource: "*", effect: "allow" },
+          { action: "read", resource: "private/*", effect: "deny" },
+          { action: "shell", resource: "*", effect: "ask" },
+        ])
+        expect(Permission.evaluate("read", "private/key", result?.permission ?? []).effect).toBe("deny")
+        const before = yield* db.all(sql`SELECT * FROM session_message ORDER BY seq`)
+        expect(before).toHaveLength(1)
+        expect(before[0]).toMatchObject({ id: source.id, type: "system", seq: 0 })
+        expect(yield* db.all(sql`SELECT * FROM session_inbox`)).toEqual([])
+        expect(yield* db.all(sql`SELECT * FROM session_pending`)).toEqual([])
+        expect(yield* db.get(sql`SELECT seq FROM event_sequence WHERE aggregate_id = 'ses_test'`)).toEqual({ seq: 0 })
+        expect(yield* V1Migration.status()).toEqual({ status: "completed" })
+        expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+        expect(yield* db.all(sql`SELECT * FROM session_message ORDER BY seq`)).toEqual(before)
+      }).pipe(Effect.provide(App.layer({ version: "2.0.26-mkchad.1", channel: "mkchad" }))),
+    )
+  })
+
+  test("MkChad U28 refuses unmappable state atomically, reports error and can retry the retained source", async () => {
+    await database(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        yield* db.run(
+          sql`INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated, revert) VALUES ('ses_test', 'global', 'test', '/tmp/test', 'Test', '1', 1, 2, '{"messageID":"msg_missing"}')`,
+        )
+        yield* Layer.launch(V1Migration.layer).pipe(Effect.forkScoped)
+        const status = yield* V1Migration.status().pipe(
+          Effect.filterOrFail((value) => value.status === "error" || value.status === "completed"),
+          Effect.retry(Schedule.spaced("10 millis")),
+        )
+        expect(status.status).toBe("error")
+        if (status.status === "error") expect(status.error).toContain("MkChad V1 preservation refused")
+        expect(yield* db.all(sql`SELECT * FROM session_v2`)).toEqual([])
+        expect(yield* db.get(sql`SELECT value FROM kv WHERE key = 'migration.v1-v2'`)).toEqual({
+          value: '{"phase":"sessions"}',
+        })
+        expect(yield* db.get(sql`SELECT revert FROM session`)).toEqual({ revert: '{"messageID":"msg_missing"}' })
+        const restored = user("msg_missing")
+        yield* db.run(sql`INSERT INTO message VALUES (${restored.id}, 'ses_test', 10, 11, ${restored.data})`)
+        yield* Layer.launch(V1Migration.layer).pipe(Effect.forkScoped)
+        yield* V1Migration.status().pipe(
+          Effect.filterOrFail((value) => value.status === "completed"),
+          Effect.retry(Schedule.spaced("10 millis")),
+        )
+        expect(yield* db.get(sql`SELECT revert FROM session_v2 WHERE id = 'ses_test'`)).toEqual({
+          revert: '{"messageID":"msg_missing"}',
+        })
+      }).pipe(Effect.provide(App.layer({ version: "2.0.26-mkchad.1" }))),
+    )
+  })
+
+  test("MkChad U28 persists references and unfinished request identity across database reopen without inbox work", async () => {
+    await using tmp = await tmpdir()
+    const filename = path.join(tmp.path, "u28.db")
+    const durable = <A, E>(effect: Effect.Effect<A, E, Database.Service | Global.Service | Scope.Scope>) =>
+      Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const db = yield* makeDb
+            return yield* effect.pipe(Effect.provideService(Database.Service, { db }))
+          }).pipe(
+            Effect.provide(App.layer({ version: "2.0.26-mkchad.1" })),
+            Effect.provideService(Global.Service, Global.make({ data: tmp.path })),
+            Effect.provide(SqliteClient.layer({ filename, disableWAL: true })),
+          ),
+        ),
+      )
+    const before = await durable(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        yield* DatabaseMigration.apply(db)
+        yield* createLegacyTables(db)
+        yield* db.run(
+          sql`INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated) VALUES ('ses_test', 'global', 'test', '/tmp/test', 'Test', '1', 1, 2)`,
+        )
+        const messages = [user("msg_u28_file", {}, 10), user("msg_u28_request", {}, 20)]
+        const parts = [
+          part("prt_uri", messages[0].id, {
+            type: "file",
+            mime: "text/plain",
+            url: "https://example.invalid/retained?line=5",
+          }),
+          part("prt_request", messages[1].id, { type: "compaction", auto: false }),
+        ]
+        for (const message of messages)
+          yield* db.run(
+            sql`INSERT INTO message VALUES (${message.id}, 'ses_test', ${message.time_created}, ${message.time_updated}, ${message.data})`,
+          )
+        for (const source of parts)
+          yield* db.run(
+            sql`INSERT INTO part VALUES (${source.id}, ${source.message_id}, 'ses_test', 1, 2, ${source.data})`,
+          )
+        expect(yield* Effect.all([V1Migration.run(), V1Migration.run()], { concurrency: "unbounded" })).toEqual([
+          { status: "completed" },
+          { status: "completed" },
+        ])
+        const rows = yield* db.all<{ id: string; type: string; data: string }>(
+          sql`SELECT * FROM session_message ORDER BY seq`,
+        )
+        expect(rows.map((row) => [row.id, row.type])).toEqual([
+          [messages[0].id, "user"],
+          [messages[1].id, "system"],
+        ])
+        expect(rows[0].data).toContain("https://example.invalid/retained?line=5")
+        expect(rows[1].data).toContain("not completed")
+        rows.forEach((row) =>
+          Schema.decodeUnknownSync(SessionMessage.Info)({ id: row.id, type: row.type, ...JSON.parse(row.data) }),
+        )
+        return rows
+      }),
+    )
+    await durable(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        expect(yield* V1Migration.status()).toEqual({ status: "completed" })
+        expect(yield* V1Migration.run()).toEqual({ status: "completed" })
+        expect(yield* db.all(sql`SELECT * FROM session_message ORDER BY seq`)).toEqual(before)
+        expect(yield* db.all(sql`SELECT * FROM session_inbox`)).toEqual([])
+        expect(yield* db.all(sql`SELECT * FROM session_pending`)).toEqual([])
+        expect(yield* db.get(sql`SELECT seq, owner_id FROM event_sequence WHERE aggregate_id = 'ses_test'`)).toEqual({
+          seq: 1,
+          owner_id: null,
+        })
+        expect(yield* db.all(sql`SELECT * FROM event`)).toEqual([])
+      }),
+    )
+  })
+
   test("reports required and completed status and completes an empty database idempotently", async () => {
     await database(
       Effect.gen(function* () {
@@ -1391,6 +2048,34 @@ describe("V1Migration database workflow", () => {
         ])
         expect(yield* db.get(sql`SELECT count FROM audit`)).toEqual({ count: 1 })
       }),
+    )
+  })
+
+  test("MkChad U28 does not infer missing legacy context from a synthesized global project", async () => {
+    await database(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        yield* db.run(sql`INSERT INTO session (id, project_id, slug, directory, path, title, version, time_created, time_updated, permission)
+        VALUES ('ses_test', 'global', 'test', '/', '', 'Test', '1', 1, 2,
+        '[{"permission":"read","pattern":"private/*","action":"deny"}]')`)
+        yield* Layer.launch(V1Migration.layer).pipe(Effect.forkScoped)
+        const status = yield* V1Migration.status().pipe(
+          Effect.filterOrFail((value) => value.status === "error" || value.status === "completed"),
+          Effect.retry(Schedule.spaced("10 millis")),
+          Effect.timeout("2 seconds"),
+        )
+        expect(status.status).toBe("error")
+        if (status.status === "error") expect(status.error).toContain("scoped file permission resource base is unknown")
+        expect(yield* db.all(sql`SELECT * FROM session_v2`)).toEqual([])
+        expect(yield* db.get(sql`SELECT value FROM kv WHERE key = 'migration.v1-v2'`)).toEqual({
+          value: '{"phase":"sessions"}',
+        })
+        const retried = yield* V1Migration.run().pipe(Effect.exit)
+        expect(Exit.isFailure(retried)).toBe(true)
+        if (Exit.isFailure(retried))
+          expect(Cause.pretty(retried.cause)).toContain("scoped file permission resource base is unknown")
+        expect(yield* db.all(sql`SELECT * FROM session_v2`)).toEqual([])
+      }).pipe(Effect.provide(App.layer({ version: "2.0.26-mkchad.1" }))),
     )
   })
 })

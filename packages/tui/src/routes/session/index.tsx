@@ -155,6 +155,8 @@ const TRANSCRIPT_BACKFILL_CHUNK = 60
  * execution. Bridge failures surface fixed guidance and never replay mutations.
  * Direct directory repair follows durable placement; CE children reuse native
  * card navigation with role/instance labels that confer no settlement authority.
+ * Managed V1 System notices show selectable stored history beneath their heading,
+ * without scheduling work or changing ordinary native notice presentation.
  */
 export function Session(props: {
   scrollRef?: (scroll: ScrollBoxRenderable | undefined) => void
@@ -2116,9 +2118,20 @@ function SessionNoticeMessageV2(props: { message: SessionMessageInfo }) {
     <Show
       when={completion()}
       fallback={
-        <InlineToolRow icon="◈" color={theme.text.muted} pending="Notice" complete={true}>
-          {text()}
-        </InlineToolRow>
+        <>
+          <InlineToolRow icon="◈" color={theme.text.muted} pending="Notice" complete={true}>
+            {text()}
+          </InlineToolRow>
+          <Show when={props.message.type === "system" && props.message.metadata?.mkchadV1 && props.message.text}>
+            {(text) => (
+              <box paddingLeft={3}>
+                <text fg={theme.text.base} wrapMode="word">
+                  {text()}
+                </text>
+              </box>
+            )}
+          </Show>
+        </>
       }
     >
       <box

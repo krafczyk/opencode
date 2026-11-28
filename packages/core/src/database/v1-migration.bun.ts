@@ -1,3 +1,4 @@
+/** Bun V1 transcript migration; managed App versions preserve U28 history or refuse before session commit. */
 export * as V1Migration from "./v1-migration.js"
 
 import { Cause, Effect, Layer, Option, Schema, Semaphore } from "effect"
@@ -14,6 +15,11 @@ import { existsSync } from "node:fs"
 import path from "node:path"
 import type { Database as SQLiteDatabase } from "bun:sqlite"
 import { Project } from "@opencode/schema/project"
+import { App } from "../app.js"
+import { PermissionV1 } from "@opencode/schema/permission-v1"
+import { Permission } from "@opencode/schema/permission"
+import { Revert } from "@opencode/schema/session-revert"
+import { ProjectTable } from "../project/sql.js"
 
 export type SourceMessage = {
   readonly id: string
@@ -32,10 +38,26 @@ export type SourcePart = {
   readonly data: string
 }
 
+/**
+ * Source session and SQL-authoritative history. mkchad opts into preservation with
+ * raw legacyPermission JSON. Scoped read/edit/* rules require legacyFileContext:
+ * original session directory/path and captured legacy project worktree/sandboxes,
+ * not roots discovered from today's filesystem or reconstructed from session.path.
+ * Admitted scoped patterns start with a literal relative first segment other than
+ * . or .. (no wildcard or colon), excluding changed root/external coordinates.
+ * Null/absent permissions, empty rules and universal resource rules need no context.
+ */
 export type TransformInput = {
   readonly session: typeof SessionTable.$inferSelect
   readonly messages: ReadonlyArray<SourceMessage>
   readonly parts: ReadonlyArray<SourcePart>
+  readonly mkchad?: boolean
+  readonly legacyPermission?: string | null
+  readonly legacyFileContext?: {
+    readonly directory: string
+    readonly path: string | null
+    readonly roots: ReadonlyArray<string>
+  }
 }
 
 export type Warning = {
@@ -46,6 +68,7 @@ export type Warning = {
   readonly observedType?: string
 }
 
+/** Projection proposal with ordered messages, aggregate state, watermark and native warnings; managed proposals also preserve translated session permissions. */
 export type TransformResult = {
   readonly messages: ReadonlyArray<{
     readonly id: string
@@ -68,6 +91,7 @@ export type TransformResult = {
     | "tokens_cache_write"
     | "revert"
     | "time_compacting"
+    | "permission"
   >
   readonly watermark: number
   readonly warnings: ReadonlyArray<Warning>
@@ -219,6 +243,14 @@ const decodeMessage = Schema.decodeUnknownOption(SessionV1.Info)
 const decodePart = Schema.decodeUnknownOption(SessionV1.Part)
 let runtimeState: RuntimeState = { status: "idle" }
 
+/**
+ * Pure V1-to-current projection. Ordinary calls retain native behavior. Explicit
+ * mkchad calls preserve routed/request/reference history and message reverts,
+ * translate ordered permissions using corroborated legacy file context when
+ * scoped read/edit rules apply, and throw a payload-free preservation refusal
+ * for malformed rows, unknown/different file-resource bases or unrepresentable state.
+ * No attachment I/O, task admission, execution or source mutation occurs.
+ */
 export function transformSession(input: TransformInput): TransformResult {
   const warnings: Warning[] = []
   const messages = input.messages
@@ -268,8 +300,17 @@ export function transformSession(input: TransformInput): TransformResult {
     .filter((item): item is NonNullable<typeof item> => item !== undefined)
     .sort((a, b) => a.row.id.localeCompare(b.row.id))
   const byMessage = Map.groupBy(parts, (item) => item.row.message_id)
+  if (input.mkchad && warnings.length) refuse(input.session.id, warnings[0].reason)
+  if (input.mkchad && [...input.messages, ...input.parts].some((row) => row.session_id !== input.session.id))
+    refuse(input.session.id, "cross-session source reference")
   const paired = new Set<string>()
   const used = new Set(messages.map((item) => item.row.id))
+  const origins = new Map<string, string>()
+  const splitID = (source: string) => {
+    const id = syntheticID(source, used)
+    origins.set(id, source)
+    return id
+  }
   const projected = messages
     .flatMap((item) => {
       if (paired.has(item.row.id)) return []
@@ -283,6 +324,28 @@ export function transformSession(input: TransformInput): TransformResult {
               candidate.value.parentID === item.row.id &&
               candidate.value.summary === true,
           )
+          if (
+            input.mkchad &&
+            (owned.length !== 1 ||
+              (compaction.tail_start_id &&
+                (!messageIDs.has(compaction.tail_start_id) ||
+                  messages.findIndex((source) => source.row.id === compaction.tail_start_id) >=
+                    messages.indexOf(item))))
+          )
+            refuse(input.session.id, `unmappable compaction references: ${item.row.id}`)
+          if (
+            input.mkchad &&
+            (!pairedSummary || pairedSummary.value.error || pairedSummary.value.time.completed === undefined)
+          )
+            return [
+              row(item.row, {
+                id: item.row.id,
+                type: "system",
+                description: "Recorded V1 compaction request (not completed)",
+                text: `Recorded V1 compaction request (not completed; history only, no work scheduled)\n\n${JSON.stringify(compaction)}`,
+                time: { created: item.row.time_created },
+              }),
+            ]
           if (!pairedSummary) return []
           paired.add(pairedSummary.row.id)
           if (pairedSummary.value.error || pairedSummary.value.time.completed === undefined) return []
@@ -316,7 +379,20 @@ export function transformSession(input: TransformInput): TransformResult {
         const visible = owned.filter((part): part is SessionV1.TextPart => part.type === "text" && !part.ignored)
         const files = owned.filter((part): part is SessionV1.FilePart => part.type === "file")
         const agents = owned.filter((part): part is SessionV1.AgentPart => part.type === "agent")
-        if (subtasks.length > 0 && visible.length === 0 && files.length === 0 && agents.length === 0) return []
+        if (subtasks.length > 0 && visible.length === 0 && files.length === 0 && agents.length === 0) {
+          if (!input.mkchad) return []
+          return [
+            row(item.row, {
+              id: item.row.id,
+              type: "system",
+              description: "Recorded V1 subtask history",
+              text: subtasks
+                .map((part) => `Recorded V1 subtask (history only; not scheduled)\n\n${JSON.stringify(part)}`)
+                .join("\n\n"),
+              time: { created: item.row.time_created },
+            }),
+          ]
+        }
         const ordinary = visible.filter((part) => !part.synthetic)
         const synthetic = visible.filter((part) => part.synthetic)
         const attachments = files.flatMap((part) => migrateFile(part))
@@ -324,7 +400,14 @@ export function transformSession(input: TransformInput): TransformResult {
         const text = owned
           .flatMap((part) => {
             if (part.type === "text" && !part.ignored && !part.synthetic) return [part.text]
-            if (part.type === "file" && !part.url.startsWith("data:")) return [unavailableFile(part)]
+            if (input.mkchad && part.type === "subtask")
+              return [`Recorded V1 subtask (history only; not scheduled)\n\n${JSON.stringify(part)}`]
+            if (part.type === "file" && !part.url.startsWith("data:"))
+              return [
+                input.mkchad
+                  ? `Recorded V1 attachment reference (bytes not captured; no file read or fetch)\n\n${JSON.stringify(part)}`
+                  : unavailableFile(part),
+              ]
             return []
           })
           .join("\n\n")
@@ -335,6 +418,7 @@ export function transformSession(input: TransformInput): TransformResult {
             : {}),
         }))
         if (
+          (!input.mkchad || subtasks.length === 0) &&
           ordinary.length === 0 &&
           unavailable.length === 0 &&
           synthetic.length > 0 &&
@@ -361,7 +445,7 @@ export function transformSession(input: TransformInput): TransformResult {
         return [
           user,
           row(item.row, {
-            id: syntheticID(item.row.id, used),
+            id: splitID(item.row.id),
             type: "synthetic",
             text: synthetic.map((part) => part.text).join("\n\n"),
             time: { created: item.row.time_created },
@@ -373,6 +457,7 @@ export function transformSession(input: TransformInput): TransformResult {
       const parent = messages.find((candidate) => candidate.row.id === assistant.parentID)
       const parentParts = parent ? (byMessage.get(parent.row.id)?.map((part) => part.value) ?? []) : []
       if (
+        !input.mkchad &&
         parentParts.some((part) => part.type === "subtask") &&
         owned.some((part) => part.type === "tool" && part.tool === "task")
       )
@@ -435,7 +520,40 @@ export function transformSession(input: TransformInput): TransformResult {
         }),
       ]
     })
-    .map((item, seq) => ({ ...item, seq }))
+    .map((item, seq) => ({
+      ...item,
+      seq,
+      ...(input.mkchad
+        ? {
+            data: {
+              ...item.data,
+              metadata: {
+                mkchadV1: {
+                  messageID: origins.get(item.id) ?? item.id,
+                  partIDs: (byMessage.get(origins.get(item.id) ?? item.id) ?? []).map((part) => part.row.id),
+                  sources: messages
+                    .filter(
+                      (source) =>
+                        source.row.id === (origins.get(item.id) ?? item.id) ||
+                        (item.type === "compaction" &&
+                          source.value.role === "assistant" &&
+                          source.value.parentID === item.id &&
+                          paired.has(source.row.id)),
+                    )
+                    .map((source) => ({
+                      messageID: source.row.id,
+                      data: Option.getOrUndefined(decodeJson(source.row.data)),
+                      parts: (byMessage.get(source.row.id) ?? []).map((part) => ({
+                        partID: part.row.id,
+                        data: Option.getOrUndefined(decodeJson(part.row.data)),
+                      })),
+                    })),
+                },
+              },
+            },
+          }
+        : {}),
+    }))
   const last = projected.at(-1)
   const notice = last === undefined ? undefined : legacyToolNotice(projected)
   const migrated =
@@ -463,6 +581,17 @@ export function transformSession(input: TransformInput): TransformResult {
     if (owned.some((part) => part.value.type === "compaction")) return false
     return !owned.some((part) => part.value.type === "subtask") || !owned.every((part) => part.value.type === "subtask")
   })
+  if (input.mkchad) {
+    for (const message of migrated)
+      if (
+        Option.isNone(
+          Schema.decodeUnknownOption(SessionMessage.Info)({ id: message.id, type: message.type, ...message.data }),
+        )
+      )
+        refuse(input.session.id, `unrepresentable current message: ${message.id}`)
+    if (input.legacyPermission === undefined && input.session.permission !== null)
+      refuse(input.session.id, "legacy permission source was not supplied")
+  }
   return {
     messages: migrated,
     session: {
@@ -482,12 +611,89 @@ export function transformSession(input: TransformInput): TransformResult {
       tokens_reasoning: assistants.reduce((total, item) => total + item.tokens.reasoning, 0),
       tokens_cache_read: assistants.reduce((total, item) => total + item.tokens.cache.read, 0),
       tokens_cache_write: assistants.reduce((total, item) => total + item.tokens.cache.write, 0),
-      revert: null,
+      revert: input.mkchad ? preserveRevert(input.session, migrated) : null,
+      ...(input.mkchad ? { permission: preservePermission(input) } : {}),
       time_compacting: null,
     },
     watermark: migrated.length - 1,
     warnings,
   }
+}
+
+function refuse(sessionID: string, reason: string): never {
+  throw new Error(`MkChad V1 preservation refused for ${sessionID}: ${reason}`)
+}
+
+function preserveRevert(session: TransformInput["session"], messages: TransformResult["messages"]) {
+  if (session.revert === null) return null
+  if ("partID" in session.revert) refuse(session.id, "part-level revert has no current runtime boundary")
+  const revert = Option.getOrUndefined(
+    Schema.decodeUnknownOption(Revert, { onExcessProperty: "error" })(session.revert),
+  )
+  if (!revert) refuse(session.id, "unrepresentable revert state")
+  if (!messages.some((message) => message.id === revert.messageID))
+    refuse(session.id, "revert message boundary has no visible output")
+  return revert
+}
+
+function preservePermission(
+  input: Pick<TransformInput, "legacyPermission" | "legacyFileContext"> & {
+    readonly session: { readonly id: string; readonly directory: string }
+  },
+): Permission.Ruleset | null {
+  if (input.legacyPermission == null) return null
+  const rules = Option.getOrUndefined(
+    Schema.decodeUnknownOption(Schema.fromJsonString(PermissionV1.Ruleset), { onExcessProperty: "error" })(
+      input.legacyPermission,
+    ),
+  )
+  if (!rules) refuse(input.session.id, "unrepresentable legacy permissions")
+  // These native action renames are one-to-one. Collapsing write/patch into edit
+  // would widen a Session grant; wildcard expressions over renamed names cannot
+  // be translated by renaming one literal either.
+  if (
+    rules.some(
+      (rule) =>
+        ["write", "patch", "apply_patch", "todowrite"].includes(rule.permission) ||
+        (rule.permission !== "*" && /[?*]/.test(rule.permission)),
+    )
+  )
+    refuse(input.session.id, "permission action has no equivalent current mapping")
+  const scoped = rules.filter((rule) => ["read", "edit", "*"].includes(rule.permission) && !/^\*+$/.test(rule.pattern))
+  if (scoped.length) {
+    const context = input.legacyFileContext
+    if (
+      !context ||
+      context.path === null ||
+      !path.isAbsolute(context.directory) ||
+      !path.isAbsolute(input.session.directory)
+    )
+      refuse(input.session.id, "scoped file permission resource base is unknown")
+    // Project.worktree can be a different canonical checkout. Only a captured root
+    // agreeing with the original Session path identifies the legacy resource base.
+    const bases = [
+      ...new Set(context.roots.filter((root) => path.isAbsolute(root)).map((root) => path.normalize(root))),
+    ].filter((root) => path.relative(root, context.directory).replaceAll("\\", "/") === context.path)
+    if (bases.length !== 1) refuse(input.session.id, "scoped file permission resource base is unknown")
+    if (path.relative(bases[0], input.session.directory) !== "")
+      refuse(input.session.id, "scoped file permission resource base differs from retained Location")
+    // Equal bases only align internal non-root resources. V1 uses empty text for
+    // the root and relative escapes for external files; FileAccess uses "." and
+    // absolute external resources. An anchored literal first segment cannot match
+    // any of these changed coordinates, regardless of later wildcard segments.
+    if (
+      scoped.some((rule) => {
+        const first = rule.pattern.replaceAll("\\", "/").split("/")[0]
+        return !first || first === "." || first === ".." || /[*?:]/.test(first)
+      })
+    )
+      refuse(input.session.id, "file permission pattern has unproven external/root coordinates")
+  }
+  return rules.map((rule) => ({
+    action: rule.permission === "bash" ? "shell" : rule.permission === "task" ? "subagent" : rule.permission,
+    resource: rule.pattern,
+    effect: rule.action,
+  }))
 }
 
 export function status(): Effect.Effect<Status, never, Database.Service> {
@@ -502,6 +708,7 @@ export function status(): Effect.Effect<Status, never, Database.Service> {
   })
 }
 
+/** Scoped asynchronous startup migration; status() exposes progress or refusal without admitting or resuming work. */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     runtimeState = { status: "running", progress: { label: "Clearing old events" } }
@@ -531,14 +738,39 @@ function updateProgress(progress: Progress) {
   if (runtimeState.status === "running") runtimeState = { status: "running", progress }
 }
 
+/**
+ * Migrate using the existing durable cursor and per-session transaction. App's
+ * managed -mkchad. version selects preservation; native Apps retain the baseline.
+ * Refusals defect the run (layer exposes error status), rolling back that session
+ * and cursor. Completed databases are not repaired; operators must restore retained
+ * originals before retry. Legacy project roots are captured before synthetic global
+ * insertion/auxiliary import on a fresh migration; partial runs cannot attest those
+ * original roots and refuse scoped file permissions. An identified source base must
+ * equal the retained Location. No patterns are rebased. Options only select the
+ * existing auxiliary source path.
+ */
 export function run(options: Options = {}): Effect.Effect<RunResult, never, Database.Service | Global.Service> {
   return lock.withPermit(
     Effect.gen(function* () {
       const db = (yield* Database.Service).db
       const global = yield* Global.Service
+      const mkchad = /-mkchad\./.test((yield* App.Metadata).version)
       const state = yield* readState(db)
       if (state?.phase === "completed") return { status: "completed" as const }
       if (!(yield* hasLegacySessions(db))) return { status: "completed" as const }
+      if (mkchad && state?.phase === "sessions")
+        for (const session of yield* db.all<{ id: string; directory: string; permission: string }>(
+          sql`SELECT id, directory, permission FROM session WHERE permission IS NOT NULL`,
+        ))
+          preservePermission({ session, legacyPermission: session.permission })
+      const legacyProjects =
+        mkchad && state === undefined
+          ? new Map(
+              (yield* db
+                .select({ id: ProjectTable.id, worktree: ProjectTable.worktree, sandboxes: ProjectTable.sandboxes })
+                .from(ProjectTable)).map((project) => [project.id, project]),
+            )
+          : undefined
       const now = Date.now()
       yield* db.run(sql`
           INSERT OR IGNORE INTO project (id, worktree, time_created, time_updated, time_active, sandboxes)
@@ -634,7 +866,29 @@ export function run(options: Options = {}): Effect.Effect<RunResult, never, Data
               const sourceParts = yield* tx.all<SourcePart>(
                 sql`SELECT id, message_id, session_id, time_created, time_updated, data FROM part WHERE session_id = ${next.id}`,
               )
-              const transformed = transformSession({ session: next, messages: sourceMessages, parts: sourceParts })
+              const legacy = mkchad
+                ? yield* tx.get<{
+                    permission: string | null
+                    directory: string
+                    path: string | null
+                    project_id: string
+                  }>(sql`SELECT permission, directory, path, project_id FROM session WHERE id = ${next.id}`)
+                : undefined
+              const legacyProject = legacy ? legacyProjects?.get(Project.ID.make(legacy.project_id)) : undefined
+              const transformed = transformSession({
+                session: next,
+                messages: sourceMessages,
+                parts: sourceParts,
+                mkchad,
+                legacyPermission: legacy?.permission,
+                legacyFileContext: legacy
+                  ? {
+                      directory: legacy.directory,
+                      path: legacy.path,
+                      roots: legacyProject ? [legacyProject.worktree, ...legacyProject.sandboxes] : [],
+                    }
+                  : undefined,
+              })
               yield* Effect.forEach(transformed.warnings, (warning) =>
                 Effect.logWarning("Skipped V1 migration row", warning),
               )

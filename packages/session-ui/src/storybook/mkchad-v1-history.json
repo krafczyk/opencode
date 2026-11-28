@@ -1,0 +1,70 @@
+[
+  {
+    "id": "msg_subtask",
+    "type": "system",
+    "description": "Recorded V1 subtask history",
+    "text": "Recorded V1 subtask (history only; not scheduled)\n\n{\"id\":\"prt_subtask\",\"sessionID\":\"ses_test\",\"messageID\":\"msg_subtask\",\"type\":\"subtask\",\"prompt\":\"Retained routed prompt <history>\\nInspect the original file\",\"description\":\"Original review request\",\"agent\":\"review\",\"model\":{\"providerID\":\"original-provider\",\"modelID\":\"original-model\"},\"command\":\"review-original\"}",
+    "time": { "created": 1 },
+    "metadata": {
+      "mkchadV1": {
+        "messageID": "msg_subtask",
+        "partIDs": ["prt_subtask"],
+        "sources": [
+          {
+            "messageID": "msg_subtask",
+            "data": {
+              "role": "user",
+              "time": { "created": 1 },
+              "agent": "build",
+              "model": { "providerID": "p", "modelID": "m" }
+            },
+            "parts": [
+              {
+                "partID": "prt_subtask",
+                "data": {
+                  "id": "prt_subtask",
+                  "type": "subtask",
+                  "prompt": "Retained routed prompt <history>\nInspect the original file",
+                  "description": "Original review request",
+                  "agent": "review",
+                  "command": "review-original",
+                  "model": { "providerID": "original-provider", "modelID": "original-model" }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "msg_compaction",
+    "type": "system",
+    "description": "Recorded V1 compaction request (not completed)",
+    "text": "Recorded V1 compaction request (not completed; history only, no work scheduled)\n\n{\"id\":\"prt_compaction\",\"sessionID\":\"ses_test\",\"messageID\":\"msg_compaction\",\"type\":\"compaction\",\"auto\":true,\"overflow\":true}",
+    "time": { "created": 2 },
+    "metadata": {
+      "mkchadV1": {
+        "messageID": "msg_compaction",
+        "partIDs": ["prt_compaction"],
+        "sources": [
+          {
+            "messageID": "msg_compaction",
+            "data": {
+              "role": "user",
+              "time": { "created": 2 },
+              "agent": "build",
+              "model": { "providerID": "p", "modelID": "m" }
+            },
+            "parts": [
+              {
+                "partID": "prt_compaction",
+                "data": { "id": "prt_compaction", "type": "compaction", "auto": true, "overflow": true }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+]

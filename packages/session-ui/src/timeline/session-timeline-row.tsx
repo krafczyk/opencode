@@ -53,6 +53,10 @@ export type SessionUserPresentation = {
   references?: SessionUserAttachmentReference[]
 }
 
+/** Create keyed transcript rows from the supplied projection and presentation/disclosure callbacks.
+ * Managed V1 System notices retain their heading and expose stored text as selectable, inert history;
+ * ordinary notices keep their existing presentation. Returns a Row component; no work is scheduled.
+ */
 export function createSessionTimelineRowRenderer(input: {
   sessionID: Accessor<string>
   status: Accessor<SessionStatus>
@@ -486,6 +490,12 @@ export function createSessionTimelineRowRenderer(input: {
     const inset = () => (props.grouped ? "" : padding())
     const message = createMemo(() => input.projection.messageByID().get(props.messageID))
 
+    const history = createMemo(() => {
+      const value = message()
+
+      return value?.type === "system" && value.metadata?.mkchadV1 ? value.text : undefined
+    })
+
     const compaction = createMemo(() => {
       const value = message()
 
@@ -591,7 +601,7 @@ export function createSessionTimelineRowRenderer(input: {
                         <Dynamic
                           component={href() ? "a" : "div"}
                           data-slot="session-timeline-notice"
-                          class={`block w-full truncate ${props.grouped ? "py-1" : "pt-3 pb-1"} text-13-regular leading-text-compact text-text-weak ${inset()}`}
+                          class={`block w-full ${history() ? "min-w-0" : "truncate"} ${props.grouped ? "py-1" : "pt-3 pb-1"} text-13-regular leading-text-compact text-text-weak ${inset()}`}
                           classList={{ "cursor-pointer": clickable() }}
                           href={href()}
                           role={clickable() && !href() ? "link" : undefined}
@@ -612,6 +622,13 @@ export function createSessionTimelineRowRenderer(input: {
                                 <Show when={message()?.type !== "agent-switched"}>{" · "}</Show>
                                 <bdi dir="auto">{data()}</bdi>
                               </span>
+                            )}
+                          </Show>
+                          <Show when={history()}>
+                            {(text) => (
+                              <pre class="whitespace-pre-wrap [overflow-wrap:anywhere] select-text text-[14px] leading-text-base text-text-base">
+                                {text()}
+                              </pre>
                             )}
                           </Show>
                         </Dynamic>
