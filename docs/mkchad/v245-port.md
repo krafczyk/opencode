@@ -129,6 +129,23 @@ This unit does not implement tracked-child execution, serving/resource receipts,
 child permissions or scratch cleanup. External CE consumer and installed-runtime
 qualification remain pending.
 
+### CE execution-lifetime foundation
+
+The native run coordinator now retains exclusive process-local execution handles,
+exact-handle interruption and independently observable resource closure. Failed
+closure cannot produce a successful resource receipt. Inherited descendant drains
+retain their resource and lifecycle gates, while ordinary wakes and joins preserve
+the upstream behavior. The adaptation keeps 2.4.5's continued-recovery position,
+draining snapshots, tracing isolation and settlement-window interruption behavior.
+
+`ce-owned-coordinator-subsystem` passes 116 tests across the coordinator, new owned
+handle contracts, native Session execution and subagent-report neighbors. Core
+typecheck and exact-path lint pass (`ce-owned-core-types-final`,
+`ce-owned-coordinator-lint`). This is the coordinator foundation only: Job/Shell
+resource producers, tracked-child execution, serving receipts and scratch cleanup
+are not yet integrated. The full repository check remains deferred until the port
+groups are integrated; no installed or live-runtime qualification is implied.
+
 ### Remaining execution port
 
 The attempted large CE patch encountered substantial changes in native background
