@@ -25,25 +25,34 @@ export const make = (
     const get = store
       .get(sessionID)
       .pipe(Effect.flatMap((session) => (session ? Effect.succeed(session) : new NotFoundError({ sessionID }))))
-    yield* get
-    const id = input.id ?? SessionMessage.ID.create()
-    const admitted = yield* inbox
-      .admit({
-        id,
-        sessionID,
-        item: {
-          type: "synthetic",
-          delivery: input.delivery ?? "steer",
-          payload: SessionInbox.SyntheticPayload.make({
-            text: input.text,
-            description: input.description,
-            metadata: input.metadata,
-          }),
-        },
-      })
-      .pipe(
-        Effect.catchTag("SessionInbox.LifecycleConflict", () => new SyntheticConflictError({ sessionID, inputID: id })),
-      )
+    const admitted = yield* inbox.serialized(
+      sessionID,
+      Effect.gen(function* () {
+        yield* get
+        const id = input.id ?? SessionMessage.ID.create()
+        const admitted = yield* inbox
+          .admit({
+            id,
+            sessionID,
+            item: {
+              type: "synthetic",
+              delivery: input.delivery ?? "steer",
+              payload: SessionInbox.SyntheticPayload.make({
+                text: input.text,
+                description: input.description,
+                metadata: input.metadata,
+              }),
+            },
+          })
+          .pipe(
+            Effect.catchTag(
+              "SessionInbox.LifecycleConflict",
+              () => new SyntheticConflictError({ sessionID, inputID: id }),
+            ),
+          )
+        return admitted
+      }),
+    )
     if (input.resume !== false && !(yield* get).revert) yield* wake(sessionID)
     return admitted
   }, Effect.uninterruptible)

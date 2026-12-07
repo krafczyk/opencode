@@ -30,6 +30,10 @@ export function host(overrides: Overrides = {}): Plugin.Context {
         },
       }),
     options: {},
+    mkchad: overrides.mkchad ?? {
+      delivery: () => Effect.die("unused mkchad.delivery"),
+      environment: () => Effect.die("unused mkchad.environment"),
+    },
     rpc:
       overrides.rpc ??
       Object.assign(

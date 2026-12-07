@@ -110,6 +110,8 @@ export interface PublishOptions<E = never> {
    * A failure rolls back the transaction, publishes nothing and surfaces from `publish`.
    */
   readonly commit?: (seq: number) => Effect.Effect<void, E>
+  /** Capture post-commit observer notification without awaiting it under an admission lock. The caller must run the captured interruptible Effect after releasing its lock. Failed projection captures nothing. */
+  readonly deferNotification?: (notification: Effect.Effect<void>) => void
 }
 
 export type PublishInput<D extends Event.DurableDefinition = Event.DurableDefinition, E = never> = readonly [
@@ -466,6 +468,7 @@ export function configured(options?: Options) {
           definition: D,
           event: Event.Payload<D>,
           commit?: PublishOptions<E>["commit"],
+          deferNotification?: PublishOptions["deferNotification"],
         ) {
           return Effect.gen(function* () {
             if (!definition.durable && commit)
@@ -482,7 +485,8 @@ export function configured(options?: Options) {
                   const committed = yield* commitDurableEvent(definition, event as Event.Payload, undefined, commit)
                   if (!committed) return event
                   event = committed.event as Event.Payload<D>
-                  yield* notify(event as Event.Payload, true)
+                  if (deferNotification) deferNotification(notify(event as Event.Payload, true))
+                  else yield* notify(event as Event.Payload, true)
                   return event
                 }),
               )
@@ -547,7 +551,7 @@ export function configured(options?: Options) {
         ) {
           return Effect.gen(function* () {
             const event = (yield* makePayload(definition, data, options)) as Event.Payload<D>
-            return yield* publishEvent(definition, event, options?.commit)
+            return yield* publishEvent(definition, event, options?.commit, options?.deferNotification)
           })
         }
 

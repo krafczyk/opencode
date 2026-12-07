@@ -398,6 +398,10 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             description:
               "false adds the message to the inbox without starting the agent; it is delivered the next time the session runs.",
           }),
+          request: Schema.Struct({
+            id: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
+            retry: Schema.Boolean.pipe(Schema.optional),
+          }).pipe(Schema.optional),
         }),
         success: Schema.Struct({ data: SessionInbox.User }),
         error: [ConflictError, InvalidRequestError, SessionNotFoundError, SkillLoadError],
@@ -408,7 +412,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             identifier: "session.prompt",
             summary: "Send message",
             description:
-              "Send a user message and start the agent unless resume is false. Returns once the message is queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or the session.execution.* events, then read the reply with GET /api/session/:sessionID/message.",
+              "Send authenticated user input and start the agent unless resume is false. Returns once queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or session.execution.* events, then read GET /api/session/:sessionID/message. Optional request binds a bounded strict identity to the exact original session/payload/delivery; identical retries reuse admission, conflicts or unknown retry=true return 409. Ownership is host-local, not JSON origin metadata; restart refuses retained identities.",
           }),
         ),
     )
@@ -422,9 +426,13 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             description: "The command's arguments.",
           }),
           delivery: SessionInbox.Delivery.pipe(Schema.optional),
+          request: Schema.Struct({
+            id: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
+            retry: Schema.Boolean.pipe(Schema.optional),
+          }).pipe(Schema.optional),
         }),
         success: HttpApiSchema.NoContent,
-        error: [SessionNotFoundError, CommandNotFoundError, CommandExecutionError],
+        error: [ConflictError, SessionNotFoundError, CommandNotFoundError, CommandExecutionError],
       })
         .middleware(sessionLocationMiddleware)
         .annotateMerge(
@@ -432,7 +440,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             identifier: "session.command",
             summary: "Run command",
             description:
-              "Run a named command in the session. Most commands send a prompt, so like session.prompt this returns before the agent finishes.",
+              "Execute an authenticated user command callback. Most commands send a prompt, returning before the agent finishes. Optional request binds a bounded strict identity before callback execution; identical retries reuse its result without repeated side effects, conflicts/unknown retries return 409. Expansion provenance requires the explicit one-use callback continuation; children remain internal. Restart refuses retained identities.",
           }),
         ),
     )

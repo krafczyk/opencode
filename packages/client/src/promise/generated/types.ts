@@ -4056,6 +4056,7 @@ export type SessionPromptInput = {
   readonly metadata?: { readonly [x: string]: JsonValue } | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
   readonly resume?: boolean | null | undefined
+  readonly request?: { readonly id: string; readonly retry?: boolean | null } | null | undefined
 }
 
 export type SessionPromptOutput = { data: SessionInboxUser }["data"]
@@ -4086,6 +4087,7 @@ export type SessionCommandInput = {
       }>
     | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
+  readonly request?: { readonly id: string; readonly retry?: boolean | null } | null | undefined
 }
 
 export type SessionCommandOutput = void
