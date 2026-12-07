@@ -560,7 +560,7 @@ export const layer = Layer.effect(
           ? budget
           : Math.max(budget, summaryRoom(context.model.limit, prepared.request.maxTokens))
       const result = yield* deliver(
-        trigger,
+        { ...trigger, context: prepared.context },
         prepared,
         budget - overhead,
         send,
@@ -614,7 +614,12 @@ export const layer = Layer.effect(
         if (ai.canCompact(request, { mechanism: "trigger" })) {
           return Effect.gen(function* () {
             const history = yield* SessionHistory.load(db, context.session.id, "local").pipe(Effect.orDie)
-            const retained = recentUserMessages(history, context.model, keep)
+            const projected = yield* requests.projectText({
+              sessionID: context.session.id,
+              kind: "compaction",
+              messages: history,
+            })
+            const retained = recentUserMessages(projected, context.model, keep)
             const response = yield* llm.compact(request, { ...prepared.options, mechanism: "trigger" })
             return yield* toResult([...retained, Message.assistant(response.checkpoint)], response.usage)
           })
@@ -627,7 +632,7 @@ export const layer = Layer.effect(
         return unsupported(`Native compaction is not supported for ${request.model.provider}/${request.model.api.name}`)
       }
 
-      return yield* deliver(trigger, prepared, budget, send)
+      return yield* deliver({ ...trigger, context: prepared.context }, prepared, budget, send)
     })
 
     /**
@@ -877,14 +882,19 @@ export const layer = Layer.effect(
      * output to it would leave next to no room. A prompt the estimate undersells is rejected and shrunk like any
      * other.
      */
-    const prepare = (
+    const prepare = Effect.fnUntraced(function* (
       context: SessionContext.Loaded,
       messages: ReadonlyArray<SessionMessage.Info>,
       budget: number,
       webSocket?: "session",
-    ) => {
-      const base = transcript(context, messages)
-      return requests.compaction({
+    ) {
+      const projected = yield* requests.projectText({
+        sessionID: context.session.id,
+        kind: "compaction",
+        messages,
+      })
+      const base = transcript(context, projected)
+      const prepared = yield* requests.compaction({
         session: context.session,
         agent: context.agent.id,
         model: context.model,
@@ -894,7 +904,8 @@ export const layer = Layer.effect(
         webSocket,
         inputTokens: { measured: budget, estimated: 0 },
       })
-    }
+      return { ...prepared, context: { ...context, messages: projected } }
+    })
 
     /** A request hook supplied the summary itself, so no model call happens. */
     const fromHook = (context: SessionContext.Loaded, supplied: SessionCompactionResult, background?: Background) => {

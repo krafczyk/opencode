@@ -20,6 +20,7 @@ import { ToolOutput } from "../../tool-output.js"
 import { QuestionTool } from "../../tool/plugin/question.js"
 import { StepFailedError } from "../error.js"
 import { SessionEvent } from "../event.js"
+import { AssistantObservation } from "../assistant-observation.js"
 import { SessionMessage } from "../message.js"
 import { SessionModelRequest } from "../model-request.js"
 import { SessionSchema } from "../schema.js"
@@ -367,7 +368,7 @@ export const make = Effect.gen(function* () {
           const usage = record.finish ? SessionUsage.record(record.finish.usage, input.model.cost) : undefined
           if (usage) yield* Effect.annotateCurrentSpan("opencode.usage.cost_usd", usage.cost)
           if (record.failure) yield* publisher.publishStepFailure({ ...usage, snapshot, files })
-          if (record.finish && usage && !record.failure)
+          if (record.finish && usage && !record.failure) {
             yield* bus.publish(SessionEvent.Step.Ended, {
               sessionID: input.sessionID,
               assistantMessageID: yield* publisher.startAssistant(),
@@ -378,6 +379,10 @@ export const make = Effect.gen(function* () {
               snapshot,
               files,
             })
+            const observation = yield* Effect.serviceOption(AssistantObservation.Service)
+            if (observation._tag === "Some")
+              yield* observation.value.completed(input.sessionID, input.assistantMessageID)
+          }
         }
 
         if (llmError && retry?.retry && tools.declines.length === 0 && !tools.interrupted)

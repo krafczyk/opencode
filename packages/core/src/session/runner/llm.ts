@@ -280,7 +280,7 @@ const layer = Layer.effect(
           model: loaded.model,
           tools: loaded.tools,
           initial: loaded.initial,
-          messages: loaded.messages,
+          messages: yield* context.request.projectText({ sessionID, kind: "primary", messages: loaded.messages }),
         })
         const prepared = yield* context.request
           .primary({

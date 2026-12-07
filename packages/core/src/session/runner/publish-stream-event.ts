@@ -10,6 +10,7 @@ import { isReadonlyArrayNonEmpty } from "effect/Array"
 import { Bus } from "../../bus.js"
 import { SessionEvent } from "../event.js"
 import { SessionMessage } from "../message.js"
+import { AssistantObservation } from "../assistant-observation.js"
 import { SessionSchema } from "../schema.js"
 import { SessionError } from "@opencode/schema/session-error"
 import { Money } from "@opencode/schema/money"
@@ -144,6 +145,8 @@ export const createStreamEventPublisher = (bus: Pick<Bus.Interface, "publish">, 
       snapshot,
       started: input.started,
     })
+    const observation = yield* Effect.serviceOption(AssistantObservation.Service)
+    if (observation._tag === "Some") yield* observation.value.started(input.sessionID, assistantMessageID)
     return assistantMessageID
   })
   const currentAssistantMessageID = () =>

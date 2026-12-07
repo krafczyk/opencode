@@ -167,6 +167,32 @@ const prompt = (sessionID: Session.ID, text: string) =>
     })
   })
 
+it.effect("projects complete initial user text before title truncation without rewriting it", () =>
+  Effect.gen(function* () {
+    yield* enableTitleAgent
+    const sessionID = Session.ID.create()
+    yield* insertSession(sessionID)
+    const text = `${"x".repeat(10_000)} consumed command`
+    yield* prompt(sessionID, text)
+    const hooks = yield* PluginHooks.Service
+    yield* hooks.register("session", "text.project", (event) =>
+      Effect.sync(() => {
+        expect(event.kind).toBe("title")
+        expect(event.sources).toHaveLength(1)
+        expect(event.sources[0].source.text).toBe(text)
+        event.sources[0].text = "projected title source"
+      }),
+    )
+    const title = yield* SessionTitle.Service
+    yield* title.generate(sessionID)
+    expect(requests).toHaveLength(1)
+    expect(Message.text(requests[0].messages[0])).toContain("projected title source")
+    expect(Message.text(requests[0].messages[0])).not.toContain("consumed command")
+    const store = yield* SessionStore.Service
+    expect(yield* store.context(sessionID)).toMatchObject([{ text }])
+  }),
+)
+
 const small = Model.Info.make({
   ...Model.Info.default(Provider.ID.make("test"), Model.ID.make("title-small")),
   family: Model.Family.make("gpt-luna"),

@@ -251,15 +251,27 @@ const withRecentText = Effect.fnUntraced(function* (
   const first = entries[0]
   const compaction = first?.message
   if (compaction?.type !== "compaction" || compaction.status !== "completed") return entries
+  const kept = yield* recentSources(db, sessionID, first.seq, compaction)
+  if (!kept) return entries
+  const recent = kept.map(SessionRecentText.messageToText).filter(Boolean).join("\n\n")
+  return [{ ...first, message: { ...compaction, metadata: { ...compaction.metadata, recent } } }, ...entries.slice(1)]
+})
+
+const recentSources = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  before: number,
+  compaction: SessionMessage.CompactionCompleted,
+) {
   const keepID = compaction.metadata?.keepID
-  if (!Schema.is(SessionMessage.ID)(keepID)) return entries
+  if (!Schema.is(SessionMessage.ID)(keepID)) return undefined
   const start = yield* db
     .select({ seq: SessionMessageTable.seq })
     .from(SessionMessageTable)
     .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.id, keepID)))
     .get()
     .pipe(Effect.orDie)
-  if (!start) return entries
+  if (!start) return undefined
   const rows = yield* db
     .select()
     .from(SessionMessageTable)
@@ -267,16 +279,48 @@ const withRecentText = Effect.fnUntraced(function* (
       and(
         eq(SessionMessageTable.session_id, sessionID),
         gte(SessionMessageTable.seq, start.seq),
-        lt(SessionMessageTable.seq, first.seq),
+        lt(SessionMessageTable.seq, before),
       ),
     )
     .orderBy(asc(SessionMessageTable.seq))
     .all()
     .pipe(Effect.orDie)
   // The recent text names attachments by mime and name only, so their bytes are never read.
-  const kept = yield* Effect.forEach(yield* withParts(db, rows), decodeStoredRow, { concurrency: 1 })
-  const recent = kept.map(SessionRecentText.messageToText).filter(Boolean).join("\n\n")
-  return [{ ...first, message: { ...compaction, metadata: { ...compaction.metadata, recent } } }, ...entries.slice(1)]
+  return yield* Effect.forEach(yield* withParts(db, rows), decodeStoredRow, { concurrency: 1 })
+})
+
+/** Projects this Session's active and exact keepID-referenced source messages in one callback, before rebuilding recent text. The callback preserves message order/identity and edits only user text. Reads the bounded retained range without hydrating attachment bytes; anonymous checkpoints remain unchanged. Returns transient copies without writes. Malformed retained rows fail with MessageDecodeError; callback defects/interruption abort without raw fallback. */
+export const projectText = Effect.fn("SessionHistory.projectText")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  messages: ReadonlyArray<SessionMessage.Info>,
+  project: <Message extends SessionMessage.Info | SessionStored.User>(
+    messages: ReadonlyArray<Message>,
+  ) => Effect.Effect<ReadonlyArray<Message>>,
+) {
+  const first = messages[0]
+  if (
+    first?.type !== "compaction" ||
+    first.status !== "completed" ||
+    !Schema.is(SessionMessage.ID)(first.metadata?.keepID)
+  )
+    return yield* project(messages)
+  const row = yield* db
+    .select({ seq: SessionMessageTable.seq })
+    .from(SessionMessageTable)
+    .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.id, first.id)))
+    .get()
+    .pipe(Effect.orDie)
+  if (!row) return yield* project(messages)
+  const kept = yield* recentSources(db, sessionID, row.seq, first)
+  if (!kept) return yield* project(messages)
+  const projected = yield* project([...kept, ...messages])
+  const recent = projected.slice(0, kept.length).map(SessionRecentText.messageToText).filter(Boolean).join("\n\n")
+  return messages.map((message, index) => {
+    if (index === 0) return { ...first, metadata: { ...first.metadata, recent } }
+    const source = projected[kept.length + index]
+    return message.type === "user" && source?.type === "user" ? { ...message, text: source.text } : message
+  })
 })
 
 export const load = Effect.fn("SessionHistory.load")(function* (

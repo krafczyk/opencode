@@ -54,6 +54,7 @@ export interface Interface {
     callback: Callback<Domains[Domain][Name], Failures[Domain][Name]>,
     options?: ModelHookOptions,
   ) => Effect.Effect<State.Registration, never, Scope.Scope>
+  /** Runs registered callbacks in order on the draft, returning it after completion. Callback failures/interruption propagate. For text.project, disposal of any participating registration before the chain completes defects instead of returning a stale projection; other hook snapshot semantics are unchanged. */
   readonly trigger: <Domain extends keyof Domains, Name extends keyof Domains[Domain] & keyof Failures[Domain]>(
     domain: Domain,
     name: Name,
@@ -89,11 +90,18 @@ const layer = Layer.effect(
     )
 
     const trigger: Interface["trigger"] = Effect.fnUntraced(function* (domain, name, event) {
-      for (const entry of callbacks.get(key(domain, name)) ?? []) {
+      const entries = callbacks.get(key(domain, name)) ?? []
+      for (const entry of entries) {
         if (entry.options?.providerID !== undefined && entry.options.providerID !== eventProviderID(event)) continue
         const result: Effect.Effect<void, Failures[typeof domain][typeof name]> = entry.callback(event)
         yield* result
       }
+      if (
+        domain === "session" &&
+        name === "text.project" &&
+        entries.some((entry) => !callbacks.get(key(domain, name))?.includes(entry))
+      )
+        return yield* Effect.die(new Error("Text projection was disposed during derivation"))
       return event
     })
 

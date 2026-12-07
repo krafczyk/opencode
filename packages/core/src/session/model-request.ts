@@ -1,3 +1,4 @@
+/** Location-scoped request preparation and exact-source transient text projection. Derivation never rewrites accepted history or grants delivery/serving authority. */
 export * as SessionModelRequest from "./model-request.js"
 
 import {
@@ -35,18 +36,21 @@ import { Cause, Context, Effect, Layer, Result, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { App } from "../app.js"
+import { Database } from "../database/database.js"
 import { Instructions } from "../instructions/index.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
 import { QuestionTool } from "../tool/plugin/question.js"
 import { Tool } from "../tool.js"
 import { SessionAffinity } from "./affinity.js"
+import { SessionHistory } from "./history.js"
 import { SessionModelTransport } from "./model-transport.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionSystemPrompt } from "./system-prompt.js"
 import { toLLMMessages } from "./runner/to-llm-message.js"
 import type { SessionMessage } from "./message.js"
+import type { SessionStored } from "./stored.js"
 
 const IMAGE_BYTES_TRIGGER = 25 * 1024 * 1024 // 25 MiB
 const IMAGE_BYTES_TARGET = 15 * 1024 * 1024 // 15 MiB
@@ -253,14 +257,21 @@ export const boundImages = (messages: LLMRequest["messages"]) => {
 
 type Definitions = PluginHooks.Domains["session"]["context"]["tools"]
 
-/** Builds the model request for each session flow. Each entry runs its own plugin hook. */
+/** Builds transient model requests and source-correlated user text for each Session flow. Hook defects and interruption abort derivation without rewriting durable input. */
 export interface Interface {
+  /** Projects complete user text for this Session/kind before lowering or flattening, including exact keepID-referenced recent sources. Returns copied user messages, a rebuilt referenced checkpoint and unchanged other messages, preserving attachments and anonymous summaries. Hooks receive only captured ID/text drafts; edits cannot redirect correspondence, and sources altered while awaiting hooks remain unchanged. Without hooks, returns the original array. Reads referenced history but never writes it or admits work. Malformed referenced rows, non-string outputs, callback defects, interruption and mid-callback disposal abort without raw fallback. */
+  readonly projectText: (input: {
+    readonly sessionID: SessionSchema.ID
+    readonly kind: SessionRequestKind
+    readonly messages: ReadonlyArray<SessionMessage.Info>
+  }) => Effect.Effect<ReadonlyArray<SessionMessage.Info>>
   readonly primary: (input: Input) => Effect.Effect<Prepared<SessionContext>>
   readonly compaction: (input: Input) => Effect.Effect<Prepared<SessionCompaction>>
   readonly generate: (input: Input) => Effect.Effect<Prepared<SessionGenerate>>
   readonly title: (input: Input) => Effect.Effect<Prepared<SessionTitle>>
 }
 
+/** Request/projection service tag. Its Location layer captures hooks, transport, application metadata and the history database; constructing the tag performs no I/O. */
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionModelRequest") {}
 
 export const layer = Layer.effect(
@@ -269,6 +280,7 @@ export const layer = Layer.effect(
     const hooks = yield* PluginHooks.Service
     const transport = yield* SessionModelTransport.Service
     const app = yield* App.Service
+    const database = yield* Database.Service
     const prepare = Effect.fn("SessionModelRequest.prepare")(function* <
       S extends SessionRequest & { tools?: Definitions },
     >(kind: SessionRequestKind, input: Input, shape: (draft: SessionRequest, tools: Definitions) => Effect.Effect<S>) {
@@ -464,6 +476,42 @@ export const layer = Layer.effect(
         hooks.trigger("session", name, { ...draft, agent, tools })
 
     return Service.of({
+      projectText: Effect.fn("SessionModelRequest.projectText")(function* (input) {
+        if (!(yield* hooks.has("session", "text.project"))) return input.messages
+        const project = Effect.fnUntraced(function* <Message extends SessionMessage.Info | SessionStored.User>(
+          messages: ReadonlyArray<Message>,
+        ) {
+          const entries = messages.flatMap((message, index) =>
+            message.type === "user"
+              ? [
+                  {
+                    index,
+                    id: message.id,
+                    original: message.text,
+                    draft: { source: { messageID: message.id, text: message.text }, text: message.text },
+                  },
+                ]
+              : [],
+          )
+          yield* hooks.trigger("session", "text.project", {
+            sessionID: input.sessionID,
+            kind: input.kind,
+            sources: entries.map((entry) => entry.draft),
+          })
+          const sources = new Map(entries.map((entry) => [entry.index, entry]))
+          return messages.map((message, index) => {
+            if (message.type !== "user") return message
+            const source = sources.get(index)
+            if (!source || message.id !== source.id || message.text !== source.original) return message
+            const text = source.draft.text
+            if (typeof text !== "string") throw new Error("Text projection must return strings")
+            return { ...message, text }
+          })
+        })
+        return yield* SessionHistory.projectText(database.db, input.sessionID, input.messages, project).pipe(
+          Effect.orDie,
+        )
+      }),
       primary: (input) => prepare("primary", input, agentHook("context", input.agent)),
       compaction: (input) => prepare("compaction", input, agentHook("compaction", input.agent)),
       generate: (input) => prepare("generate", input, agentHook("generate", input.agent)),
@@ -475,5 +523,5 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [PluginHooks.node, SessionModelTransport.node, App.node],
+  deps: [PluginHooks.node, SessionModelTransport.node, App.node, Database.node],
 })

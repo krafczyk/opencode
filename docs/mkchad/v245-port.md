@@ -247,6 +247,28 @@ Core typecheck and exact-path lint pass after cleanup (`ce-u3-simplify-tests`,
 `ce-u3-simplify-types`, `ce-u3-simplify-lint`). Broad verification remains reserved
 for integrated closeout.
 
+### Serving facts and transient text projection
+
+U4 records serving only from completed, non-error assistants published after the
+bound input's promotion inside the exact owned child drain. Earlier, later and
+descendant assistants, requested selectors and worker text cannot supply that
+identity; physical-provider identity remains unverified. Both plugin APIs expose
+the transient `text.project` hook before primary, title, generate and compaction
+lowering, including native retained users and exact referenced recent text.
+Durable originals and attachments remain unchanged. Hook failure, interruption
+or participating-registration disposal aborts derivation without raw-text fallback.
+See [observation and projection contracts](ce-observation.md).
+
+`ce-u4-characterize` passed 117 existing cases before production edits;
+`ce-u4-owner-red` then exposed missing serving facts and unprojected primary text.
+Coordinator verification `ce-u4-authoritative-subsystem` passes 627 cases across
+20 affected/native-neighbor files. The 20 new observation/projection cases also
+passed ten repetitions (`ce-u4-repeat`). Core and Plugin typechecks and exact-path
+lint pass (`ce-u4-authoritative-core-types`, `ce-u4-authoritative-plugin-types`,
+`ce-u4-authoritative-lint`). Public HTTP contracts are unchanged; no client
+generation was needed. Child rules, scratch, public MkChad forwarding and installed
+consumer qualification remain pending.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through

@@ -53,6 +53,7 @@ export interface Input {
 /**
  * Generates text from current Session context without mutating history.
  * Usage is reported like a step's and added to the Session's totals.
+ * With history, text.project runs on exact user sources before lowering; its defects/interruption abort before provider I/O.
  */
 export const generate = Effect.fn("SessionGenerate.generate")(function* (input: Input) {
   const instances = yield* Instance.Service
@@ -100,7 +101,11 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
             model,
             tools: selection.tools,
             initial: history.initial,
-            messages: history.messages,
+            messages: yield* context.request.projectText({
+              sessionID: selection.session.id,
+              kind: "generate",
+              messages: history.messages,
+            }),
           })
           const req = yield* context.request.generate({
             session: selection.session,
