@@ -602,6 +602,7 @@ const EndpointSessionPrompt = (raw: RawClient["server.session"]) => (input: Sess
         metadata: input["metadata"],
         delivery: input["delivery"],
         resume: input["resume"],
+        request: input["request"],
       },
     }).pipe(
       Effect.mapError(mapClientError),
@@ -620,6 +621,7 @@ const EndpointSessionCommand = (raw: RawClient["server.session"]) => (input: Ses
         agents: input["agents"],
         skills: input["skills"],
         delivery: input["delivery"],
+        request: input["request"],
       },
     }).pipe(Effect.mapError(mapClientError)),
   )

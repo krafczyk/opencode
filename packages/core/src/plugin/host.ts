@@ -42,6 +42,7 @@ import { WorktreeStrategies } from "../worktree/strategies.js"
 import { Generate } from "../generate.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "./hooks.js"
+import { PluginMkChad } from "./mkchad.js"
 import type { Interface } from "../plugin.js"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 
@@ -158,6 +159,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
     app,
     location: locationInfo(),
     options: {},
+    mkchad: PluginMkChad.make(sessions),
     rpc: Object.assign(rpc.client, { register: rpc.register }),
     agent: {
       get: (input) => {

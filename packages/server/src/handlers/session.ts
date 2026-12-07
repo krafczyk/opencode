@@ -305,7 +305,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         Effect.fnUntraced(function* (ctx) {
           return {
             data: yield* session
-              .prompt({
+              .userPrompt({
                 sessionID: ctx.params.sessionID,
                 id: ctx.payload.id,
                 text: ctx.payload.text,
@@ -315,8 +315,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 metadata: ctx.payload.metadata,
                 delivery: ctx.payload.delivery,
                 resume: ctx.payload.resume,
+                request: ctx.payload.request,
               })
               .pipe(
+                Effect.catchTag("Session.SubmissionConflict", () =>
+                  Effect.fail(new ConflictError({ message: "Submission ownership conflict or unavailable" })),
+                ),
                 Effect.catchTag("Session.NotFoundError", missingSession),
                 Effect.catchTag("Session.ClosedError", closedSession),
                 Effect.catchTag("Session.PromptConflictError", (error) =>
@@ -343,7 +347,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.command",
         Effect.fnUntraced(function* (ctx) {
           yield* session
-            .command({
+            .userCommand({
               sessionID: ctx.params.sessionID,
               command: ctx.payload.name,
               text: ctx.payload.text,
@@ -351,8 +355,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               agents: ctx.payload.agents,
               skills: ctx.payload.skills,
               delivery: ctx.payload.delivery,
+              request: ctx.payload.request,
             })
             .pipe(
+              Effect.catchTag("Session.SubmissionConflict", () =>
+                Effect.fail(new ConflictError({ message: "Submission ownership conflict or unavailable" })),
+              ),
               Effect.catchTag("Session.NotFoundError", missingSession),
               Effect.catchTag("Command.NotFoundError", (error) =>
                 Effect.fail(

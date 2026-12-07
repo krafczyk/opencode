@@ -21,7 +21,8 @@ import {
 } from "@opencode/schema/session-inbox"
 import { Database } from "../database/database.js"
 import { Bus } from "../bus.js"
-import { KeyedMutex } from "../effect/keyed-mutex.js"
+import { SessionAdmission } from "./admission.js"
+import { SessionSubmission } from "./submission.js"
 import { SessionEvent } from "./event.js"
 import { SessionBlob } from "./blob.js"
 import { SessionMessage } from "./message.js"
@@ -163,10 +164,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
   const database = yield* Database.Service
   const db = database.db
   const bus = yield* Bus.Service
-  const locks = KeyedMutex.makeUnsafe<SessionSchema.ID>()
-
-  const serialized = <A, E, R>(sessionID: SessionSchema.ID, effect: Effect.Effect<A, E, R>) =>
-    locks.withLock(sessionID)(effect)
+  const serialized = SessionAdmission.serialized
 
   const publishMutation = <A, E, R>(input: PendingRef, effect: Effect.Effect<A, E, R>) =>
     serialized(input.sessionID, effect).pipe(
@@ -195,6 +193,10 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     readonly sessionID: SessionSchema.ID
     readonly item: Item & { readonly type: Type }
   }) {
+    if (request.item.type !== "user")
+      yield* SessionSubmission.make(db)
+        .checkMessage(request.id)
+        .pipe(Effect.mapError(() => new LifecycleConflict({ id: request.id })))
     const existing = yield* reconcile({ ...request, type: request.item.type, delivery: request.item.delivery })
     if (existing !== undefined) return existing
     const admitted = yield* bus
@@ -265,10 +267,12 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
   const cancel = Effect.fn("SessionInbox.cancel")((input: PendingRef) =>
     publishMutation(
       input,
-      bus.publish(SessionEvent.InboxCancelled, {
-        sessionID: input.sessionID,
-        inboxID: input.id,
-      }),
+      bus
+        .publish(SessionEvent.InboxCancelled, {
+          sessionID: input.sessionID,
+          inboxID: input.id,
+        })
+        .pipe(Effect.tap(() => Effect.sync(() => SessionSubmission.make(db).cancelled(input.id)))),
     ),
   )
 
@@ -590,6 +594,7 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
   bus: Bus.Interface,
   sessionID: SessionSchema.ID,
   items: ReadonlyArray<Prompt>,
+  accepted: Array<{ id: SessionMessage.ID; type: "user" | "synthetic" }>,
 ) {
   yield* Effect.forEach(
     items,
@@ -600,6 +605,7 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
           inboxID: item.id,
         })
         .pipe(
+          Effect.tap(() => Effect.sync(() => accepted.push({ id: item.id, type: item.type }))),
           Effect.catchDefect((defect) =>
             defect instanceof LifecycleConflict
               ? promotedFromMessage(db, sessionID, item.id, item.delivery).pipe(
@@ -616,15 +622,21 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
 
 const promoteUnlocked = (db: DatabaseService, bus: Bus.Interface, sessionID: SessionSchema.ID, scope: Promotable) =>
   Effect.gen(function* () {
-    const next = plan(yield* pending(db, sessionID), scope)
-    if (next._tag === "Control") return undefined
-    if (next._tag !== "Promote") return 0
-    const promoted = yield* publish(db, bus, sessionID, next.items)
-    if (next.items[0].delivery === "steer") return promoted
-    // Admission does not take the inbox lock: steers admitted while the queued prompt was
-    // published join it at this boundary.
-    const joined = plan(yield* pending(db, sessionID), "steer")
-    return promoted + (joined._tag === "Promote" ? yield* publish(db, bus, sessionID, joined.items) : 0)
+    const accepted: Array<{ id: SessionMessage.ID; type: "user" | "synthetic" }> = []
+    return yield* Effect.gen(function* () {
+      const next = plan(yield* pending(db, sessionID), scope)
+      if (next._tag === "Control") return undefined
+      if (next._tag !== "Promote") return 0
+      const promoted = yield* publish(db, bus, sessionID, next.items, accepted)
+      if (next.items[0].delivery === "steer") return promoted
+      // Low-level inbox admission can still join steers during publication, even though
+      // host prompt admission now shares this boundary's lock.
+      const joined = plan(yield* pending(db, sessionID), "steer")
+      return promoted + (joined._tag === "Promote" ? yield* publish(db, bus, sessionID, joined.items, accepted) : 0)
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => SessionSubmission.make(db).delivered(sessionID, accepted))),
+      Effect.uninterruptible,
+    )
   })
 
 /** The service's `promote`, for callers holding the database and bus. */

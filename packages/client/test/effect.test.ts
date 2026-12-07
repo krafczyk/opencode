@@ -243,10 +243,14 @@ test("event.subscribe terminates on Effect protocol decode failures", async () =
 
 test("session methods retain decoded Effect inputs and outputs", async () => {
   const logQueries: Array<Record<string, string>> = []
-  const requests: Array<{ method: string; url: string }> = []
+  const requests: Array<{ method: string; url: string; body?: unknown }> = []
   const httpClient = HttpClient.make((request) => {
     const url = request.url
-    requests.push({ method: request.method, url })
+    requests.push({
+      method: request.method,
+      url,
+      body: request.body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(request.body.body)) : undefined,
+    })
     if (url.includes("/log")) {
       logQueries.push(Object.fromEntries(request.urlParams.params))
       return Effect.succeed(
@@ -310,8 +314,11 @@ test("session methods retain decoded Effect inputs and outputs", async () => {
     })
     const admitted = yield* client.session.prompt({
       sessionID: Session.ID.make("ses_test"),
+      id: SessionMessage.ID.make("msg_test"),
       text: "Hello",
+      delivery: "steer",
       resume: false,
+      request: { id: "req_prompt", retry: true },
     })
     yield* client.session.compact({ sessionID: Session.ID.make("ses_test") })
     yield* client.experimental.session.wait({ sessionID: Session.ID.make("ses_test") })
@@ -342,7 +349,22 @@ test("session methods retain decoded Effect inputs and outputs", async () => {
   expect(DateTime.toEpochMillis(result.admitted.time.created)).toBe(1_717_171_717_000)
   expect(result.context).toEqual([])
   expect(logQueries[0]).toEqual({ after: "0" })
-  expect(requests).toContainEqual({ method: "POST", url: "http://localhost:3000/api/session/ses_test/view" })
+  expect(requests).toContainEqual({
+    method: "POST",
+    url: "http://localhost:3000/api/session/ses_test/view",
+    body: { idle: session.data.time.idle },
+  })
+  expect(requests).toContainEqual({
+    method: "POST",
+    url: "http://localhost:3000/api/session/ses_test/prompt",
+    body: {
+      id: "msg_test",
+      text: "Hello",
+      delivery: "steer",
+      resume: false,
+      request: { id: "req_prompt", retry: true },
+    },
+  })
   const logged = Array.from(result.log)
   expect(logged.map((item) => item.type)).toEqual(["session.model.selected", "log.synced"])
   expect(logged[0]?.type === "session.model.selected" && logged[0].created).toBe(1_717_171_717_000)

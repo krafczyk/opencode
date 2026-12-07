@@ -1090,8 +1090,11 @@ test("session methods use the public HTTP contract", async () => {
   })
   const admitted = await client.session.prompt({
     sessionID: "ses_test",
+    id: "msg_test",
     text: "Hello",
+    delivery: "steer",
     resume: false,
+    request: { id: "req_prompt", retry: true },
   })
   const generated = await client.session.generate({ sessionID: "ses_test", prompt: "Summarize this session" })
   const synthetic = await client.session.synthetic({
@@ -1143,8 +1146,11 @@ test("session methods use the public HTTP contract", async () => {
   const body = requests.find((request) => request.url.endsWith("/api/session/ses_test/prompt"))?.init?.body
   if (typeof body !== "string") throw new Error("Expected JSON request body")
   expect(JSON.parse(body)).toEqual({
+    id: "msg_test",
     text: "Hello",
+    delivery: "steer",
     resume: false,
+    request: { id: "req_prompt", retry: true },
   })
   const syntheticBody = requests.find((request) => request.url.endsWith("/synthetic"))?.init?.body
   if (typeof syntheticBody !== "string") throw new Error("Expected JSON synthetic request body")

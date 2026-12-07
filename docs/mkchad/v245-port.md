@@ -101,11 +101,40 @@ was hand-edited.
 `compaction-check-generated` confirms regeneration is stable, and the focused
 Client contract/Effect/Promise suites pass (`compaction-client-tests`).
 
+### CE submission and delivery ownership
+
+Authenticated prompt/command handlers retain strict optional request identities,
+host-owned direct origin and one-use command expansion continuations. Internal,
+synthetic and child input stays internal regardless of metadata. Accepted ordered
+batches and the latest direct-bearing batch remain process-local, detached and
+available before model/tool work; no transcript replay reconstructs authority.
+Committed deletion invalidates the old scope before interruptible observers run.
+The native inbox service keeps ownership of promotion and boundary ordering.
+
+Effect and Promise plugins expose activation-scoped delivery and environment
+accessors. Unload invalidates accessors without clearing native facts or snapshots.
+Environment writes replace the full independent Session snapshot; they do not
+grant cleanup ownership or start work.
+
+`ce-delivery-subsystem-final` passes 514 tests with one existing watcher skip across
+17 affected Core files. An initial native-neighbor run caught two prompt-conflict
+error-mapping regressions; they were corrected without changing native assertions.
+`ce-delivery-http-final` passes both retained authenticated HTTP/restart tests.
+Core, Plugin, Server and Client typechecks pass; focused Client Effect/Promise
+tests pass all 51 cases. Public clients were regenerated from Protocol, never
+edited by hand; `ce-delivery-check-generated` confirms stable regeneration.
+Exact-path lint reports no warnings or errors.
+
+This unit does not implement tracked-child execution, serving/resource receipts,
+child permissions or scratch cleanup. External CE consumer and installed-runtime
+qualification remain pending.
+
 ### Remaining execution port
 
 The attempted large CE patch encountered substantial changes in native background
 subagents, Job recovery, Shell daemon ownership and inbox services. Its unverified
 adaptation was saved outside the repository as a task-local patch and removed
 from the working source. Port those contracts in smaller verified units; do not
-restore old Core files wholesale. No CE runtime, editor/control, migration or
-installed integration parity is claimed yet.
+restore old Core files wholesale. Submission/delivery ownership above is now
+ported independently; full CE runtime, editor/control, migration and installed
+integration parity are not yet claimed.

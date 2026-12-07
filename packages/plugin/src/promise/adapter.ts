@@ -342,6 +342,10 @@ export function fromPromise(plugin: Plugin) {
           app: host.app,
           location: host.location,
           options: host.options,
+          mkchad: {
+            delivery: (input) => run(host.mkchad.delivery(input)),
+            environment: (input) => run(host.mkchad.environment(input)),
+          },
           agent: {
             get: adaptApiMethod(AgentEndpoints["agent.get"], host.agent.get),
             list: adaptApiMethod(AgentEndpoints["agent.list"], host.agent.list),
@@ -365,7 +369,31 @@ export function fromPromise(plugin: Plugin) {
                       editor.add({
                         ...definition,
                         execute: (input) =>
-                          Effect.tryPromise({ try: () => definition.execute(input), catch: (cause) => cause }),
+                          Effect.context<never>().pipe(
+                            Effect.flatMap((current) =>
+                              Effect.tryPromise({
+                                try: (signal) => {
+                                  const controller = new AbortController()
+                                  const lifetime = AbortSignal.any([signal, controller.signal])
+                                  const submission = input.submission
+                                  return definition
+                                    .execute({
+                                      ...input,
+                                      submission: submission
+                                        ? {
+                                            prompt: (expanded) =>
+                                              Effect.runPromiseWith(current)(submission.prompt(expanded), {
+                                                signal: lifetime,
+                                              }),
+                                          }
+                                        : undefined,
+                                    })
+                                    .finally(() => controller.abort())
+                                },
+                                catch: (cause) => cause,
+                              }),
+                            ),
+                          ),
                       }),
                   }),
                 ),

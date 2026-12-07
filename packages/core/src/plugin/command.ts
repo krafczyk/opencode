@@ -35,14 +35,12 @@ export const Plugin = define({
           name,
           description,
           execute: (input) =>
-            ctx.session
-              .prompt({
-                ...input.prompt,
-                sessionID: input.sessionID,
-                text: append(template.replace("${path}", location.project.directory), input.prompt.text),
-                delivery: input.delivery,
-              })
-              .pipe(Effect.asVoid),
+            (input.submission?.prompt ?? ctx.session.prompt)({
+              ...input.prompt,
+              sessionID: input.sessionID,
+              text: append(template.replace("${path}", location.project.directory), input.prompt.text),
+              delivery: input.delivery,
+            }).pipe(Effect.asVoid),
         })
       }
       for (const prompt of loaded.prompts) {
@@ -81,7 +79,7 @@ export const Plugin = define({
                   ),
                 )
               if (!result) return yield* Effect.fail(new Error(`MCP prompt not found: ${prompt.server}:${prompt.name}`))
-              yield* ctx.session.prompt({
+              yield* (input.submission?.prompt ?? ctx.session.prompt)({
                 ...input.prompt,
                 sessionID: input.sessionID,
                 text: result.messages

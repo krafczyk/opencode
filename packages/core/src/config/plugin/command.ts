@@ -1,3 +1,4 @@
+/** Register configured native callbacks. Same-session expansions explicitly propagate host continuations; child prompts remain internal. Template/model/child failures propagate. */
 export * as ConfigCommandPlugin from "./command.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
@@ -102,7 +103,7 @@ export const Plugin = define({
                   if (session.agent !== agent) yield* ctx.session.switchAgent({ sessionID: input.sessionID, agent })
                 }
                 if (model !== undefined) yield* ctx.session.switchModel({ sessionID: input.sessionID, model })
-                yield* ctx.session.prompt({
+                yield* (input.submission?.prompt ?? ctx.session.prompt)({
                   ...input.prompt,
                   sessionID: input.sessionID,
                   text,

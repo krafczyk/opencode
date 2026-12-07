@@ -32,6 +32,7 @@ import { SessionSkill } from "./skill.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { SessionSynthetic } from "./synthetic.js"
+import { SessionSubmission } from "./submission.js"
 
 type PromptRequest = SessionPrompt.Input & {
   id?: SessionMessage.ID
@@ -49,6 +50,7 @@ export const make = Effect.fn("Session.make")(function* () {
   const instances = yield* Instance.Service
   const execution = yield* SessionExecution.Service
   const admission = yield* SessionInbox.Service
+  const submissions = SessionSubmission.make(database.db)
   const fs = yield* FSUtil.Service
   const scope = yield* Scope.Scope
 
@@ -110,7 +112,8 @@ export const make = Effect.fn("Session.make")(function* () {
     const session = yield* get(sessionID)
     // Without a stored agent the Session runs as its Location's default, which its last step records.
     const current =
-      session.agent ?? (yield* store.lastAssistantAfter({ sessionID }).pipe(Effect.orElseSucceed(() => undefined)))?.agent
+      session.agent ??
+      (yield* store.lastAssistantAfter({ sessionID }).pipe(Effect.orElseSucceed(() => undefined)))?.agent
     if (current === input.agent) return
     yield* bus.publish(SessionEvent.AgentSelected, { sessionID, agent: input.agent, previous: session.agent })
   })
@@ -164,33 +167,80 @@ export const make = Effect.fn("Session.make")(function* () {
     Effect.uninterruptible,
   )
   const prompt = Effect.fn("Session.prompt")(
-    (sessionID: SessionSchema.ID, input: PromptRequest, onAccepted?: Effect.Effect<void>) =>
+    (
+      sessionID: SessionSchema.ID,
+      input: PromptRequest,
+      onAccepted?: Effect.Effect<void>,
+      host?: SessionSubmission.Admission,
+    ) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const session = yield* get(sessionID)
-          yield* requireOpen(session)
           const messageID = input.id ?? SessionMessage.ID.create()
+          const owner = yield* admission
+            .serialized(
+              sessionID,
+              Effect.gen(function* () {
+                const session = yield* get(sessionID)
+                yield* requireOpen(session)
+                const epoch = submissions.read(sessionID).epoch
+                if ((host?.epoch !== undefined && host.epoch !== epoch) || host?.active?.() === false)
+                  return yield* SessionSubmission.conflict()
+                if (host?.strict && !submissions.available(host.requestID)) return yield* SessionSubmission.conflict()
+                yield* submissions.checkMessage(messageID)
+                const existing = yield* admission.reconcile({
+                  id: messageID,
+                  sessionID,
+                  type: "user",
+                  delivery: input.delivery ?? "steer",
+                })
+                if (existing && host?.strict) return yield* SessionSubmission.conflict()
+                if (!existing) yield* submissions.reserveMessage(messageID, host)
+                return { session, epoch, existing }
+              }),
+            )
+            .pipe(
+              Effect.catchTag(
+                "SessionInbox.LifecycleConflict",
+                () => new PromptConflictError({ sessionID, messageID }),
+              ),
+            )
           const admitted = yield* Effect.gen(function* () {
-            const existing = yield* admission.reconcile({
-              id: messageID,
-              sessionID: session.id,
-              type: "user",
-              delivery: input.delivery ?? "steer",
-            })
-            if (existing) return existing
+            if (owner.existing) return owner.existing
             // Preparation, the staged revert commit and admission share one acquisition of the session's location
             // services, so projections see its config whoever called prompt.
             return yield* Effect.gen(function* () {
-              const item = yield* restore(SessionPrompt.prepare({ session, messageID, input }))
-              // Commit a staged revert only after preparation succeeds, before admitting new work.
-              if (session.revert) yield* SessionRevert.commit(bus, session)
-              return yield* admission.admit({
-                id: messageID,
-                sessionID: session.id,
-                item,
-              })
+              const item = yield* restore(SessionPrompt.prepare({ session: owner.session, messageID, input }))
+              return yield* admission.serialized(
+                sessionID,
+                Effect.gen(function* () {
+                  if (owner.epoch !== submissions.read(sessionID).epoch || host?.active?.() === false)
+                    return yield* SessionSubmission.conflict()
+                  const session = yield* get(sessionID)
+                  yield* requireOpen(session)
+                  if (host?.strict && !submissions.available(host.requestID)) return yield* SessionSubmission.conflict()
+                  if (!host?.strict) yield* submissions.checkMessage(messageID)
+                  const existing = yield* admission.reconcile({
+                    id: messageID,
+                    sessionID,
+                    type: "user",
+                    delivery: input.delivery ?? "steer",
+                  })
+                  if (existing) {
+                    if (host?.strict) return yield* SessionSubmission.conflict()
+                    return existing
+                  }
+                  if (session.revert) yield* SessionRevert.commit(bus, session)
+                  const admitted = yield* admission.admit({ id: messageID, sessionID, item })
+                  submissions.admitted(
+                    sessionID,
+                    messageID,
+                    host && !session.parentID ? host : { origin: "internal", original: {} },
+                  )
+                  return admitted
+                }),
+              )
             }).pipe(
-              instances.provide(session),
+              instances.provide(owner.session),
               Effect.provideService(Database.Service, database),
               Effect.provideService(FSUtil.Service, fs),
             )

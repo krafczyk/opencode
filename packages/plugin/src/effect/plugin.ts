@@ -11,6 +11,7 @@ import type { EventDomain } from "./event.js"
 import type { IntegrationDomain } from "./integration.js"
 import type { MCPDomain } from "./mcp.js"
 import type { ModelDomain } from "./model.js"
+import type { MkChadDomain } from "./mkchad.js"
 import type { PermissionDomain } from "./permission.js"
 import type { ProviderDomain } from "./provider.js"
 import type { ExperimentalPushDomain } from "./push.js"
@@ -25,7 +26,10 @@ import type { VcsDomain } from "./vcs.js"
 import type { WebSearchDomain } from "./websearch.js"
 import type { WorktreeDomain } from "./worktree.js"
 
+/** Native Effect plugin domains supplied to setup; host-local operations share activation lifetime. */
 export interface Context {
+  /** Host-local delivery/environment operations; failures and side effects are defined by MkChadDomain. */
+  readonly mkchad: MkChadDomain
   readonly app: App
   readonly location: Location.Info
   readonly options: PluginOptions
