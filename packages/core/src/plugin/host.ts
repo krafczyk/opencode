@@ -24,6 +24,7 @@ import { LocationServiceMap } from "../location-service-map.js"
 import { Model } from "../model.js"
 import { Mcp } from "../mcp/index.js"
 import { Session } from "../session.js"
+import { SubagentJob } from "../session/subagent-job.js"
 import { InstructionEntry } from "../session/instruction-entry.js"
 import { PersistentPty } from "../persistent-pty.js"
 import { Provider } from "../provider.js"
@@ -85,6 +86,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
   const pushList = yield* PushList.Service
   const pushSender = yield* PushSender.Service
   const sessions = yield* Session.Service
+  const subagents = yield* Effect.serviceOption(SubagentJob.Service)
   const instructionEntries = yield* InstructionEntry.Service
   const persistentPty = yield* PersistentPty.Service
   const locations = yield* LocationServiceMap.Service
@@ -159,7 +161,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
     app,
     location: locationInfo(),
     options: {},
-    mkchad: PluginMkChad.make(sessions),
+    mkchad: PluginMkChad.make(sessions, subagents._tag === "Some" ? subagents.value : undefined, hooks),
     rpc: Object.assign(rpc.client, { register: rpc.register }),
     agent: {
       get: (input) => {
@@ -763,6 +765,7 @@ export const requirements = LayerNode.group([
   Permission.node,
   PluginHooks.node,
   Session.node,
+  SubagentJob.node,
   InstructionEntry.node,
   PersistentPty.node,
   LocationServiceMap.node,

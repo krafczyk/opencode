@@ -36,6 +36,8 @@ import { Provider } from "@opencode/core/provider"
 import { PushList } from "@opencode/core/push/list"
 import { PushSender } from "@opencode/core/push/sender"
 import { Session } from "@opencode/core/session"
+import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { PromptReference } from "@opencode/core/session/prompt-reference"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SharedCache } from "@opencode/core/shared-cache"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
@@ -147,6 +149,8 @@ export const makePluginTestLayer = (
       Mcp.node,
       SessionInbox.node,
       Session.node,
+      SubagentJob.node,
+      PromptReference.node,
       SharedCache.node,
       InstructionEntry.node,
       PersistentPty.node,

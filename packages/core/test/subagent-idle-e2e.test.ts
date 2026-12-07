@@ -28,6 +28,7 @@ import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { PromptReference } from "@opencode/core/session/prompt-reference"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
 import { ShellTool } from "@opencode/core/tool/plugin/shell"
@@ -80,6 +81,7 @@ const pluginSupervisor = makeLocationNode({
     ShellSelect.node,
     Bus.node,
     SubagentJob.node,
+    PromptReference.node,
     Tool.node,
   ],
 })

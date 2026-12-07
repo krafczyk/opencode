@@ -28,7 +28,7 @@ const Generation = Schema.Struct({
   generation: Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThan(0))),
 })
 
-/** Trusted consumer binding for one invocation. Request is opaque JSON, not serving evidence. Delivery/direct fence unused dispatch against native delivered-input generations. Optional child permissions use ordered native rules; scratch supplies only a consumer-owned absolute directory, never cleanup authority. Other preparation fields remain unsupported. */
+/** Trusted consumer binding for one invocation. Request is opaque JSON, not serving evidence. Delivery/direct fence unused dispatch against native delivered-input generations. Optional child permissions use ordered native rules; resolveReferences invokes native preparation before child effects; scratch supplies only a consumer-owned absolute directory, never cleanup authority. Directory/environment/placement overrides remain unsupported. */
 export const Binding = Schema.Struct({
   requestID: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
   request: Schema.Record(Schema.String, Schema.Json),
@@ -37,6 +37,7 @@ export const Binding = Schema.Struct({
   child: Schema.optionalKey(
     Schema.Struct({
       permissions: Schema.optionalKey(Permission.Ruleset),
+      resolveReferences: Schema.optionalKey(Schema.Boolean),
       scratch: Schema.optionalKey(
         Schema.Struct({
           directory: Schema.String.check(Schema.makeFilter((directory: string) => path.isAbsolute(directory))),

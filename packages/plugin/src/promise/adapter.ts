@@ -3,7 +3,7 @@ import { Tool } from "@opencode/schema/tool"
 import type { Rpc } from "@opencode/schema/rpc"
 import type { OpenCodeEvent } from "@opencode/client"
 import type { RpcCallOptions, RpcEventPayload, SelectedEvent, SubscribeOptions } from "@opencode/client/promise/api"
-import { Effect, Schema, SchemaAST, Stream } from "effect"
+import { Cause, Context, Effect, Exit, Schema, SchemaAST, Stream } from "effect"
 import type { Scope } from "effect"
 import { HttpApiEndpoint, HttpApiSchema } from "effect/http-api"
 import { define } from "../effect/plugin.js"
@@ -43,6 +43,19 @@ class ReturnedRpcError extends Error {
     super(message)
   }
 }
+
+class NativeToolExit extends Error {
+  constructor(readonly failure: Cause.Cause<Tool.Error>) {
+    super("Captured native tool execution failed")
+  }
+}
+
+// Only the actual Promise invocation object can recover the canonical native
+// context and its resource ownership. Copies cannot grant tracking authority.
+const invocationContexts = new WeakMap<
+  object,
+  { readonly services: Context.Context<never>; readonly context: Tool.Context }
+>()
 
 const makeStreams = Effect.fn("Plugin.Event.makeStreams")(function* () {
   const context = yield* Effect.context<Scope.Scope>()
@@ -251,23 +264,34 @@ export function fromPromise(plugin: Plugin) {
         const streams = yield* makeStreams()
 
         // Run a hook registration on the plugin scope and resolve once it is registered.
-        const register = (effect: Effect.Effect<HostRegistration, never, Scope.Scope>): Promise<Registration> =>
+        const register = (effect: Effect.Effect<HostRegistration, unknown, Scope.Scope>): Promise<Registration> =>
           Effect.runPromiseWith(runtime)(effect).then((registration) => ({
             dispose: () => Effect.runPromiseWith(runtime)(registration.dispose),
           }))
 
         const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromiseWith(runtime)(effect)
 
-        const promiseExecutor =
-          (execute: Tool.Info["execute"]): Info["execute"] =>
-          (input, context) =>
-            Effect.runPromiseWith(runtime)(
-              execute(input, {
-                ...context,
-                progress: (update) => Effect.promise(() => context.progress(update)),
-              }),
+        const nativeExecutors = new WeakMap<Info["execute"], Tool.Info["execute"]>()
+        const promiseExecutor = (execute: Tool.Info["execute"], preserveCause = false): Info["execute"] => {
+          const adapted: Info["execute"] = (input, context) => {
+            const invocation = invocationContexts.get(context)
+            return Effect.runPromiseExitWith(invocation?.services ?? runtime)(
+              execute(
+                input,
+                invocation?.context ?? {
+                  ...context,
+                  progress: (update) => Effect.promise(() => context.progress(update)),
+                },
+              ),
               { signal: context.signal },
-            )
+            ).then((exit) => {
+              if (Exit.isFailure(exit)) throw preserveCause ? new NativeToolExit(exit.cause) : Cause.squash(exit.cause)
+              return exit.value
+            })
+          }
+          nativeExecutors.set(adapted, execute)
+          return adapted
+        }
 
         // Only execute.before may reject a call; a rejection fails that call alone, like an Effect hook.
         const adaptToolHook: {
@@ -343,6 +367,76 @@ export function fromPromise(plugin: Plugin) {
           location: host.location,
           options: host.options,
           mkchad: {
+            ...(host.mkchad.subagentPermissions === true ? { subagentPermissions: true } : {}),
+            ...(host.mkchad.subagentScratch === true ? { subagentScratch: true } : {}),
+            ...(host.mkchad.projectText
+              ? ({
+                  projectText: (callback) => {
+                    const project = host.mkchad.projectText
+                    if (!project) return Promise.reject(new Error("Native text projection is unavailable"))
+                    return register(
+                      project((event) => attempt((signal) => Promise.resolve(callback(event, { signal })))),
+                    )
+                  },
+                } satisfies Partial<PromiseContext["mkchad"]>)
+              : {}),
+            ...(host.mkchad.trackSubagent
+              ? ({
+                  trackSubagent: (execute, binding) => {
+                    const native = nativeExecutors.get(execute)
+                    const track = host.mkchad.trackSubagent
+                    if (!native || !track) throw new Error("Subagent tracking requires a captured native executor")
+                    return promiseExecutor(
+                      track(native, (context) =>
+                        Effect.gen(function* () {
+                          const current = yield* Effect.context<never>()
+                          return yield* Effect.tryPromise({
+                            try: (signal) =>
+                              binding({
+                                ...context,
+                                signal,
+                                progress: (update) =>
+                                  Effect.runPromiseWith(current)(context.progress(update), { signal }),
+                              }),
+                            catch: toolError,
+                          })
+                        }),
+                      ),
+                      true,
+                    )
+                  },
+                } satisfies Partial<PromiseContext["mkchad"]>)
+              : {}),
+            ...(host.mkchad.observeSubagent
+              ? ({
+                  observeSubagent: (reference) => {
+                    const observe = host.mkchad.observeSubagent
+                    return observe
+                      ? run(observe(reference))
+                      : Promise.reject(new Error("Native observation is unavailable"))
+                  },
+                } satisfies Partial<PromiseContext["mkchad"]>)
+              : {}),
+            ...(host.mkchad.reconcileSubagent
+              ? ({
+                  reconcileSubagent: (correlation) => {
+                    const reconcile = host.mkchad.reconcileSubagent
+                    return reconcile
+                      ? run(reconcile(correlation))
+                      : Promise.reject(new Error("Native reconciliation is unavailable"))
+                  },
+                } satisfies Partial<PromiseContext["mkchad"]>)
+              : {}),
+            ...(host.mkchad.retireSubagent
+              ? ({
+                  retireSubagent: (reference) => {
+                    const retire = host.mkchad.retireSubagent
+                    return retire
+                      ? run(retire(reference))
+                      : Promise.reject(new Error("Native retirement is unavailable"))
+                  },
+                } satisfies Partial<PromiseContext["mkchad"]>)
+              : {}),
             delivery: (input) => run(host.mkchad.delivery(input)),
             environment: (input) => run(host.mkchad.environment(input)),
           },
@@ -803,34 +897,45 @@ const toolError = (error: unknown) =>
     : new Tool.Error({ message: error instanceof Error ? error.message : String(error), error })
 
 const executePromiseTool = (tool: Info, input: any, context: Tool.Context) =>
-  Effect.tryPromise({
-    try: (interrupted) => {
-      // `signal` aborts when the call is interrupted, and also when the user stops the call once the tool has read
-      // it. Reading it awaits `cancel`, which tells the step this tool stops on its own instead of being interrupted.
-      const stopped = new AbortController()
-      const finished = new AbortController()
-      const signal = AbortSignal.any([interrupted, stopped.signal])
-      // `cancel` stays out of the promise context; promise tools stop through `signal`.
-      const { cancel, ...rest } = context
-      let listening = false
-      const listen = () => {
-        if (listening || !cancel) return
-        listening = true
-        Effect.runPromise(cancel, { signal: AbortSignal.any([interrupted, finished.signal]) }).then(
-          () => stopped.abort(),
-          () => {},
-        )
-      }
-      return Promise.resolve(
-        tool.execute(input, {
-          ...rest,
-          get signal() {
-            listen()
-            return signal
-          },
-          progress: (update) => Effect.runPromise(context.progress(update), { signal: interrupted }),
-        }),
-      ).finally(() => finished.abort())
-    },
-    catch: toolError,
-  })
+  Effect.context<never>().pipe(
+    Effect.flatMap((current) =>
+      Effect.tryPromise({
+        try: (interrupted) => {
+          // `signal` aborts when the call is interrupted, and also when the user stops the call once the tool has read
+          // it. Reading it awaits `cancel`, which tells the step this tool stops on its own instead of being interrupted.
+          const stopped = new AbortController()
+          const finished = new AbortController()
+          const signal = AbortSignal.any([interrupted, stopped.signal])
+          // `cancel` stays out of the promise context; promise tools stop through `signal`.
+          const { cancel, ...rest } = context
+          let listening = false
+          const listen = () => {
+            if (listening || !cancel) return
+            listening = true
+            Effect.runPromise(cancel, { signal: AbortSignal.any([interrupted, finished.signal]) }).then(
+              () => stopped.abort(),
+              () => {},
+            )
+          }
+          const invocation = {
+            ...rest,
+            get signal() {
+              listen()
+              return signal
+            },
+            progress: (update: Tool.Metadata) =>
+              Effect.runPromiseWith(current)(context.progress(update), { signal: interrupted }),
+          }
+          invocationContexts.set(invocation, { services: current, context })
+          return Promise.resolve(tool.execute(input, invocation)).finally(() => {
+            finished.abort()
+            invocationContexts.delete(invocation)
+          })
+        },
+        catch: (error) => error,
+      }),
+    ),
+    Effect.catch((error) =>
+      error instanceof NativeToolExit ? Effect.failCause(error.failure) : Effect.fail(toolError(error)),
+    ),
+  )
