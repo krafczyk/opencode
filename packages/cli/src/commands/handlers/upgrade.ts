@@ -4,13 +4,15 @@ import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
 import { Updater } from "../../services/updater"
 import { handlePromptErrors } from "../../ui/prompt"
-import { OPENCODE_VERSION } from "../../version"
+import { ManagedUpgradeMessage, OPENCODE_MANAGED, OPENCODE_VERSION } from "../../version"
 import { stripVTControlCharacters } from "node:util"
 
+/** Upgrade upstream installs; managed builds fail before method/target lookup or any replacement side effects. */
 export default Runtime.handler(
   Commands.commands.upgrade,
   Effect.fn("cli.upgrade")(
     function* (input) {
+      if (OPENCODE_MANAGED) return yield* Effect.fail(new Error(ManagedUpgradeMessage))
       intro("Upgrade")
       const updater = yield* Updater.Service
       const method = Option.getOrUndefined(input.method) ?? (yield* updater.method())
