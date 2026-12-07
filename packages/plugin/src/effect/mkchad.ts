@@ -1,5 +1,13 @@
-/** Effect interfaces for host-local delivery facts and Session environments. */
+/** Effect interfaces for host-local delivery facts, Session environments and trusted child rules. Tracking forwarding/capability advertisement is separate from these input types. */
 import type { Effect } from "effect"
+import type { Permission } from "@opencode/schema/permission"
+export { Permission } from "@opencode/schema/permission"
+
+/** Host-selected native child options, never model arguments or metadata. Currently consumed by Core tracking only; this type alone does not advertise a plugin tracking capability. Native leaf authorization and child execution remain host-owned. */
+export interface SubagentChild {
+  /** Ordered native Session rules, validated and detached at the trusted binding boundary. Replaces full parent Session-rule inheritance only for new children; [] supplies no Session rules. Omission preserves native inheritance/continuation. Explicit continuation rules must structurally equal the existing child's rules, including order, or fail Tool.Error before agent/model/environment mutation, progress or admission. This is not a derived/subset policy: the trusted consumer owns derivation; native parent permissions, agent/depth and resource checks still apply. Does not authorize parent work or allocate scratch. */
+  readonly permissions?: Permission.Ruleset
+}
 
 /** One projected batch entry; original input is host-captured, never transcript-inferred. */
 export interface DeliveryFact {

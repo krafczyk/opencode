@@ -4,6 +4,7 @@ export * as SubagentJob from "./subagent-job.js"
 import { Cause, Context, Deferred, Effect, Exit, Layer, Schema, Semaphore } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import { Tool } from "@opencode/schema/tool"
+import { Permission } from "@opencode/schema/permission"
 import { Node } from "@opencode/util/effect/app-node"
 import type { LayerNode } from "@opencode/util/effect/layer-node"
 import { Job } from "../job.js"
@@ -25,12 +26,13 @@ const Generation = Schema.Struct({
   generation: Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThan(0))),
 })
 
-/** Trusted consumer binding for one invocation. Request is opaque JSON, not serving evidence. Delivery/direct fence unused dispatch against native delivered-input generations. Unsupported child/scratch fields are rejected, not silently ignored. */
+/** Trusted consumer binding for one invocation. Request is opaque JSON, not serving evidence. Delivery/direct fence unused dispatch against native delivered-input generations. Optional child permissions use ordered native rules; unsupported preparation/scratch fields are rejected, not silently ignored. */
 export const Binding = Schema.Struct({
   requestID: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
   request: Schema.Record(Schema.String, Schema.Json),
   delivery: Generation,
   direct: Schema.optionalKey(Generation),
+  child: Schema.optionalKey(Schema.Struct({ permissions: Schema.optionalKey(Permission.Ruleset) })),
 })
 export type Binding = typeof Binding.Type
 
@@ -87,6 +89,21 @@ type ClaimState = {
   readonly serving: Serving[]
 }
 class Claim extends Context.Service<Claim, ClaimState>()("@opencode/SubagentJob/Claim") {}
+
+/** Read validated, detached child options for this canonical invocation without consuming ownership. Ordinary calls return undefined; mismatched/consumed contexts fail Tool.Error. Only the native leaf applies rules, after native authorization and dispatch ownership, before progress/admission. Never reads model input or Tool metadata. */
+export const childInput = Effect.fn("SubagentJob.childInput")(function* (context: Tool.Context) {
+  const optional = yield* Effect.serviceOption(Claim)
+  if (optional._tag === "None") return undefined
+  const claim = optional.value
+  if (
+    claim.used ||
+    claim.correlation.parentSessionID !== context.sessionID ||
+    claim.correlation.messageID !== context.messageID ||
+    claim.correlation.toolCallID !== context.id
+  )
+    return yield* failure()
+  return claim.binding.child
+})
 
 /** Optional activation lifetime. Invalidates unused dispatch only; active Jobs and observations remain host-owned. The trusted plugin host supplies it, never model input. */
 export class TrackingLifetime extends Context.Service<TrackingLifetime, { readonly available: () => boolean }>()(

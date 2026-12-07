@@ -1,9 +1,11 @@
+/** Native background subagent leaf. Trusted ordered child rules replace only new-child Session inheritance; explicit continuation rules must structurally match the freshly owned child before mutation/progress/admission. Omission preserves native behavior. Parent authorization, agent/depth checks and Job ownership are unchanged. */
 export * as SubagentTool from "./subagent.js"
 
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Effect, Predicate, Schema } from "effect"
+import { isDeepStrictEqual } from "node:util"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
 import { Job } from "../../job.js"
@@ -108,7 +110,7 @@ export const Plugin = {
                 })
                 .pipe(Effect.mapError((error) => new ToolFailure({ message: `Subagent denied: ${agent.id}`, error })))
 
-              const existing =
+              const previous =
                 input.sessionID === undefined
                   ? undefined
                   : yield* sessions
@@ -119,12 +121,17 @@ export const Plugin = {
                             new ToolFailure({ message: `Subagent session not found: ${input.sessionID}`, error }),
                         ),
                       )
-              if (existing !== undefined && existing.parentID !== context.sessionID)
+              if (previous !== undefined && previous.parentID !== context.sessionID)
                 return yield* new ToolFailure({
-                  message: `Session ${existing.id} is not a child of the current session`,
+                  message: `Session ${previous.id} is not a child of the current session`,
+                })
+              const options = yield* SubagentJob.childInput(context)
+              if (!childPermissionsMatch(previous, options?.permissions))
+                return yield* new ToolFailure({
+                  message: "Subagent child permissions do not match the existing session",
                 })
               const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
-              const childID = existing?.id ?? SessionSchema.ID.create()
+              const childID = previous?.id ?? SessionSchema.ID.create()
               const recovery = {
                 kind: "subagent" as const,
                 parentSessionID: context.sessionID,
@@ -135,7 +142,22 @@ export const Plugin = {
               yield* subagents.dispatch(context, recovery, (inputID, own) =>
                 Effect.gen(function* () {
                   // Acquire existing-child ownership before mutating it; a new child's UUID is private until progress.
-                  if (existing) yield* own
+                  if (previous) yield* own
+                  const existing =
+                    previous === undefined || options?.permissions === undefined
+                      ? previous
+                      : yield* sessions
+                          .get(previous.id)
+                          .pipe(
+                            Effect.mapError(
+                              (error) =>
+                                new ToolFailure({ message: `Subagent session not found: ${previous.id}`, error }),
+                            ),
+                          )
+                  if (!childPermissionsMatch(existing, options?.permissions))
+                    return yield* new ToolFailure({
+                      message: "Subagent child permissions do not match the existing session",
+                    })
                   // Continuing with a different agent switches the child, mirroring create semantics
                   // where an explicit model wins over the agent's configured model, which wins over the inherited one.
                   if (existing !== undefined) {
@@ -162,6 +184,7 @@ export const Plugin = {
                         title: input.description,
                         agent: agent.id,
                         model,
+                        ...(options?.permissions === undefined ? {} : { permissions: options.permissions }),
                       })
                       .pipe(
                         Effect.mapError(
@@ -248,6 +271,10 @@ export const Plugin = {
     yield* ctx.session.hook("compaction", hook)
     yield* ctx.session.hook("generate", hook)
   }),
+}
+
+function childPermissionsMatch(existing: SessionSchema.Info | undefined, permissions: Permission.Ruleset | undefined) {
+  return existing === undefined || permissions === undefined || isDeepStrictEqual(permissions, existing.permissions)
 }
 
 /** A model a caller named as "providerID/modelID" or "providerID/modelID#variant", checked to be an available chat model. */
