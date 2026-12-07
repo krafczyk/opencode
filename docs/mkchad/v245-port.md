@@ -173,3 +173,7 @@ from the working source. Port those contracts in smaller verified units; do not
 restore old Core files wholesale. Submission/delivery ownership above is now
 ported independently; full CE runtime, editor/control, migration and installed
 integration parity are not yet claimed.
+
+The [completion plan](../plans/2026-12-07-001-feat-complete-mkchad-v245-port-plan.md)
+defines the remaining implementation units and isolated qualification gates. It
+does not authorize production rollout or extend the evidence recorded here.
