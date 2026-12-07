@@ -1,4 +1,4 @@
-/** Effect interfaces for host-local delivery facts, Session environments and trusted child rules. Tracking forwarding/capability advertisement is separate from these input types. */
+/** Effect interfaces for host-local delivery facts, Session environments and trusted child rules/scratch. Tracking forwarding/capability advertisement is separate from these input types. */
 import type { Effect } from "effect"
 import type { Permission } from "@opencode/schema/permission"
 export { Permission } from "@opencode/schema/permission"
@@ -7,6 +7,8 @@ export { Permission } from "@opencode/schema/permission"
 export interface SubagentChild {
   /** Ordered native Session rules, validated and detached at the trusted binding boundary. Replaces full parent Session-rule inheritance only for new children; [] supplies no Session rules. Omission preserves native inheritance/continuation. Explicit continuation rules must structurally equal the existing child's rules, including order, or fail Tool.Error before agent/model/environment mutation, progress or admission. This is not a derived/subset policy: the trusted consumer owns derivation; native parent permissions, agent/depth and resource checks still apply. Does not authorize parent work or allocate scratch. */
   readonly permissions?: Permission.Ruleset
+  /** Consumer-owned absolute scratch directory. Core tracking acquires TMPDIR/TMP/TEMP inside the exclusive child Scope after native checks and before progress/admission. Ordinary descendants inherit only the temporary overlay; independent direct resumes remain allowed but their local Shells see the unscoped baseline. Exact successful child/descendant/background closure restores owned keys before tracked-child successors; failed closure retains facts/values. Native never allocates/deletes the directory. Only exact settled + released (or unapplied with independent allocation proof) can support consumer cleanup. Public forwarding/capability advertisement remains separate; this type alone is not support. */
+  readonly scratch?: { readonly directory: string }
 }
 
 /** One projected batch entry; original input is host-captured, never transcript-inferred. */
@@ -34,7 +36,7 @@ export interface DeliverySnapshot {
 export interface MkChadDomain {
   /** Read detached latest post-projection delivery and direct-bearing batches for an existing Session. Zero generations mean no local delivery. Malformed/unknown Sessions and unloaded accessors fail. Does not admit, resume, reconstruct authority or mutate facts. */
   readonly delivery: (input: { readonly sessionID: string }) => Effect.Effect<DeliverySnapshot, unknown>
-  /** Read or replace an existing Session's full process-local shell environment snapshot. Returns a detached string map; merge before adding scratch variables. Children have independent snapshots. Malformed/unknown Sessions or unloaded accessors fail. Does not execute, wake or persist work. */
+  /** Read or replace an existing Session's full process-local shell environment snapshot. Returns a detached observational string map, including active/retained scratch; merge before ordinary overlays. Local Shell execution separately selects temporary keys by its exact inherited resource generation. Children have independent snapshots. Snapshot writes neither acquire native scratch leases nor prove closure; exact native leases restore only still-owned keys. Malformed/unknown Sessions or unloaded accessors fail. Does not execute, wake or persist work. */
   readonly environment: (input: {
     readonly sessionID: string
     readonly variables?: Readonly<Record<string, string>>

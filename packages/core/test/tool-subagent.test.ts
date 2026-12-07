@@ -25,6 +25,7 @@ import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Session } from "@opencode/core/session"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
+import { SessionEnvironment } from "@opencode/core/session/environment"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionMessage } from "@opencode/core/session/message"
@@ -142,6 +143,7 @@ const nodes = LayerNode.group([
   Job.node,
   Session.node,
   SessionExecution.node,
+  SessionEnvironment.node,
   LocationServiceMap.node,
   SessionStore.node,
   KV.node,
@@ -1018,12 +1020,14 @@ describe("SubagentJob cancellation", () => {
       const jobs = yield* Job.make.pipe(Scope.provide(scope), Effect.provideService(Database.Service, database))
       const sessions = yield* Session.Service
       const kv = yield* KV.Service
+      const environments = yield* SessionEnvironment.Service
       const context = yield* Layer.buildWithScope(
         SubagentJob.layer.pipe(
           Layer.provide(Layer.succeed(SessionExecution.Service, execution)),
           Layer.provide(Layer.succeed(Job.Service, jobs)),
           Layer.provide(Layer.succeed(Session.Service, sessions)),
           Layer.provide(Layer.succeed(KV.Service, kv)),
+          Layer.provide(Layer.succeed(SessionEnvironment.Service, environments)),
         ),
         scope,
       )

@@ -19,6 +19,7 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
+import { SessionEnvironment } from "@opencode/core/session/environment"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionStore } from "@opencode/core/session/store"
@@ -51,6 +52,7 @@ export const trackedLayer = (replacements: LayerNode.Replacements = []) =>
         SessionInbox.node,
         SessionStore.node,
         SessionExecution.node,
+        SessionEnvironment.node,
         SessionRestart.node,
         LocationServiceMap.node,
         LocationActivity.node,

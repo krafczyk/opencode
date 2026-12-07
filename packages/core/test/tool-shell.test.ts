@@ -49,6 +49,7 @@ import { Job } from "@opencode/core/job"
 import { Session } from "@opencode/core/session"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
+import { SessionEnvironment } from "@opencode/core/session/environment"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionStore } from "@opencode/core/session/store"
 import { NativeResources } from "@opencode/core/session/native-resources"
@@ -188,6 +189,7 @@ const nodes = LayerNode.group([
   Job.node,
   Session.node,
   SessionExecution.node,
+  SessionEnvironment.node,
   LocationServiceMap.node,
   filesystem,
   FSUtil.node,
@@ -1903,6 +1905,58 @@ describe("ShellTool", () => {
         )
       }),
     { timeout: 15_000 },
+  )
+
+  productionIt.live("applies scratch only to the executing tool's exact native generation", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const environments = yield* SessionEnvironment.Service
+          const scope = yield* Scope.make()
+          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+          const owner = NativeResources.make("tool-scratch-owner")
+          yield* environments.set(sessionID, { PERSISTENT: "before", TMPDIR: "baseline" })
+          const lease = yield* environments
+            .scratch({
+              sessionID,
+              parentID: sessionID,
+              newChild: false,
+              directory: tmp.path,
+              generation: owner.generation,
+              closed: owner.await,
+            })
+            .pipe(Scope.provide(scope))
+          yield* environments.set(sessionID, {
+            ...(yield* environments.get(sessionID)),
+            PERSISTENT: "after",
+            TEMP: "explicit",
+          })
+          const command = isWindows
+            ? '[Console]::Out.Write("$env:TMPDIR|$env:TMP|$env:TEMP|$env:PERSISTENT")'
+            : 'printf %s "$TMPDIR|$TMP|$TEMP|$PERSISTENT"'
+          const run = executeTool(registry, call({ command }))
+          expect((yield* run.pipe(Effect.provideService(NativeResources.Service, owner))).content?.[0]).toEqual({
+            type: "text",
+            text: `${tmp.path}|${tmp.path}|explicit|after`,
+          })
+          for (const result of [
+            yield* run,
+            yield* run.pipe(Effect.provideService(NativeResources.Service, NativeResources.make("other"))),
+          ])
+            expect(result.content?.[0]).toEqual({ type: "text", text: "baseline||explicit|after" })
+          expect(yield* lease.state).toBe("active")
+          expect(yield* environments.get(sessionID)).toEqual({
+            PERSISTENT: "after",
+            TMPDIR: tmp.path,
+            TMP: tmp.path,
+            TEMP: "explicit",
+          })
+          yield* Scope.close(scope, Exit.void)
+          expect(yield* lease.state).toBe("released")
+        }),
+      )
+    }),
   )
 
   productionIt.live(

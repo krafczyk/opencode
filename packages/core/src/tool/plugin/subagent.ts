@@ -139,7 +139,7 @@ export const Plugin = {
                 agent: agent.name,
                 description: input.description,
               }
-              yield* subagents.dispatch(context, recovery, (inputID, own) =>
+              yield* subagents.dispatch(context, recovery, (inputID, own, prepare) =>
                 Effect.gen(function* () {
                   // Acquire existing-child ownership before mutating it; a new child's UUID is private until progress.
                   if (previous) yield* own
@@ -158,6 +158,7 @@ export const Plugin = {
                     return yield* new ToolFailure({
                       message: "Subagent child permissions do not match the existing session",
                     })
+                  if (existing) yield* prepare(false)
                   // Continuing with a different agent switches the child, mirroring create semantics
                   // where an explicit model wins over the agent's configured model, which wins over the inherited one.
                   if (existing !== undefined) {
@@ -193,7 +194,10 @@ export const Plugin = {
                         ),
                       ))
 
-                  if (!existing) yield* own
+                  if (!existing) {
+                    yield* own
+                    yield* prepare(true)
+                  }
                   // A child that is not draining yet must be admitted without waking: the job's resume
                   // owns the start, so the period cannot run before its boundary is registered.
                   const running =

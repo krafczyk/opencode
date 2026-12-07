@@ -1,7 +1,7 @@
 /** Native background-only child Job ownership and host-local exact correlation. Tracking never replaces native leaf authorization, durable reporting or restart recovery. */
 export * as SubagentJob from "./subagent-job.js"
 
-import { Cause, Context, Deferred, Effect, Exit, Layer, Schema, Semaphore } from "effect"
+import { Cause, Context, Deferred, Effect, Exit, Layer, Schema, Scope, Semaphore } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import { Tool } from "@opencode/schema/tool"
 import { Permission } from "@opencode/schema/permission"
@@ -16,6 +16,8 @@ import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { NativeResources } from "./native-resources.js"
 import { AssistantObservation } from "./assistant-observation.js"
+import { SessionEnvironment } from "./environment.js"
+import path from "node:path"
 import type { SessionRunCoordinator } from "./run-coordinator.js"
 import type { SessionRunner } from "./runner/index.js"
 
@@ -26,13 +28,22 @@ const Generation = Schema.Struct({
   generation: Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThan(0))),
 })
 
-/** Trusted consumer binding for one invocation. Request is opaque JSON, not serving evidence. Delivery/direct fence unused dispatch against native delivered-input generations. Optional child permissions use ordered native rules; unsupported preparation/scratch fields are rejected, not silently ignored. */
+/** Trusted consumer binding for one invocation. Request is opaque JSON, not serving evidence. Delivery/direct fence unused dispatch against native delivered-input generations. Optional child permissions use ordered native rules; scratch supplies only a consumer-owned absolute directory, never cleanup authority. Other preparation fields remain unsupported. */
 export const Binding = Schema.Struct({
   requestID: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
   request: Schema.Record(Schema.String, Schema.Json),
   delivery: Generation,
   direct: Schema.optionalKey(Generation),
-  child: Schema.optionalKey(Schema.Struct({ permissions: Schema.optionalKey(Permission.Ruleset) })),
+  child: Schema.optionalKey(
+    Schema.Struct({
+      permissions: Schema.optionalKey(Permission.Ruleset),
+      scratch: Schema.optionalKey(
+        Schema.Struct({
+          directory: Schema.String.check(Schema.makeFilter((directory: string) => path.isAbsolute(directory))),
+        }),
+      ),
+    }),
+  ),
 })
 export type Binding = typeof Binding.Type
 
@@ -75,6 +86,11 @@ export type Observation =
       readonly drainGeneration?: string
       readonly info?: Job.Info
       readonly serving: ReadonlyArray<Serving>
+      /** Exact temporary-overlay fact; unknown/active/retained never permits cleanup. Released still requires exact successful settlement and independent consumer directory ownership. */
+      readonly scratch?: {
+        readonly directory: string
+        readonly environment: "unapplied" | "active" | "released" | "retained"
+      }
     }
 
 type Execute = Tool.Info["execute"]
@@ -87,10 +103,11 @@ type ClaimState = {
   job?: Job.Execution
   drain?: SessionRunCoordinator.Owned<SessionRunner.RunError>
   readonly serving: Serving[]
+  scratch?: SessionEnvironment.ScratchLease
 }
 class Claim extends Context.Service<Claim, ClaimState>()("@opencode/SubagentJob/Claim") {}
 
-/** Read validated, detached child options for this canonical invocation without consuming ownership. Ordinary calls return undefined; mismatched/consumed contexts fail Tool.Error. Only the native leaf applies rules, after native authorization and dispatch ownership, before progress/admission. Never reads model input or Tool metadata. */
+/** Read validated, detached child options for this canonical invocation without consuming ownership. Ordinary calls return undefined; mismatched/consumed contexts fail Tool.Error. The native leaf applies rules and the exact child Scope acquires scratch after native authorization/ownership, before progress/admission. Never reads model input or Tool metadata. */
 export const childInput = Effect.fn("SubagentJob.childInput")(function* (context: Tool.Context) {
   const optional = yield* Effect.serviceOption(Claim)
   if (optional._tag === "None") return undefined
@@ -128,13 +145,14 @@ export interface Interface {
   readonly start: (recovery: Recovery) => Effect.Effect<Job.Info>
   /** Wrap only a producer-marked native leaf. Binding callback receives the runtime's canonical context. Validate/detach and reserve before leaf execution; stale, malformed, duplicate or unavailable claims fail Tool.Error. Returns the unchanged native result/Cause and never authorizes the leaf. */
   readonly track: (execute: Execute, binding: (context: Tool.Context) => Effect.Effect<Binding, Tool.Error>) => Execute
-  /** Native leaf dispatch after authorization/resolution. Ordinary admission remains unchanged. Tracked dispatch reserves the exact native Job before invoking admit, passes its input ID and an exclusive ownership gate which the leaf must await before mutations/progress/input admission. Returns Job.Info only after awaited progress/admission, not child completion; read-only correlation can see the reservation earlier. Conflicts fail Tool.Error before admission; leaf failures preserve their native Causes. Writes durable refusal-only KV markers before child effects; markers survive retirement/restart but grant no authority. Admission failures terminalize the child, while native Job shutdown preserves restart recovery. No second registry executor is created. */
+  /** Native leaf dispatch after authorization/resolution. Tracked dispatch reserves the exact Job and supplies its input ID, exclusive ownership gate and preparation handshake. The leaf awaits own before continuing-child checks/mutations, then prepare(newChild) after checks/creation and before progress/admission. Temporary keys are acquired inside the child Scope; admission resources close there before descendant gates/restoration and successor ownership. Ordinary preparation only inherits an exact parent's scratch for new descendants. Returns Job.Info after awaited admission, not completion. Conflicts fail Tool.Error; leaf Causes survive. Durable refusal-only KV markers survive retirement/restart without authority. Admission failure terminalizes the child; shutdown preserves recovery. No second executor or directory cleanup is created. */
   readonly dispatch: (
     context: Tool.Context,
     recovery: Recovery,
     admit: (
       inputID: SessionMessage.ID | undefined,
       own: Effect.Effect<void, Tool.Error>,
+      prepare: (newChild: boolean) => Effect.Effect<void, Tool.Error>,
     ) => Effect.Effect<void, Tool.Error>,
   ) => Effect.Effect<Job.Info, Tool.Error>
   /** Exact read-only detached observation. Never dispatches, wakes, waits for work, or reads transcript history. */
@@ -184,6 +202,7 @@ const make = Effect.gen(function* () {
   const jobs = yield* Job.Service
   const sessions = yield* Session.Service
   const kv = yield* KV.Service
+  const environments = yield* SessionEnvironment.Service
   // Jobs outlive the plugin that launched them. Fork with the global context too, rather
   // than retaining the caller's location.
   const context = yield* Effect.context<never>()
@@ -227,6 +246,14 @@ const make = Effect.gen(function* () {
         drainGeneration: claim.drain?.generation,
         info: job.info,
         serving: structuredClone(claim.serving),
+        ...(claim.binding.child?.scratch
+          ? {
+              scratch: {
+                directory: claim.binding.child.scratch.directory,
+                environment: claim.scratch ? yield* claim.scratch.state : ("unapplied" as const),
+              },
+            }
+          : {}),
       }
     })
 
@@ -288,15 +315,44 @@ const make = Effect.gen(function* () {
     dispatch: (call, recovery, admit) =>
       Effect.gen(function* () {
         const optional = yield* Effect.serviceOption(Claim)
+        const inherited = yield* Effect.serviceOption(NativeResources.Service)
+        const scratchGeneration = yield* environments.scratchGeneration(recovery.childSessionID)
+        if (
+          scratchGeneration &&
+          (optional._tag === "Some" || inherited._tag === "None" || inherited.value.generation !== scratchGeneration)
+        )
+          return yield* failure()
         if (optional._tag === "None") {
-          yield* admit(undefined, Effect.void)
+          yield* admit(undefined, Effect.void, (newChild) =>
+            newChild && inherited._tag === "Some"
+              ? environments.inheritScratch({
+                  sessionID: recovery.childSessionID,
+                  parentID: recovery.parentSessionID,
+                  generation: inherited.value.generation,
+                })
+              : Effect.void,
+          )
           return yield* startOrdinary(recovery)
         }
         const claim = optional.value
         const childID = recovery.childSessionID
-        const inherited = yield* Effect.serviceOption(NativeResources.Service)
         const accepted = yield* Deferred.make<void, Tool.Error>()
         const admitted = yield* Deferred.make<void>()
+        const prepared = yield* Deferred.make<boolean>()
+        const ready = yield* Deferred.make<void>()
+        const childScope = yield* Scope.make()
+        const childClosed = yield* Deferred.make<void>()
+        let childClosing = false
+        const closeChildResources = (exit: Exit.Exit<unknown, unknown>) =>
+          Effect.gen(function* () {
+            if (childClosing) return yield* Deferred.await(childClosed)
+            childClosing = true
+            // Job cancellation and drain shutdown must join actual finalization,
+            // not the Scope's early Closed tag or a second close's successful no-op.
+            const closed = yield* Scope.close(childScope, exit).pipe(Effect.exit)
+            yield* Deferred.done(childClosed, closed)
+            return yield* closed
+          }).pipe(Effect.uninterruptible)
         const prepare = Effect.gen(function* () {
           const startOwned = execution.startOwned
           if (
@@ -325,9 +381,26 @@ const make = Effect.gen(function* () {
               const resources = NativeResources.make(generation)
               const assistants = new Map<SessionMessage.ID, Serving["delivery"]>()
               let observing = true
-              return Effect.addFinalizer(() => resources.await).pipe(
+              return Effect.uninterruptibleMask((restore) =>
+                Effect.gen(function* () {
+                  const newChild = yield* restore(Deferred.await(prepared))
+                  const scratch = claim.binding.child?.scratch
+                  if (scratch) {
+                    claim.scratch = yield* environments.scratch({
+                      sessionID: childID,
+                      parentID: recovery.parentSessionID,
+                      newChild,
+                      directory: scratch.directory,
+                      generation,
+                      closed: Deferred.await(childClosed).pipe(Effect.andThen(resources.await)),
+                    })
+                  } else yield* Effect.addFinalizer(() => resources.await)
+                  if (scratch) yield* Effect.addFinalizer(closeChildResources)
+                  yield* Deferred.succeed(ready, undefined)
+                }),
+              ).pipe(
                 Effect.andThen(Deferred.await(admitted)),
-                Effect.andThen(drain),
+                Effect.andThen(claim.binding.child?.scratch ? drain.pipe(Scope.provide(childScope)) : drain),
                 Effect.onExit((exit) =>
                   Effect.sync(() => {
                     observing = false
@@ -376,15 +449,32 @@ const make = Effect.gen(function* () {
               background: true,
               cancel: Effect.suspend(() => claim.drain?.interrupt.pipe(Effect.asVoid) ?? Effect.void),
               run: Effect.gen(function* () {
+                yield* Effect.addFinalizer(closeChildResources)
                 yield* Effect.addFinalizer(() =>
                   claim.drain
-                    ? claim.drain.resources.pipe(Effect.ensuring(Effect.sync(() => children.delete(childID))))
+                    ? claim.drain.resources.pipe(
+                        claim.binding.child?.scratch
+                          ? Effect.andThen(Effect.sync(() => children.delete(childID)))
+                          : Effect.ensuring(Effect.sync(() => children.delete(childID))),
+                      )
                     : Effect.sync(() => children.delete(childID)),
                 )
                 // Consume durable refusal markers before native child side effects, but only after Job capacity accepted.
                 claim.used = true
                 for (const marker of markers) yield* kv.set(marker, true)
-                yield* admit(inputID, own).pipe(Effect.onExit((exit) => Deferred.done(accepted, exit)))
+                const admission = admit(inputID, own, (newChild) =>
+                  Effect.gen(function* () {
+                    if (!claim.drain) return yield* failure()
+                    yield* Deferred.succeed(prepared, newChild)
+                    yield* Deferred.await(ready).pipe(
+                      Effect.raceFirst(claim.drain.completion),
+                      Effect.mapError(() => failure()),
+                    )
+                  }),
+                )
+                yield* (claim.binding.child?.scratch ? admission.pipe(Scope.provide(childScope)) : admission).pipe(
+                  Effect.onExit((exit) => Deferred.done(accepted, exit)),
+                )
                 if (!claim.drain) return yield* failure()
                 yield* Deferred.succeed(admitted, undefined)
                 const completed = yield* claim.drain.completion.pipe(Effect.exit)
@@ -447,12 +537,12 @@ const make = Effect.gen(function* () {
   })
 })
 
-/** Build host-local tracking from the native execution, Job, Session and durable KV owners. Closing the host does not grant successful settlement or restore tracking on the next host. */
+/** Build host-local tracking from the native execution, Job, Session, environment and durable KV owners. Closing the host does not grant successful settlement or restore tracking on the next host. */
 export const layer = Layer.effect(Service, make)
 
 /** Process-global graph provider; child execution and leaf authorization remain Location-scoped. */
 export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.global> = Node.makeGlobalNode({
   service: Service,
   layer,
-  deps: [SessionExecution.node, Job.node, Session.node, KV.node],
+  deps: [SessionExecution.node, Job.node, Session.node, KV.node, SessionEnvironment.node],
 })
