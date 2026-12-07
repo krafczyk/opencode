@@ -74,6 +74,64 @@ const it = testEffect(
 const decode = Schema.decodeUnknownSync(Info)
 
 describe("ConfigCommandPlugin.Plugin", () => {
+  it.live("keeps later user-config command precedence over a preserving transform after reload", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const preceding: Command.Definition[] = []
+      const first = yield* command.transform((editor) => {
+        preceding.forEach((definition) => editor.add(definition))
+      })
+      yield* command.transform((editor) => {
+        if (!editor.has("ce-work")) editor.add({ name: "ce-work", execute: () => Effect.die("fallback selected") })
+      })
+      const prompts: string[] = []
+      yield* ConfigCommandPlugin.Plugin.effect(
+        host({
+          command: {
+            list: () => Effect.die("unused command.list"),
+            transform: command.transform,
+            reload: command.reload,
+          },
+          session: {
+            prompt: (input) =>
+              Effect.sync(() => {
+                prompts.push(input.text)
+                return SessionInbox.User.make({
+                  id: SessionMessage.ID.make("msg_config_lookup"),
+                  sessionID: input.sessionID,
+                  time: { created: DateTime.makeUnsafe(0) },
+                  type: "user",
+                  payload: { text: input.text },
+                  delivery: "steer",
+                })
+              }),
+          },
+        }),
+      ).pipe(
+        Effect.provide(
+          Config.testLayer([
+            new Document({
+              type: "document",
+              info: decode({ commands: { "ce-work": { description: "User config", template: "User wins" } } }),
+            }),
+          ]),
+        ),
+      )
+      const invocation = { sessionID: Session.ID.make("ses_config_lookup"), prompt: { text: "" }, delivery: "steer" as const }
+      yield* command.execute({ name: "ce-work", invocation })
+      preceding.push({ name: "ce-work", description: "Prior", execute: () => Effect.die("prior selected") })
+      yield* command.reload()
+      expect((yield* command.get("ce-work"))?.description).toBe("User config")
+      yield* command.execute({ name: "ce-work", invocation })
+      preceding.length = 0
+      yield* command.reload()
+      yield* command.execute({ name: "ce-work", invocation })
+      yield* first.dispose
+      yield* command.execute({ name: "ce-work", invocation })
+      expect(prompts).toEqual(["User wins", "User wins", "User wins", "User wins"])
+    }),
+  )
+
   for (const item of [
     {
       name: "merges a separate legacy variant",

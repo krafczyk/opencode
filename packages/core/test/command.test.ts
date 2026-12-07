@@ -45,6 +45,43 @@ describe("Command", () => {
     }),
   )
 
+  it.effect("checks presence at the current transform position on reload and disposal", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const calls: string[] = []
+      const preceding: Command.Definition[] = []
+      const prior = { name: "ce-work", description: "Prior", execute: () => Effect.sync(() => calls.push("prior")) }
+      const fallback = { name: "ce-work", description: "Fallback", execute: () => Effect.sync(() => calls.push("fallback")) }
+      const first = yield* command.transform((editor) => preceding.forEach((definition) => editor.add(definition)))
+      const preserving = yield* command.transform((editor) => {
+        expect(editor.has("missing")).toBe(false)
+        expect(editor.has("later")).toBe(false)
+        if (editor.has("ce-work")) return
+        editor.add(fallback)
+        expect(editor.has("ce-work")).toBe(true)
+      })
+      yield* command.transform((editor) => editor.add({ name: "later", execute: () => Effect.void }))
+      const invocation = { sessionID: Session.ID.make("ses_lookup"), prompt: { text: "" }, delivery: "steer" as const }
+      yield* command.execute({ name: "ce-work", invocation })
+      preceding.push(prior)
+      yield* command.reload()
+      expect((yield* command.get("ce-work"))?.description).toBe("Prior")
+      yield* command.execute({ name: "ce-work", invocation })
+      expect(calls).toEqual(["fallback", "prior"])
+
+      preceding.length = 0
+      yield* command.reload()
+      yield* command.execute({ name: "ce-work", invocation })
+      preceding.push(prior)
+      yield* command.reload()
+      yield* preserving.dispose
+      yield* command.execute({ name: "ce-work", invocation })
+      expect(calls).toEqual(["fallback", "prior", "fallback", "prior"])
+      yield* first.dispose
+      expect(yield* command.get("ce-work")).toBeUndefined()
+    }),
+  )
+
   it.effect("returns callback error messages without stack traces", () =>
     Effect.gen(function* () {
       const command = yield* Command.Service
