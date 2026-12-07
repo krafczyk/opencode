@@ -161,7 +161,7 @@ type RunCreateInput = {
  * closure cannot grant a successful receipt. Ordinary command lifetimes are unchanged.
  */
 export interface Interface {
-  /** Starts caller input after hooks and the optional before callback; callers own permissions. Returns running Info or the native spawn/callback failure, retaining inherited exact-command closure before returning independent work. Does not clean scratch. */
+  /** Starts caller input after hooks and the optional before callback; callers own permissions. Local Session environment selection uses the executing caller's exact NativeResources generation for temporary scratch keys; independent executions see the unscoped baseline without mutating snapshots/leases. Returns running Info or the native spawn/callback failure, retaining inherited exact-command closure before returning independent work. Remote selection is unchanged. Does not clean scratch. */
   readonly create: <E = never, R = never>(
     input: CreateInput,
     before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
@@ -1015,7 +1015,8 @@ const layer = () =>
         const workingDirectory = yield* currentWorkingDirectory
         const target = input.environment ?? workingDirectory.environment
         const baseEnv = target.local
-          ? ((Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.get(sessionID) : undefined) ?? process.env)
+          ? ((Schema.is(SessionSchema.ID)(sessionID) ? yield* environments.getForExecution(sessionID) : undefined) ??
+            process.env)
           : undefined
         const cwdBase = workingDirectory.environment.id === target.id ? workingDirectory.absolute : location.directory
         const invocation: ShellCreateBefore = {

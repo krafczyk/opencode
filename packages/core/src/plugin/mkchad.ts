@@ -10,7 +10,7 @@ const EnvironmentInput = Schema.Struct({
   variables: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
 
-/** Compose detached delivery and environment accessors from the native Session service. Inputs are validated once; malformed/unknown Sessions fail. Environment writes replace the full local snapshot; absent snapshots fall back to defined host values, matching native Shell behavior. Does not admit, execute, resume, persist or clean up work. Activation lifetime is bound separately by scoped(). */
+/** Compose detached delivery and environment accessors from the native Session service. Inputs are validated once; malformed/unknown Sessions fail. Environment writes replace the full local snapshot; absent snapshots fall back to defined host values, matching native Shell behavior. Snapshot writes do not acquire scratch leases or prove resource closure; native exact-Scope leases restore only still-owned temporary keys. Does not admit, execute, resume, persist or clean up work. Activation lifetime is bound separately by scoped(). */
 export function make(sessions: Session.Interface): MkChadDomain {
   return {
     delivery: Effect.fn("PluginMkChad.delivery")(function* (input) {

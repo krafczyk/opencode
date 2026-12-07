@@ -290,6 +290,35 @@ ten repetitions (`ce-u5-repeat`). Core/Plugin typechecks pass
 lint reports no warnings/errors (`ce-u5-lint`). Scratch and installed consumer
 qualification remain pending; no new permission policy was introduced.
 
+### Execution-scoped scratch
+
+U6 acquires temporary environment keys inside the exact child Scope before
+progress/admission. Ordinary descendants inherit the same native generation;
+parent/sibling environments remain independent. Restoration waits for admission,
+descendant and background resource closure and changes only still-owned keys.
+Failed/interrupted closure and persistent directory aliases retain non-cleanable
+facts. Native code never allocates or deletes consumer scratch. See
+[scratch lifetime contracts](subagent-scratch.md).
+
+Real-owner tests exposed two integration defects before correction: direct native
+resumption of an idle descendant inherited the previous attempt's temporary path,
+and concurrent admission-Scope closure lost a finalizer failure. Shell now reads
+an execution view keyed by inherited native generation, keeping direct resume
+behavior while excluding unrelated overlays. Shared admission closure is joined
+through its original Deferred; a second Scope close cannot fabricate success.
+
+`ce-u6-characterize` passed 166 cases with six existing skips before edits;
+`ce-u6-owner-red` exposed absent scratch support. The successor and shared-close
+reds are `ce-u6-direct-successor-red`, `ce-u6-resolve-tool-owner-red` and
+`ce-u6-close-admission-red`. Coordinator verification
+`ce-u6-authoritative-subsystem` passes 323 cases with six existing skips across
+19 files. All 15 scratch cases pass ten repetitions (`ce-u6-close-repeat`);
+snapshot/resource and execution-view repetitions also pass in the resolve
+receipts. Core/Plugin typechecks and exact-path lint pass
+(`ce-u6-authoritative-core-types`, `ce-u6-authoritative-plugin-types`,
+`ce-u6-authoritative-lint`). This completes local U6 behavior, not public consumer
+forwarding or installed cleanup qualification.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through

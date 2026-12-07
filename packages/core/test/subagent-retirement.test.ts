@@ -8,6 +8,7 @@ import { Job } from "@opencode/core/job"
 import { KV } from "@opencode/core/kv"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
+import { SessionEnvironment } from "@opencode/core/session/environment"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionStore } from "@opencode/core/session/store"
@@ -411,6 +412,7 @@ describe("exact native subagent retirement", () => {
       const jobs = yield* Job.Service
       const executions = yield* SessionExecution.Service
       const kv = yield* KV.Service
+      const environments = yield* SessionEnvironment.Service
       const restarted = yield* SubagentJob.Service.pipe(
         Effect.provide(
           SubagentJob.layer.pipe(
@@ -421,6 +423,7 @@ describe("exact native subagent retirement", () => {
                 Layer.succeed(Job.Service, jobs),
                 Layer.succeed(SessionExecution.Service, executions),
                 Layer.succeed(KV.Service, kv),
+                Layer.succeed(SessionEnvironment.Service, environments),
               ),
             ),
           ),

@@ -155,6 +155,7 @@ export interface Interface {
     input: ForkInput,
   ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError>
   readonly get: (sessionID: SessionSchema.ID) => Effect.Effect<SessionSchema.Info, NotFoundError>
+  /** Read or replace an existing Session's complete process-local shell snapshot; unknown Sessions fail NotFoundError. Omission reads the observational snapshot, including active/retained scratch, without mutation; an absent snapshot means ambient inheritance. Local Shell execution separately selects temporary keys by its inherited exact resource generation. Snapshot replacement grants no lease/cleanup authority, and eventual restoration preserves unrelated/newer explicit values. No execution, persistence or process.env mutation occurs. */
   readonly environment: (input: {
     readonly sessionID: SessionSchema.ID
     readonly variables?: SessionEnvironment.Variables
