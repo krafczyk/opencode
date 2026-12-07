@@ -115,7 +115,10 @@ const setup = (automationsEnabled?: boolean) =>
         reload: () => Effect.void,
         transform: (callback) =>
           Effect.sync(() => {
-            callback({ add: (definition) => commands.push(definition) })
+            callback({
+              has: (name) => commands.some((definition) => definition.name === name),
+              add: (definition) => commands.push(definition),
+            })
             return { dispose: Effect.void }
           }),
       },
@@ -388,7 +391,10 @@ describe("AutomationTools", () => {
           reload: () => Effect.void,
           transform: (callback) =>
             Effect.sync(() => {
-              callback({ add: (definition) => commands.push(definition) })
+              callback({
+                has: (name) => commands.some((definition) => definition.name === name),
+                add: (definition) => commands.push(definition),
+              })
               return { dispose: Effect.void }
             }),
         },
@@ -418,7 +424,10 @@ describe("AutomationTools", () => {
           reload: () => Effect.void,
           transform: (callback) =>
             Effect.sync(() => {
-              callback({ add: (definition) => commands.push(definition) })
+              callback({
+                has: (name) => commands.some((definition) => definition.name === name),
+                add: (definition) => commands.push(definition),
+              })
               return { dispose: Effect.void }
             }),
         },

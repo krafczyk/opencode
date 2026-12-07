@@ -71,3 +71,15 @@ The initial retained test exposed the new upstream ready-info `hostname` field;
 its exact expected key list was adapted, not removed. Transitional responses and
 their authentication behavior remain unchanged. No public API generation is
 needed for this transport fallback change.
+
+### CE command preservation seam
+
+Core and both plugin APIs retain transform-local `editor.has(name)`, including
+Promise forwarding, ordered replay and disposal. The existing 2.4.5 batching
+adapter is preserved. Two new-upstream test fixtures needed the added required
+editor method; only their fixture editors changed, not native assertions.
+
+`command-focused-final` passed 48 tests with one existing watcher skip across
+command/config/plugin and affected automation/goal consumers. Core and Plugin
+typechecks pass (`command-core-types-final`, `command-plugin-types`). This does
+not yet qualify the native CE execution/delivery port or the external CE consumer.

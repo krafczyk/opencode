@@ -214,6 +214,12 @@ function compileEndpoint(endpoint: HttpApiEndpoint.Top) {
  * scope, so unloading the plugin disposes them. The captured fiber context
  * preserves boot-time batching, so Promise-plugin transforms still coalesce
  * into one reload per domain.
+ * Command editor presence checks forward synchronously to the native editor at
+ * the current transform position, without acquiring or executing callbacks.
+ *
+ * @param plugin Native Promise plugin definition, including setup and cleanup.
+ * @returns An Effect plugin definition; setup failure is reported by the host,
+ * and cleanup and registrations are released when its activation scope closes.
  */
 export function fromPromise(plugin: Plugin) {
   return define({
@@ -354,6 +360,7 @@ export function fromPromise(plugin: Plugin) {
               register(
                 host.command.transform((editor) =>
                   callback({
+                    has: (name) => editor.has(name),
                     add: (definition) =>
                       editor.add({
                         ...definition,

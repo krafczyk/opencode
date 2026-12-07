@@ -6,6 +6,8 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
 import { Mcp } from "@opencode/core/mcp/index"
 import { CommandPlugin } from "@opencode/core/plugin/command"
+import { fromPromise } from "@opencode/plugin/promise/adapter"
+import type { CommandDomain } from "@opencode/plugin/promise/command"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/schema/session"
 import { SessionInbox } from "@opencode/schema/session-inbox"
@@ -33,6 +35,78 @@ const it = testEffect(
 )
 
 describe("CommandPlugin.Plugin", () => {
+  it.live("maps Promise editor presence and replays preservation against the real command registry", () =>
+    Effect.gen(function* () {
+      const command = yield* Command.Service
+      const calls: Command.Invocation[] = []
+      const fallbackCalls: string[] = []
+      const preceding: Command.Definition[] = []
+      const prior: Command.Definition = {
+        name: "ce-work",
+        description: "Native prior",
+        execute: (input) => Effect.sync(() => calls.push(input)),
+      }
+      const first = yield* command.transform((editor) => preceding.forEach((definition) => editor.add(definition)))
+      const captured: { domain?: CommandDomain } = {}
+      const activation = yield* Effect.scoped(
+        fromPromise({
+          id: "test.command-presence",
+          async setup(ctx) {
+            captured.domain = ctx.command
+            const registration = await ctx.command.transform((editor) => {
+              expect(editor.has("missing")).toBe(false)
+              expect(editor.has("promise-only")).toBe(false)
+              editor.add({ name: "promise-only", execute: async () => {} })
+              expect(editor.has("promise-only")).toBe(true)
+              if (editor.has("ce-work")) return
+              editor.add({
+                name: "ce-work",
+                description: "Promise fallback",
+                execute: async (input) => {
+                  fallbackCalls.push(input.prompt.text)
+                },
+              })
+              expect(editor.has("ce-work")).toBe(true)
+            })
+            return registration.dispose
+          },
+        }).effect(host({
+          command: { list: () => Effect.die("unused command.list"), transform: command.transform, reload: command.reload },
+        })).pipe(Effect.andThen(Effect.gen(function* () {
+          expect((yield* command.get("ce-work"))?.description).toBe("Promise fallback")
+          const invocation = {
+            sessionID: Session.ID.make("ses_adapter_presence"),
+            prompt: { text: "input", files: [{ uri: "file:///synthetic.md" }] },
+            delivery: "queue" as const,
+            submission: { prompt: () => Effect.void },
+          }
+          yield* command.execute({ name: "ce-work", invocation })
+          preceding.push(prior)
+          yield* Effect.promise(() => captured.domain!.reload())
+          expect((yield* command.get("ce-work"))?.description).toBe("Native prior")
+          yield* command.execute({ name: "ce-work", invocation })
+          expect(calls[0]).toBe(invocation)
+          expect(calls).toHaveLength(1)
+          preceding.length = 0
+          yield* Effect.promise(() => captured.domain!.reload())
+          expect((yield* command.get("ce-work"))?.description).toBe("Promise fallback")
+          yield* command.execute({ name: "ce-work", invocation })
+          expect(fallbackCalls).toEqual(["input", "input"])
+          preceding.push(prior)
+          yield* Effect.promise(() => captured.domain!.reload())
+          yield* command.execute({ name: "ce-work", invocation })
+          expect(calls[1]).toBe(invocation)
+          return "completed"
+        }))),
+      )
+      expect(activation).toBe("completed")
+      expect((yield* command.get("ce-work"))?.description).toBe("Native prior")
+      expect(yield* command.get("promise-only")).toBeUndefined()
+      yield* first.dispose
+      expect(yield* command.list()).toEqual([])
+    }),
+  )
+
   it.effect("registers built-in init and review commands", () =>
     Effect.gen(function* () {
       const command = yield* Command.Service
