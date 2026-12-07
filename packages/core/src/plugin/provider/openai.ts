@@ -229,6 +229,7 @@ const headless = (app: App.Info) =>
     refresh: (value) => refresh(headlessMethodID, value, app),
   }) satisfies IntegrationOAuthMethodRegistration
 
+/** Register OpenAI authentication and ChatGPT routing, preserving catalog limits outside the legacy GPT-5.5/5.6 subscription window. */
 export const OpenAIPlugin = define({
   id: "opencode.provider.openai",
   effect: Effect.fn(function* (ctx) {
@@ -292,8 +293,9 @@ export const OpenAIPlugin = define({
             return
           }
           draft.cost = []
-          // Match Codex CLI so context consumption and subscription usage stay consistent between clients.
-          draft.limit = { ...draft.limit, context: 400_000, input: 272_000 }
+          // Only GPT-5.5/5.6 use the legacy Codex subscription window; newer models retain their catalog capacity.
+          if (major === 5 && (minor === 5 || minor === 6))
+            draft.limit = { ...draft.limit, context: 400_000, input: 272_000 }
         })
       }
     })
