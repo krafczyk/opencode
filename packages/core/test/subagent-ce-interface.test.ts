@@ -11,6 +11,7 @@ import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { Job } from "@opencode/core/job"
 import { Location } from "@opencode/core/location"
+import { LocationActivity } from "@opencode/core/location-activity"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -53,6 +54,7 @@ const it = testEffect(
         Job.node,
         SubagentJob.node,
         LocationServiceMap.node,
+        LocationActivity.node,
         Database.node,
         Bus.node,
         FSUtil.node,
@@ -294,7 +296,7 @@ describe("CE interface over native Subagent", () => {
             Effect.flatMap((result) => Effect.die(`Child did not ask: ${JSON.stringify(result)}`)),
           ),
         )
-        yield* TestClock.adjust("1 hour")
+        yield* TestClock.adjust("2 hours")
         expect(running.pollUnsafe()).toBeUndefined()
         const observation = yield* Effect.promise(() => fixture.access().reconcileSubagent(fixture.calls[0]!))
         if (observation.state === "unknown") return yield* Effect.die("Missing tracked child")

@@ -26,10 +26,13 @@ import { TestClock } from "effect/testing"
 import { Agent } from "@opencode/core/agent"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { LocationServiceMap, type LocationServices } from "@opencode/core/location-services"
 import { LocationActivity } from "@opencode/core/location-activity"
 import { Location } from "@opencode/core/location"
+import { Form } from "@opencode/core/form"
+import { Permission } from "@opencode/core/permission"
 import { LocationWatcher } from "@opencode/core/filesystem/location-watcher"
 import { Plugin } from "@opencode/core/plugin"
 import { Model } from "@opencode/core/model"
@@ -40,6 +43,7 @@ import { Session } from "@opencode/core/session"
 import { Workspace } from "@opencode/core/workspace"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { SessionStore } from "@opencode/core/session/store"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
@@ -58,23 +62,45 @@ const it = testEffect(
 )
 const activityLocations = Layer.effect(
   LocationServiceMap.Service,
-  LayerMap.make(
-    (ref) =>
-      // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
-      Layer.succeed(
-        Location.Service,
-        Location.Service.of({
-          directory: ref.directory,
-          workspaceID: ref.workspaceID,
-          project: { id: Project.ID.global, directory: ref.directory, canonical: ref.directory },
-        }),
-      ) as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,
-    { idleTimeToLive: Duration.infinity },
-  ),
+  Effect.gen(function* () {
+    const bus = yield* Bus.Service
+    const database = yield* Database.Service
+    const sessions = yield* SessionStore.Service
+    const map = yield* LayerMap.make(
+      (ref: Location.Ref) =>
+        // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
+        AppNodeBuilder.build(LayerNode.group([Location.node, Form.node, Permission.node]), [
+          Bus.node.replace(Layer.succeed(Bus.Service, bus)),
+          Database.node.replace(Layer.succeed(Database.Service, database)),
+          SessionStore.node.replace(Layer.succeed(SessionStore.Service, sessions)),
+          Location.node.replace(
+            Layer.succeed(Location.Service, {
+              directory: ref.directory,
+              workspaceID: ref.workspaceID,
+              project: { id: Project.ID.global, directory: ref.directory, canonical: ref.directory },
+            }),
+          ),
+        ]).pipe(Layer.fresh) as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,
+      { idleTimeToLive: Duration.infinity },
+    )
+    return {
+      ...map,
+      get: (ref: Location.Ref) => map.get(LocationServiceMap.canonical(ref)),
+      contextEffect: (ref: Location.Ref) => map.contextEffect(LocationServiceMap.canonical(ref)),
+      contextEffectOption: (ref: Location.Ref) => map.contextEffectOption(LocationServiceMap.canonical(ref)),
+      invalidate: (ref: Location.Ref) => map.invalidate(LocationServiceMap.canonical(ref)),
+    }
+  }),
 )
 const itWithActivity = testEffect(
   AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, LocationServiceMap.node, LocationActivity.node]), [
-    LocationServiceMap.node.replace(activityLocations),
+    LocationServiceMap.node.replace(
+      makeGlobalNode({
+        service: LocationServiceMap.Service,
+        layer: activityLocations,
+        deps: [Bus.node, Database.node, SessionStore.node],
+      }),
+    ),
   ]),
 )
 
@@ -272,7 +298,7 @@ describe("LocationServiceMap", () => {
     }),
   )
 
-  itWithActivity.effect("refreshes lifetime from Session events only", () =>
+  itWithActivity.effect("ignores provider/model events while refreshing lifetime from Session events", () =>
     Effect.gen(function* () {
       const locations = yield* LocationServiceMap.Service
       const bus = yield* Bus.Service

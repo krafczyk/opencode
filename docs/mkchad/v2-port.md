@@ -3088,23 +3088,65 @@ is open. This recovers interactions whose admission events were missed, includin
 nested children not previously loaded by that client. Replies still target the actual
 owning child Session through native APIs.
 
-Native tracked-child tests keep questions and permissions pending through one hour
-of simulated waiting and complete after an answer. This is not a causal fix for
-reported unsolicited interruptions. The isolated touch/mobile CE navigation probe
-also passed without a renderer change; a missing-link cause remains unconfirmed.
-Neither observation changes cancellation policy or qualifies live deployment.
+The initial native tracked-child tests kept questions and permissions pending through
+one hour without the server-wide inactivity observer. They therefore did not rule out
+that observer cancelling a wait. The isolated touch/mobile CE navigation probe passed
+without a renderer change. Subsequent supplied examples identified the interrupted
+tool's generic error card: its underlined description links to the actual child, but
+it has no normal child-navigation arrow. No renderer change is included here.
 
-Local verification on branch `session-interactions` passed 264 Client tests, 188
-affected native Core tests, 752 App unit tests, 168 App browser-condition tests and
-17 production-build browser cases. Client/Core/App package typechecks passed.
+Initial client-recovery verification on branch `session-interactions` passed 264 Client
+tests, 188 affected native Core tests, 752 App unit tests, 168 App browser-condition
+tests and 17 production-build browser cases. Client/Core/App package typechecks passed.
 The existing cold-session benchmark recorded first-correct/stable observations of
 625.2/703.0 ms before and 521.3/594.8 ms after, with no wrong-destination samples;
 these single samples are not a statistical performance claim. Core runtime was
-unchanged, so the full Core suite was not repeated. Root `bun run check` still fails
-in unchanged console-app dependencies, and App `typecheck:e2e` retains the four
-previously documented native diagnostics. Neither failing gate is counted as passed.
+unchanged in that changeset, so the full Core suite was not repeated. The root check
+still fails in unchanged console-app dependencies, and App `typecheck:e2e` retains
+the four previously documented native diagnostics. Neither failing gate is counted
+as passed.
 Isolated command receipts remain under
 `/tmp/mkchad-v1/opencode-v2-port/context-limits/runs/interactions-*`.
+
+### Interaction waits and inactivity eviction
+
+The server-wide `LocationActivity` observer retains its default 60-minute inactivity
+window and one-minute sweep. Each sweep now treats pending native Forms and permissions
+as activity, retaining their owning Location and the Session's entire ancestor chain,
+including ancestors in different Locations. Location-scoped global and non-Session
+Forms also retain their owner. Inspection borrows only already-ready cached graphs;
+it neither starts a Location build nor waits for an in-progress build.
+
+Interaction admissions and settlements refresh the owning Location's activity window.
+While an interaction remains pending, sweeps refresh its Location and ancestors so
+time spent awaiting input does not consume their inactivity allowance. Once the
+interaction settles, genuinely idle Locations are again eligible for eviction.
+Expired executions without pending human interactions still interrupt and settle
+before graph eviction; work admitted during cleanup retains the native graph.
+Explicit user interruption, rejection, dismissal, reload and shutdown keep their
+native settlement/cancellation behavior. This is not persistence of pending input
+across a server restart or a general exemption for long-running silent work.
+
+With the observer installed, regression tests first reproduced cancellation of both
+native tracked-child question and permission waits. The updated tests keep both
+waiting for two simulated hours and complete after an answer. Lifecycle regressions
+also cover multi-Location child/parent/grandparent retention, answer/rejection/dismissal,
+explicit interruption, remaining idle cleanup, and global/non-Session Forms. Supplied
+exports' roughly one-hour stall is consistent with the old inactivity policy, but
+those exports do not record its interruption reason and do not prove that cause.
+
+Inactivity-fix verification passed all 298 affected tests across 11 files, then the
+full Core runner passed 6,982 tests with 39 existing skips and zero failures across
+278 files. Core package typechecking passed. The root check passed lint with zero
+errors (1,596 advisory warnings), then stopped in unchanged Desktop code because
+referenced App declaration outputs were missing (`TS6305`, with cascading type
+errors). It is not a passing repository-wide typecheck. The earlier console-app
+dependency and App e2e diagnostics remain separate recorded limitations. No public
+Protocol/HttpApi contract changed, so generated clients were not regenerated.
+
+These source changes are isolated from the separate port checkout and live service.
+They do not qualify a release or deployment. Isolated verification receipts are under
+`/tmp/mkchad-v1/opencode-v2-port/context-limits/runs/inactivity-*`.
 
 ### Narrow TUI adapter API
 
