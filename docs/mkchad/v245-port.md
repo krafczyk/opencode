@@ -46,3 +46,17 @@ CLI package `bun typecheck` passes on Bun 1.4.4. Receipts are `provenance-red`,
 `provenance-green` and `provenance-types` under the task's `runs/` directory.
 The source-only capability list remains unchanged; this is not installed runtime
 qualification or permission to mix old and new source descriptors.
+
+### Managed packaging and update refusal
+
+The port retains direct glibc x64/ARM64 tarballs, embedded-web/checksum metadata,
+the compiled-Bun boundary, and refusal of stock replacement. Upstream 2.4.5's
+`OPENCODE_TARGET` selection, bundled helpers/models and updater installation
+methods are retained. Its new `managed()` updater query remains inert for a
+MkChad-managed build; all latest/upgrade methods refuse before I/O.
+
+`packaging-focused` passed 61 tests with two installed opt-ins explicitly skipped;
+`packaging-upstream` passed the unchanged updater/upgrade/archive neighbors.
+`packaging-types` passed CLI typecheck. Fixture subprocesses use the executing Bun
+instead of the historical host path, and accept the approved task-local data roots.
+No package has yet been built or installed for this new upstream base.
