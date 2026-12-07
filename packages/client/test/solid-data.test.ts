@@ -2,7 +2,15 @@ import { expect, test } from "bun:test"
 import { getEventListeners } from "node:events"
 import { createRoot } from "solid-js"
 import { createData, type CreateDataInput } from "../src/solid"
-import { OpenCode, type ModelInfo, type OpenCodeEvent, type Project, type SessionInfo } from "../src/promise"
+import {
+  OpenCode,
+  type FormInfo,
+  type PermissionRequest,
+  type ModelInfo,
+  type OpenCodeEvent,
+  type Project,
+  type SessionInfo,
+} from "../src/promise"
 
 const session = (viewed: number): SessionInfo => ({
   id: "ses_refresh",
@@ -13,6 +21,92 @@ const session = (viewed: number): SessionInfo => ({
   time: { created: 0, updated: 0, idle: 2, viewed },
   location: { directory: "/project" },
 })
+
+for (const kind of ["question", "global question", "permission"] as const) {
+  for (const change of ["created", "settled"] as const) {
+    test(`${kind} read preserves a ${change} event received while its snapshot is in flight`, async () => {
+      const requested = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+      const form: FormInfo = {
+        id: "form_pending",
+        sessionID: kind === "global question" ? "global" : "ses_refresh",
+        title: "Questions",
+        metadata: { kind: "question" },
+        fields: [{ key: "q0", type: "string", title: "Continue?" }],
+      }
+      const permission: PermissionRequest = {
+        id: "per_pending",
+        sessionID: "ses_refresh",
+        action: "shell",
+        resources: ["echo hello"],
+      }
+      const item = kind !== "permission" ? form : permission
+      const event: OpenCodeEvent =
+        kind !== "permission"
+          ? change === "created"
+            ? { id: "evt_pending", created: 1, type: "form.created", data: { form } }
+            : {
+                id: "evt_pending",
+                created: 1,
+                type: "form.cancelled",
+                data: { sessionID: item.sessionID, id: item.id },
+              }
+          : change === "created"
+            ? { id: "evt_pending", created: 1, type: "permission.asked", data: permission }
+            : {
+                id: "evt_pending",
+                created: 1,
+                type: "permission.replied",
+                data: { sessionID: item.sessionID, requestID: item.id, reply: "once" },
+              }
+      const api = OpenCode.make({
+        baseUrl: "http://opencode.local",
+        fetch: async () => {
+          requested.resolve()
+          await release.promise
+          return Response.json({ location: { directory: "/project" }, data: change === "created" ? [] : [item] })
+        },
+      })
+      const setup = createRoot((dispose) => ({
+        data: createData({
+          api: () => api,
+          directory: "/project",
+          event: {
+            on: () => () => {},
+            listen(handler) {
+              listeners.add(handler)
+              return () => listeners.delete(handler)
+            },
+          },
+        }),
+        dispose,
+      }))
+      try {
+        const pending =
+          kind === "permission"
+            ? setup.data.session.permission.sync(item.sessionID)
+            : setup.data.session.form.sync(item.sessionID, { directory: "/project" })
+        const ids = () =>
+          (kind === "permission"
+            ? setup.data.session.permission.list(item.sessionID)
+            : setup.data.session.form.list(item.sessionID, { directory: "/project" })
+          )?.map((item) => item.id) ?? []
+        await requested.promise
+        listeners.forEach((listener) =>
+          listener({ name: event.type, details: { ...event, location: { directory: "/project" } } }),
+        )
+        expect(ids()).toEqual(change === "created" ? [item.id] : [])
+        release.resolve()
+        await pending
+        expect(ids()).toEqual(change === "created" ? [item.id] : [])
+      } finally {
+        release.resolve()
+        setup.dispose()
+      }
+    })
+  }
+}
 
 test("uses the configured initial window and retains normal cursor page sizes", async () => {
   const requests: { limit: string | null; cursor: string | null }[] = []

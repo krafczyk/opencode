@@ -12,6 +12,13 @@ import { createWebSearchRequest } from "./websearch"
 import { createSessionBackground } from "@/session/requests/background"
 import { useData } from "@/runtime/server/current"
 
+/**
+ * Compose the selected Session's interaction docks and background controls.
+ * While connected, hydrate its descendant tree and pending permissions/questions,
+ * including requests whose live admission events this client did not receive.
+ * Read failures leave retry/reconnect recovery with the shared Client store.
+ * @returns Reactive request selectors, reply handlers and background-work controls.
+ */
 export function createSessionRequestModel() {
   const params = useParams()
   const sdk = useWorkspaceLocation()
@@ -23,16 +30,18 @@ export function createSessionRequestModel() {
     const id = params.id
 
     if (!id || serverSDK.connection.status() !== "connected") return
-    void Promise.all([data.shell.sync({ directory: sdk().directory }), data.session.permission.sync(id)]).catch(
-      () => undefined,
-    )
+    void data.shell.sync({ directory: sdk().directory }).catch(() => undefined)
   })
   createEffect(() => {
     const id = params.id
 
     if (!id || serverSDK.connection.status() !== "connected") return
     void Promise.all(
-      sessionTreeIDs(data.session.list(), id).map((sessionID) => data.session.form.sync(sessionID)),
+      sessionTreeIDs(data.session.list(), id).flatMap((sessionID) => [
+        data.session.sync(sessionID, { children: true }),
+        data.session.permission.sync(sessionID),
+        data.session.form.sync(sessionID),
+      ]),
     ).catch(() => undefined)
   })
 

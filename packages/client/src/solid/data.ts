@@ -149,6 +149,15 @@ function formRequestOptions(sessionID: string, ref?: LocationRef) {
   }
 }
 
+function mergePending<T extends { id: string }>(snapshot: readonly T[], updates: ReadonlyMap<string, T | undefined>) {
+  const items = new Map(snapshot.map((item) => [item.id, item]))
+  updates.forEach((item, id) => {
+    if (item === undefined) items.delete(id)
+    if (item !== undefined) items.set(id, item)
+  })
+  return [...items.values()]
+}
+
 // A direct repair observes live mutations only after its reads start. Unchanged fields
 // come from HTTP; changed fields come from the native store. Assistant parts merge separately.
 function repairLiveFields(before: unknown, current: unknown, fetched: unknown): unknown {
@@ -272,7 +281,8 @@ function createSync() {
 /** Create the native event/read store in a Solid owner. Explicit reads reject failures;
  * event-driven reads report through config.onError. Session.reconcile is an exact,
  * coalesced read repair that retains loaded pages and optimistic/live state. Cleanup
- * revokes repair publication; this store neither owns transport authentication nor retries mutations.
+ * revokes repair publication. Pending-interaction reads retain newer live admissions
+ * and settlements; this store neither owns transport authentication nor retries mutations.
  */
 export function createData(config: CreateDataInput) {
   const api = config.api
@@ -358,7 +368,15 @@ export function createData(config: CreateDataInput) {
       )
   }
 
+  // Retain only changes overlapping an interaction read, including settlements of
+  // requests not yet in this client's store. Older HTTP snapshots cannot revive them.
+  const permissionUpdates = new Map<string, Map<string, PermissionRequest | undefined>>()
+  const formUpdates = new Map<string, Map<string, FormWithLocation | undefined>>()
+  const formSyncKey = (sessionID: string, ref?: LocationRef) =>
+    `session.form:${sessionID}:${sessionID === "global" ? locationKey(ref ?? defaultLocation()) : ""}`
+
   function removePermission(sessionID: string, requestID: string) {
+    permissionUpdates.get(sessionID)?.set(requestID, undefined)
     const requests = store.session.permission[sessionID]
     if (!requests?.some((request) => request.id === requestID)) return
     setStore(
@@ -370,6 +388,7 @@ export function createData(config: CreateDataInput) {
   }
 
   function removeForm(sessionID: string, formID: string, ref?: LocationRef) {
+    formUpdates.get(formSyncKey(sessionID, ref))?.set(formID, undefined)
     const forms = store.session.form[sessionID]
     if (!forms) return false
     const location = ref && locationKey(ref)
@@ -1266,6 +1285,7 @@ export function createData(config: CreateDataInput) {
         if (event.data.inputID) compacting.get(event.data.sessionID)?.observed.add(event.data.inputID)
         return
       case "permission.asked":
+        permissionUpdates.get(event.data.sessionID)?.set(event.data.id, event.data)
         if (store.session.permission[event.data.sessionID]?.some((request) => request.id === event.data.id)) return
         setStore("session", "permission", event.data.sessionID, [
           ...(store.session.permission[event.data.sessionID] ?? []),
@@ -1344,6 +1364,12 @@ export function createData(config: CreateDataInput) {
         }))
         break
       case "form.created":
+        formUpdates
+          .get(formSyncKey(event.data.form.sessionID, location))
+          ?.set(
+            event.data.form.id,
+            event.data.form.sessionID === "global" ? { ...event.data.form, location } : event.data.form,
+          )
         if (store.session.form[event.data.form.sessionID]?.some((form) => form.id === event.data.form.id)) break
         setStore("session", "form", event.data.form.sessionID, [
           ...(store.session.form[event.data.form.sessionID] ?? []),
@@ -2031,7 +2057,16 @@ export function createData(config: CreateDataInput) {
         },
         sync(sessionID: string) {
           return sync.run(`session.permission:${sessionID}`, async () => {
-            setStore("session", "permission", sessionID, await api().permission.list({ sessionID }))
+            const current = api()
+            const updates = new Map<string, PermissionRequest | undefined>()
+            permissionUpdates.set(sessionID, updates)
+            try {
+              const snapshot = await current.permission.list({ sessionID })
+              if (disposed || api() !== current) return
+              setStore("session", "permission", sessionID, mergePending(snapshot, updates))
+            } finally {
+              permissionUpdates.delete(sessionID)
+            }
           })
         },
         invalidate(sessionID: string) {
@@ -2060,31 +2095,42 @@ export function createData(config: CreateDataInput) {
           )
         },
         sync(sessionID: string, ref?: LocationRef) {
-          const key = `session.form:${sessionID}:${sessionID === "global" ? locationKey(ref ?? defaultLocation()) : ""}`
+          const key = formSyncKey(sessionID, ref)
           return sync.run(key, async () => {
-            if (sessionID === "global") {
-              const response = await api().form.list({
-                location: locationQuery(ref ?? defaultLocation()),
-              })
-              const location = {
-                directory: response.location.directory,
+            const current = api()
+            const updates = new Map<string, FormWithLocation | undefined>()
+            formUpdates.set(key, updates)
+            try {
+              if (sessionID === "global") {
+                const response = await current.form.list({
+                  location: locationQuery(ref ?? defaultLocation()),
+                })
+                if (disposed || api() !== current) return
+                const location = {
+                  directory: response.location.directory,
+                }
+                const locationID = locationKey(location)
+                setStore("session", "form", sessionID, [
+                  ...(store.session.form[sessionID] ?? []).filter(
+                    (form) => form.location && locationKey(form.location) !== locationID,
+                  ),
+                  ...mergePending<FormWithLocation>(
+                    response.data.filter((form) => form.sessionID === "global").map((form) => ({ ...form, location })),
+                    updates,
+                  ),
+                ])
+                return
               }
-              const locationID = locationKey(location)
-              setStore("session", "form", sessionID, [
-                ...(store.session.form[sessionID] ?? []).filter(
-                  (form) => form.location && locationKey(form.location) !== locationID,
-                ),
-                ...response.data.filter((form) => form.sessionID === "global").map((form) => ({ ...form, location })),
-              ])
-              return
+              const snapshot = await current.session.form.list({ sessionID })
+              if (disposed || api() !== current) return
+              setStore("session", "form", sessionID, mergePending(snapshot, updates))
+            } finally {
+              formUpdates.delete(key)
             }
-            setStore("session", "form", sessionID, await api().session.form.list({ sessionID }))
           })
         },
         invalidate(sessionID: string, ref?: LocationRef) {
-          sync.invalidate(
-            `session.form:${sessionID}:${sessionID === "global" ? locationKey(ref ?? defaultLocation()) : ""}`,
-          )
+          sync.invalidate(formSyncKey(sessionID, ref))
         },
         reply(input: SessionFormReplyInput, ref?: LocationRef) {
           return settleForm(input, ref, api().session.form.reply(input, formRequestOptions(input.sessionID, ref)))

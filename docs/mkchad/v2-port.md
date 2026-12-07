@@ -3074,6 +3074,38 @@ native virtualizer offset through directory-scoped view replacement; ordinary
 timeline, keymap, Form and navigation semantics remain unchanged. The status menu
 returns focus without scrolling the underlying transcript.
 
+### Pending interaction recovery
+
+The shared Client merges live question/Form and permission admissions and settlements
+received during a pending-request read over that read's HTTP snapshot. An older
+response therefore cannot hide a newly pending request or revive one already answered
+or cancelled. This also applies to Location-scoped global Forms. Read failures remain
+retryable and do not replay answers or tool execution.
+
+While connected, the App hydrates the selected Session's descendant tree and lists
+both pending Forms and permissions for each descendant, even when only the parent tab
+is open. This recovers interactions whose admission events were missed, including
+nested children not previously loaded by that client. Replies still target the actual
+owning child Session through native APIs.
+
+Native tracked-child tests keep questions and permissions pending through one hour
+of simulated waiting and complete after an answer. This is not a causal fix for
+reported unsolicited interruptions. The isolated touch/mobile CE navigation probe
+also passed without a renderer change; a missing-link cause remains unconfirmed.
+Neither observation changes cancellation policy or qualifies live deployment.
+
+Local verification on branch `session-interactions` passed 264 Client tests, 188
+affected native Core tests, 752 App unit tests, 168 App browser-condition tests and
+17 production-build browser cases. Client/Core/App package typechecks passed.
+The existing cold-session benchmark recorded first-correct/stable observations of
+625.2/703.0 ms before and 521.3/594.8 ms after, with no wrong-destination samples;
+these single samples are not a statistical performance claim. Core runtime was
+unchanged, so the full Core suite was not repeated. Root `bun run check` still fails
+in unchanged console-app dependencies, and App `typecheck:e2e` retains the four
+previously documented native diagnostics. Neither failing gate is counted as passed.
+Isolated command receipts remain under
+`/tmp/mkchad-v1/opencode-v2-port/context-limits/runs/interactions-*`.
+
 ### Narrow TUI adapter API
 
 `Plugin.Context.mkchad` is optional on older/stock hosts. U23 must require it before

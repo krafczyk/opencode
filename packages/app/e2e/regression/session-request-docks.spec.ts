@@ -122,6 +122,77 @@ test("shows a pending permission dock", async ({ page }) => {
   await expect(page.locator('[data-component="composer"]')).toBeVisible()
 })
 
+for (const kind of ["permission", "question"] as const) {
+  test(`hydrates a descendant ${kind} without receiving its admission event`, async ({ page }) => {
+    const childID = "ses_request_child"
+    const nestedID = "ses_request_nested"
+    const replies: { sessionID: string; permissionID: string; body: unknown }[] = []
+    await mockWorkspace(page, {
+      name: "RequestDocks",
+      directory,
+      sessions: [
+        { id: sessionID, title },
+        { id: childID, title: "Child", parentID: sessionID },
+        { id: nestedID, title: "Nested child", parentID: childID },
+      ],
+      seed: { tabs: [sessionID] },
+      sessionPermissions: {
+        [nestedID]:
+          kind === "permission"
+            ? [{ id: "permission-nested", sessionID: nestedID, action: "shell", resources: ["git diff --stat"] }]
+            : [],
+      },
+      forms:
+        kind === "question"
+          ? [
+              {
+                id: "frm_nested",
+                sessionID: nestedID,
+                title: "Questions",
+                metadata: { kind: "question" },
+                fields: [
+                  {
+                    key: "q0",
+                    type: "string",
+                    title: "Continue nested work?",
+                    options: [{ value: "yes", label: "Yes" }],
+                  },
+                ],
+              },
+            ]
+          : [],
+      onPermissionReply: (reply) => replies.push(reply),
+    })
+    await page.goto(sessionHref(sessionID))
+    await expectSessionTitle(page, title)
+    if (kind === "question") {
+      const question = page.locator('[data-component="dock-prompt"][data-kind="question"]')
+      await expect(question.getByText("Continue nested work?", { exact: true })).toBeVisible()
+      await question.getByRole("radio", { name: /Yes/ }).click()
+      const replied = page.waitForRequest(
+        (request) =>
+          request.method() === "POST" &&
+          new URL(request.url()).pathname === `/api/session/${nestedID}/form/frm_nested/reply`,
+      )
+      await question.getByRole("button", { name: "Submit" }).click()
+      expect((await replied).postDataJSON()).toEqual({ answer: { q0: "yes" } })
+      return
+    }
+    const permission = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+    await expect(permission.getByText("git diff --stat", { exact: true })).toBeVisible()
+    const replied = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `/api/session/${nestedID}/permission/permission-nested/reply`,
+    )
+    await permission.getByRole("button", { name: "Allow once" }).click()
+    expect((await replied).status()).toBe(204)
+    expect(replies).toEqual([{ sessionID: nestedID, permissionID: "permission-nested", body: { decision: "once" } }])
+    await expect(permission).toHaveCount(0)
+    await expect(page.locator('[data-component="composer"]')).toBeVisible()
+  })
+}
+
 test("restores the draft caret before typing after a request dock closes", async ({ page }) => {
   const transport = await installSseTransport(page, { server: SERVER, retry: 20 })
   await mockServer(page, { forms: [] })

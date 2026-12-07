@@ -3,6 +3,9 @@ import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope } f
 import { LanguageModel } from "@opencode/ai"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { TestLLM } from "@opencode/ai/testing"
+import { TestClock } from "effect/testing"
+import { Form } from "@opencode/core/form"
+import { Permission } from "@opencode/core/permission"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { Watcher } from "@opencode/core/filesystem/watcher"
@@ -19,6 +22,8 @@ import { PromptReference } from "@opencode/core/session/prompt-reference"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Tool } from "@opencode/core/tool"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
+import { QuestionTool } from "@opencode/core/tool/plugin/question"
+import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { NativeResources } from "@opencode/core/session/native-resources"
 import { Shell } from "@opencode/core/shell"
@@ -233,6 +238,83 @@ const setup = Effect.gen(function* () {
 })
 
 describe("CE interface over native Subagent", () => {
+  for (const interaction of ["question", "permission"] as const)
+    it.effect(`keeps a tracked child waiting for an unanswered ${interaction}`, () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup
+        const native = yield* fixture.locations.contextEffect(fixture.parent.location)
+        const forms = Context.get(native, Form.Service)
+        const permissions = Context.get(native, Permission.Service)
+        yield* registerToolPlugin(QuestionTool.Plugin, {}, (name, callback) =>
+          fixture.hooks.register("tool", name, callback),
+        ).pipe(Effect.provide(fixture.locations.get(fixture.parent.location)))
+        yield* registerToolPlugin(ShellTool.Plugin, {}, (name, callback) =>
+          fixture.hooks.register("tool", name, callback),
+        ).pipe(Effect.provide(fixture.locations.get(fixture.parent.location)))
+        const asked = yield* Deferred.make<void>()
+        const bus = yield* Bus.Service
+        yield* Effect.acquireRelease(
+          bus.listen((event) =>
+            event.type === (interaction === "question" ? "form.created" : "permission.asked")
+              ? Deferred.succeed(asked, undefined)
+              : Effect.void,
+          ),
+          (unsubscribe) => unsubscribe,
+        )
+        yield* fixture.install("ce_task", {
+          requestID: `waiting-${interaction}`,
+          request: {},
+          delivery: fixture.delivery,
+          child: {
+            permissions: [
+              { action: "*", resource: "*", effect: "allow" },
+              { action: "shell", resource: "*", effect: "ask" },
+            ],
+          },
+        })
+        const llm = yield* TestLLM.Test
+        yield* llm.push(
+          interaction === "question"
+            ? TestLLM.tool("waiting-question", "question", {
+                questions: [
+                  { question: "Continue?", header: "Continue", options: [{ label: "Yes", description: "Continue" }] },
+                ],
+              })
+            : TestLLM.tool("waiting-permission", "shell", {
+                command: "echo approved",
+                description: "Require approval",
+              }),
+          TestLLM.text("child served after answer", "answered"),
+        )
+        const running = yield* fixture.call("ce_task").pipe(Effect.forkScoped({ startImmediately: true }))
+        yield* TestClock.adjust("1 second")
+        yield* Effect.raceFirst(
+          Deferred.await(asked),
+          Fiber.join(running).pipe(
+            Effect.flatMap((result) => Effect.die(`Child did not ask: ${JSON.stringify(result)}`)),
+          ),
+        )
+        yield* TestClock.adjust("1 hour")
+        expect(running.pollUnsafe()).toBeUndefined()
+        const observation = yield* Effect.promise(() => fixture.access().reconcileSubagent(fixture.calls[0]!))
+        if (observation.state === "unknown") return yield* Effect.die("Missing tracked child")
+        const childID = Session.ID.make(observation.reference.childSessionID)
+        expect(observation.state).toBe("unsettled")
+        if (interaction === "question") {
+          const pending = yield* forms.list({ sessionID: childID })
+          expect(pending).toHaveLength(1)
+          yield* forms.reply({ id: pending[0].id, answer: { q0: "Yes" } })
+        }
+        if (interaction === "permission") {
+          const pending = (yield* permissions.list()).filter((request) => request.sessionID === childID)
+          expect(pending).toHaveLength(1)
+          yield* permissions.reply({ requestID: pending[0].id, reply: "once" })
+        }
+        expect(yield* Fiber.join(running)).toMatchObject({ status: "completed" })
+        expect(yield* fixture.receipt()).toMatchObject({ state: "settled", info: { status: "completed" } })
+      }),
+    )
+
   for (const mode of ["foreground", "background", "cancel", "defect", "background-defect", "unload"] as const)
     it.live(
       `retains depth-2 tracked native Job admission closure in both owners (${mode})`,
