@@ -1,7 +1,8 @@
-/** Process-global native Job execution, durable background reporting and inherited resource ownership. */
+/** Process-global native Job execution, durable background reporting and exact host-local resource retention. */
 export * as Job from "./job.js"
 
 import { and, asc, eq, exists, isNull, or } from "drizzle-orm"
+import { randomUUID } from "node:crypto"
 import {
   Array,
   Cause,
@@ -70,6 +71,29 @@ export type SubagentOutboxReport = {
 const decodeBackground = Schema.decodeUnknownResult(Background)
 const COMPLETED_LIMIT = 25
 
+/** Maximum unacknowledged tracked generations per host registry, including settled records. Ordinary Jobs use no slots. */
+export const TRACKED_LIMIT = 256
+
+/** Host-issued exact Job identity. The UUID is process-local retention identity, separate from native numeric report generations; it is not durable authority. */
+export const Execution = Schema.Struct({ id: Schema.String, generation: Schema.String })
+export type Execution = typeof Execution.Type
+
+/** Tracked admission refused before resources, SQLite admission or execution: the live ID is owned or retention is full. */
+export class TrackingConflict extends Schema.TaggedError<TrackingConflict>()("Job.TrackingConflict", {}) {}
+
+/** Detached lifecycle facts for one exact generation. Only successful native resource closure grants settlement; shutdown, missing history and closure defects do not. */
+export type ExecutionObservation = { state: "unknown" } | { state: "unsettled" | "settled"; info: Info }
+
+/** Exact acknowledgement outcome. Only `retired` releases a retained slot; no outcome starts, cancels or waits for work. */
+export type Retirement = { state: "unknown" | "unsettled" | "retired" }
+
+type Tracked = {
+  readonly execution: Execution
+  readonly scope: Scope.Closeable
+  info: Info
+  settled: boolean
+}
+
 export type Info = {
   id: string
   type: string
@@ -100,12 +124,14 @@ type Active = {
   cancelledByCaller: boolean
   recovery?: Recovery
   cancel?: Effect.Effect<void>
+  tracking?: Tracked
 }
 
 type State = {
   jobs: SynchronizedRef.SynchronizedRef<Map<string, Active>>
   generations: Ref.Ref<number>
   scope: Scope.Scope
+  executions: Map<string, Tracked>
 }
 
 type FinishResult = {
@@ -174,10 +200,24 @@ export type BackgroundAllInput = {
   type?: string
 }
 
+/** Native Job owner and observational history API. Opt-in retention is host-local and independent of durable notification acknowledgement. */
 export interface Interface {
   readonly get: (id: string) => Effect.Effect<Info | undefined>
   /** Starts native work or joins a running ID. Returns visible Info without waiting for completion; the registry owns run resources independently of the caller's Scope. */
   readonly start: (input: StartInput) => Effect.Effect<Info>
+  /** Starts through the native owner with bounded opt-in retention. Returns detached Info, a host-issued Execution and exact terminal completion (not resource settlement). TrackingConflict refuses a live duplicate or full retention before admission. Retention outlives caller Scope, reporting and history eviction; ordinary numeric report generations are unchanged. */
+  readonly startTracked: (input: StartInput) => Effect.Effect<
+    {
+      info: Info
+      execution: Execution
+      completion: Effect.Effect<Info>
+    },
+    TrackingConflict
+  >
+  /** Reads detached lifecycle facts for the exact host-issued Execution without waiting or starting work. Wrong, retired or other-registry references return unknown, never settlement. */
+  readonly observeExecution: (execution: Execution) => Effect.Effect<ExecutionObservation>
+  /** Acknowledges only this exact successfully settled record, releasing one slot and consuming only matching native history. Unknown/unsettled references change nothing; no cancellation, wake, notification acknowledgement or filesystem cleanup occurs. */
+  readonly retireExecution: (execution: Execution) => Effect.Effect<Retirement>
   readonly wait: (input: WaitInput) => Effect.Effect<WaitResult>
   readonly block: (input: BlockInput) => Effect.Effect<BlockResult | undefined>
   readonly background: (id: string) => Effect.Effect<Info | undefined>
@@ -204,6 +244,7 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@opencode/Job") {}
 
 function snapshot(job: Active): Info {
+  if (job.tracking) return structuredClone(job.info)
   return {
     ...job.info,
     ...(job.info.metadata ? { metadata: { ...job.info.metadata } } : {}),
@@ -260,6 +301,9 @@ function decrementSession(input: Map<SessionSchema.ID, number>, sessionID: Sessi
  * Optional inherited attempts retain each newly started generation's actual closure
  * gate, not its visible terminal result. Failed closure and registry shutdown never
  * prove settlement, and same-ID history replacement cannot replace a captured gate.
+ * Opt-in tracked starts retain detached generation facts independently of native
+ * reporting/history until exact successful-settlement acknowledgement. Full retention
+ * refuses before admission; registry recreation never reconstructs these records.
  */
 export const make = Effect.gen(function* () {
   const db = (yield* Database.Service).db
@@ -267,6 +311,7 @@ export const make = Effect.gen(function* () {
     jobs: yield* SynchronizedRef.make(new Map()),
     generations: yield* Ref.make(0),
     scope: yield* Scope.Scope,
+    executions: new Map(),
   }
   const bus = Option.getOrUndefined(yield* Effect.serviceOption(Bus.Service))
 
@@ -373,7 +418,11 @@ export const make = Effect.gen(function* () {
         return [{ info: snapshot(next), done: job.done, close: job.close }, new Map(jobs).set(id, next)]
       }),
     )
-    if (result.info && result.done) yield* Deferred.succeed(result.done, result.info)
+    if (result.info && result.done) {
+      // A superseded run still carries its start snapshot; retain later background admission facts too.
+      if (active.tracking) active.tracking.info = structuredClone({ ...active.tracking.info, ...result.info })
+      yield* Deferred.succeed(result.done, result.info)
+    }
     if (result.done && result.info) yield* updated(listed(result.info, active.recovery))
     if (result.close) {
       yield* result.close.pipe(Effect.forkIn(state.scope, { startImmediately: true }))
@@ -387,7 +436,7 @@ export const make = Effect.gen(function* () {
     return snapshot(job)
   })
 
-  const start: Interface["start"] = Effect.fnUntraced(function* (input) {
+  const startNative = Effect.fnUntraced(function* (input: StartInput, tracked: boolean) {
     const resourceOwner = yield* Effect.serviceOption(NativeResources.Service)
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -396,15 +445,39 @@ export const make = Effect.gen(function* () {
         const backgrounded = yield* Deferred.make<Info>()
         const result = yield* SynchronizedRef.modifyEffect(
           state.jobs,
-          Effect.fnUntraced(function* (jobs): Effect.fn.Return<readonly [StartResult, Map<string, Active>]> {
+          Effect.fnUntraced(function* (jobs): Effect.fn.Return<
+            readonly [StartResult, Map<string, Active>],
+            TrackingConflict
+          > {
             const existing = jobs.get(input.id)
             // A settling generation is already reporting; new work starts a fresh generation.
             if (existing?.info.status === "running" && !existing.settling) {
+              if (tracked) return yield* new TrackingConflict({})
               return [{ info: snapshot(existing) }, jobs]
             }
+            if (tracked && state.executions.size >= TRACKED_LIMIT) return yield* new TrackingConflict({})
             const owner = yield* Scope.fork(state.scope)
             const scope = yield* Scope.make("parallel")
             const closed = yield* Deferred.make<void>()
+            const notificationID =
+              input.notificationID ?? (input.background && input.recovery ? SessionMessage.ID.create() : undefined)
+            const info: Info = {
+              id: input.id,
+              type: input.type,
+              title: input.title,
+              status: "running",
+              started_at,
+              metadata: tracked ? structuredClone(input.metadata) : input.metadata,
+              ...(notificationID ? { notificationID } : {}),
+            }
+            const tracking: Tracked | undefined = tracked
+              ? {
+                  execution: { id: input.id, generation: randomUUID() },
+                  scope,
+                  info: structuredClone(info),
+                  settled: false,
+                }
+              : undefined
             let receipt = false
             if (resourceOwner._tag === "Some")
               resourceOwner.value.retain(
@@ -423,6 +496,7 @@ export const make = Effect.gen(function* () {
                 // Scope.close marks Closed before finalizers finish. Every observer
                 // must join this shared operation, never infer closure from that tag.
                 const result = yield* Scope.close(scope, exit).pipe(Effect.exit)
+                if (Exit.isSuccess(result) && receipt && tracking) tracking.settled = true
                 yield* Deferred.done(closed, result)
                 // Detach completed work from registry teardown without replacing its gate.
                 yield* Scope.close(owner, Exit.void).pipe(Effect.exit)
@@ -431,18 +505,8 @@ export const make = Effect.gen(function* () {
             yield* Scope.addFinalizerExit(owner, (exit) => close(exit, true))
             // Closing the registry interrupts the work without settling it; interrupt its observers too.
             yield* Scope.addFinalizer(scope, Deferred.interrupt(done))
-            const notificationID =
-              input.notificationID ?? (input.background && input.recovery ? SessionMessage.ID.create() : undefined)
             const job: Active = {
-              info: {
-                id: input.id,
-                type: input.type,
-                title: input.title,
-                status: "running" as const,
-                started_at,
-                metadata: input.metadata,
-                ...(notificationID ? { notificationID } : {}),
-              },
+              info,
               done,
               backgrounded,
               scope,
@@ -456,10 +520,12 @@ export const make = Effect.gen(function* () {
               cancelledByCaller: false,
               recovery: input.recovery,
               cancel: input.cancel,
+              tracking,
             }
             // Background work becomes durable before its run is forked, so no drain can observe
             // an unmarked period.
             if (job.isBackgrounded) yield* persistBackground(job)
+            if (tracking) state.executions.set(tracking.execution.generation, tracking)
             return [{ info: snapshot(job), job }, new Map(jobs).set(input.id, job)]
           }),
         )
@@ -472,10 +538,51 @@ export const make = Effect.gen(function* () {
             Effect.asVoid,
             Effect.forkIn(result.job.scope, { startImmediately: true }),
           )
-        return result.info
+        return result
       }),
     )
   })
+
+  const start: Interface["start"] = (input) =>
+    startNative(input, false).pipe(
+      Effect.map((result) => result.info),
+      Effect.orDie,
+    )
+
+  const startTracked: Interface["startTracked"] = (input) =>
+    startNative(input, true).pipe(
+      Effect.map((result) => {
+        if (!("job" in result) || !result.job.tracking) throw new Error("Tracked native start lost its generation")
+        return {
+          info: result.info,
+          execution: { ...result.job.tracking.execution },
+          completion: Deferred.await(result.job.done),
+        }
+      }),
+    )
+
+  const lookup = (execution: Execution) => {
+    const tracked = state.executions.get(execution.generation)
+    return tracked?.execution.id === execution.id ? tracked : undefined
+  }
+
+  const observeExecution: Interface["observeExecution"] = (execution) =>
+    Effect.sync(() => {
+      const tracked = lookup(execution)
+      return tracked
+        ? { state: tracked.settled ? "settled" : "unsettled", info: structuredClone(tracked.info) }
+        : { state: "unknown" }
+    })
+
+  const retireExecution: Interface["retireExecution"] = (execution) =>
+    Effect.gen(function* () {
+      const tracked = lookup(execution)
+      if (!tracked) return { state: "unknown" as const }
+      if (!tracked.settled) return { state: "unsettled" as const }
+      state.executions.delete(execution.generation)
+      yield* consume(execution.id, tracked.scope)
+      return { state: "retired" as const }
+    }).pipe(Effect.uninterruptible)
 
   const wait: Interface["wait"] = Effect.fn("Job.wait")(function* (input) {
     const job = (yield* SynchronizedRef.get(state.jobs)).get(input.id)
@@ -552,6 +659,7 @@ export const make = Effect.gen(function* () {
       },
     }
     yield* persistBackground(next)
+    if (job.tracking) job.tracking.info = structuredClone(next.info)
     return next
   })
 
@@ -629,6 +737,7 @@ export const make = Effect.gen(function* () {
         // Settling work owns its outbox row: the settlement commit writes or deletes it.
         if (quiet && job.info.notificationID) yield* deleteBackgroundRow(job.info.notificationID)
         else if (mode === "caller" && !job.settling) yield* persistBackground(next)
+        if (job.tracking) job.tracking.info = structuredClone(next.info)
         return [
           {
             info: snapshot(next),
@@ -832,6 +941,9 @@ export const make = Effect.gen(function* () {
   return Service.of({
     get,
     start,
+    startTracked,
+    observeExecution,
+    retireExecution,
     wait,
     block,
     background,

@@ -161,8 +161,29 @@ hooks, quiet cancellation and notification/recovery ordering are retained.
 coordinator, Session execution, subagent-report and Code Mode files. All five
 resource-lifetime tests also pass ten consecutive repetitions. Core typecheck and
 exact-path lint pass (`ce-job-resources-types-final`, `ce-job-resources-lint`).
-Tracked Job retention/acknowledgement, Shell resource gates, serving receipts,
-child permissions and scratch cleanup remain pending.
+Shell resource gates, serving receipts, child permissions and scratch cleanup
+remain pending; tracked Job retention is recorded separately below.
+
+### Exact tracked Job retention
+
+Opt-in tracked starts retain detached lifecycle facts by a host-issued exact
+generation, independently of numeric native report generations and ordinary
+history eviction. The 256-record bound refuses before admission or execution.
+Only acknowledgement of that exact successfully closed generation releases its
+slot; wrong, repeated, unsettled or other-registry references release nothing.
+Notification acknowledgement remains independent. Shutdown and failed resource
+closure cannot fabricate settlement, and replacement cannot settle its predecessor.
+
+`ce-u1-retention-characterize` characterized 48 native cases before production
+changes; `ce-u1-retention-red` exposed the absent tracked-start interface. A
+strengthened lifecycle assertion also caught loss of late-background identity in
+a superseded generation before correction. Coordinator verification
+`ce-u1-authoritative-core` passes 100 cases across retention, Job, inherited
+resources, subagent reports, native subagents and the run coordinator. All 11
+retention cases pass ten repetitions (`ce-u1-authoritative-repeat`). Core
+typecheck and exact-path lint pass (`ce-u1-authoritative-typecheck`,
+`ce-u1-authoritative-lint`). This completes U1 only; tracked-child integration and
+installed CE qualification remain pending.
 
 ### Remaining execution port
 
