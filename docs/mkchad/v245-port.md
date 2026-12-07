@@ -60,3 +60,14 @@ MkChad-managed build; all latest/upgrade methods refuse before I/O.
 `packaging-types` passed CLI typecheck. Fixture subprocesses use the executing Bun
 instead of the historical host path, and accept the approved task-local data roots.
 No package has yet been built or installed for this new upstream base.
+
+### Authenticated readiness lifecycle
+
+The non-ready info response retains the existing `service_starting`,
+`service_stopping` and `service_failed` codes without changing native authentication,
+transport ownership or the ready API schema. Six real-HTTP lifecycle/native
+neighbor tests and Server typecheck pass (`lifecycle-green`, `lifecycle-types`).
+The initial retained test exposed the new upstream ready-info `hostname` field;
+its exact expected key list was adapted, not removed. Transitional responses and
+their authentication behavior remain unchanged. No public API generation is
+needed for this transport fallback change.

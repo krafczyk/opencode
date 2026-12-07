@@ -1,10 +1,106 @@
 import { expect } from "bun:test"
-import { Effect } from "effect"
+import { Deferred, Effect, Fiber } from "effect"
 import { createConnection } from "node:net"
+import { Global } from "@opencode/util/global"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { it } from "../../core/test/lib/effect"
 import { ServerAuth } from "../src/auth"
 import { ServerProcess } from "../src/process"
+
+const identity = (base: string) => ({
+  version: "test-version",
+  pid: process.pid,
+  urls: [base],
+  paths: { tmp: Global.Path.tmp },
+})
+
+const infoRequest = (base: string, authorization = `Basic ${btoa("opencode:secret")}`) =>
+  Effect.promise(() =>
+    fetch(new URL("/api/info", base), { headers: { authorization }, signal: AbortSignal.timeout(2000) }),
+  )
+
+const deniedInfo = (base: string) =>
+  Effect.forEach(["", `Basic ${btoa("opencode:wrong")}`], (authorization) =>
+    Effect.gen(function* () {
+      const response = yield* infoRequest(base, authorization)
+      expect(response.status).toBe(401)
+      expect(response.headers.get("retry-after")).toBeNull()
+      expect(response.headers.get("www-authenticate")).toBe('Basic realm="Secure Area"')
+      expect(yield* Effect.promise(() => response.json())).toEqual({
+        _tag: "UnauthorizedError",
+        message: "Authentication required",
+      })
+    }),
+  )
+
+it.live("info identifies starting before application boot and preserves ready identity", () =>
+  Effect.gen(function* () {
+    const server = yield* ServerProcess.start(
+      {
+        hostname: "127.0.0.1",
+        port: 0,
+        password: "secret",
+        app: { version: "test-version" },
+        database: { path: ":memory:" },
+      },
+      {
+        onListen: (address) =>
+          Effect.gen(function* () {
+            const base = HttpServer.formatAddress(address)
+            yield* deniedInfo(base)
+            const response = yield* infoRequest(base)
+            expect(response.status).toBe(503)
+            expect(response.headers.get("retry-after")).toBe("1")
+            expect(yield* Effect.promise(() => response.json())).toEqual({
+              ...identity(base),
+              code: "service_starting",
+            })
+            return Effect.void
+          }),
+      },
+    )
+    const base = HttpServer.formatAddress(server.address)
+    yield* deniedInfo(base)
+    const response = yield* infoRequest(base)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("retry-after")).toBeNull()
+    const body = yield* Effect.promise(() => response.json())
+    expect(body).toMatchObject(identity(base))
+    expect(Object.keys(body).sort()).toEqual(["capabilities", "hostname", "paths", "pid", "urls", "version"])
+    expect(body.capabilities).toEqual({ persistentPty: expect.any(Boolean) })
+  }),
+)
+
+it.live("info identifies an actual boot failure without exposing identity to unauthenticated requests", () =>
+  Effect.gen(function* () {
+    const address = yield* Deferred.make<string>()
+    const boot = yield* ServerProcess.start(
+      {
+        hostname: "127.0.0.1",
+        port: 0,
+        password: "secret",
+        app: { version: "test-version" },
+        // Opening a directory as SQLite fails on the real boot path.
+        database: { path: Global.Path.tmp },
+      },
+      {
+        onListen: (bound) => Deferred.succeed(address, HttpServer.formatAddress(bound)).pipe(Effect.as(Effect.void)),
+      },
+    ).pipe(Effect.forkScoped)
+    const base = yield* Deferred.await(address)
+    const response = yield* Effect.gen(function* () {
+      const response = yield* infoRequest(base)
+      if (response.status !== 503) return response
+      yield* Effect.promise(() => response.arrayBuffer())
+    }).pipe(Effect.repeat({ while: (response) => response === undefined }), Effect.timeout("2 seconds"))
+    if (!response) return yield* Effect.die(new Error("Boot did not reach failure"))
+    expect(response.status).toBe(500)
+    expect(response.headers.get("retry-after")).toBeNull()
+    expect(yield* Effect.promise(() => response.json())).toEqual({ ...identity(base), code: "service_failed" })
+    yield* deniedInfo(base)
+    yield* Fiber.interrupt(boot)
+  }),
+)
 
 it.live("authenticates API requests behind the frontend transform while allowing browser preflight", () =>
   Effect.gen(function* () {
