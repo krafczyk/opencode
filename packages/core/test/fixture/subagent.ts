@@ -25,6 +25,7 @@ import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
+import { PromptReference } from "@opencode/core/session/prompt-reference"
 import { Tool } from "@opencode/core/tool"
 import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -45,6 +46,7 @@ export const trackedLayer = (replacements: LayerNode.Replacements = []) =>
       LayerNode.group([
         Session.node,
         SubagentJob.node,
+        PromptReference.node,
         Job.node,
         KV.node,
         Database.node,

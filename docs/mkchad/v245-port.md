@@ -319,6 +319,44 @@ receipts. Core/Plugin typechecks and exact-path lint pass
 `ce-u6-authoritative-lint`). This completes local U6 behavior, not public consumer
 forwarding or installed cleanup qualification.
 
+### Public CE host integration
+
+U7 exposes activation-scoped Effect/Promise tracking, projection, observation,
+correlation and retirement with truthful child-rule/scratch flags. Promise
+forwarding preserves canonical invocation/resource context and native Causes.
+Output comes from the exact retained completed assistant ID, not a latest-history
+scan or the native Job's empty reporting sentinel. Missing capability or unsupported
+input refuses. Unload invalidates unused authority while consumed facts remain
+native-owned. See [plugin host contracts](plugin-host.md).
+
+Qualification exposed a dependency on native reference preparation originally
+scheduled in U9. That bounded slice was brought forward: quoted/unquoted file,
+directory and agent mentions become typed native attachments in the selected
+child Location under canonical parent approval, before child mutation/admission.
+Stale placement refuses. U9 editor/TUI, directory/environment overrides and full
+placement work remain pending. Direct progress remains awaited; CodeMode retains
+upstream's no-op nested-progress policy, not newly promised child forwarding.
+
+The approved installed CE 3.20.0 consumer was imported read-only by the explicit
+`MKCHAD_CE_CONSUMER` gate. Main, adapter, retirement and resolver SHA-256 identities
+are recorded in `fresh-ce-u7-ref-consumer-hashes` (main
+`289aca4d0a69552882ed33bffc90a44c1fc829ffcf74140a684eaaae4a83b5c1`).
+Coordinator `ce-u7-authoritative-consumer` passes 59 cases, including real native
+prepare/dispatch/observe/owned-scratch-cleanup/retire, missing-domain refusal and
+unsafe shared-checkout fallback refusal. `ce-u7-authoritative-subsystem` passes
+252 cases across 16 files. Core/Plugin typechecks and exact-path lint pass
+(`ce-u7-authoritative-core-types`, `ce-u7-authoritative-plugin-types`,
+`ce-u7-authoritative-lint`). Dedicated-projector source reordering first failed
+for both APIs (`ce-u7-projector-correspondence-red`), then passed after preserving
+captured correspondence, including ten repetitions. This is isolated source-host
+consumer evidence, not compiled-distribution qualification.
+
+An intermediate incorrect nested-progress repetition exceeded its outer shell
+timeout and has no final supervisor receipt (`fresh-ce-u7-ref-progress-repeat`).
+Its failed assertions and incomplete teardown evidence are excluded, not treated
+as passes or exact closure proof. Corrected progress-policy repetitions and all
+coordinator commands above have complete receipts. No live service was touched.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through

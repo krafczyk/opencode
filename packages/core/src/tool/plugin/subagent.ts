@@ -1,4 +1,4 @@
-/** Native background subagent leaf. Trusted ordered child rules replace only new-child Session inheritance; explicit continuation rules must structurally match the freshly owned child before mutation/progress/admission. Omission preserves native behavior. Parent authorization, agent/depth checks and Job ownership are unchanged. */
+/** Native background subagent leaf. Trusted ordered child rules replace only new-child Session inheritance; explicit continuation rules must structurally match the freshly owned child before mutation/progress/admission. Optional native reference preparation uses the selected child's Location and canonical parent approval before dispatch, which rechecks authority after any permission wait. Omission preserves native text behavior. Parent authorization, agent/depth checks and Job ownership are unchanged. */
 export * as SubagentTool from "./subagent.js"
 
 import { ToolFailure } from "@opencode/ai/effect"
@@ -15,6 +15,7 @@ import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
 import { SubagentJob } from "../../session/subagent-job.js"
+import { PromptReference } from "../../session/prompt-reference.js"
 
 export const name = "subagent"
 
@@ -68,6 +69,7 @@ export const Plugin = {
     const permission = yield* Permission.Service
     const models = yield* Model.Service
     const subagents = yield* SubagentJob.Service
+    const references = yield* PromptReference.Service
 
     const resolveModel = (input: string) => resolveModelRef(models, input)
 
@@ -131,6 +133,25 @@ export const Plugin = {
                   message: "Subagent child permissions do not match the existing session",
                 })
               const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
+              const text =
+                previous === undefined
+                  ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
+                  : input.prompt
+              const prompt = options?.resolveReferences
+                ? yield* references
+                    .prepare({
+                      parent: parent.location,
+                      existing: previous?.location,
+                      prompt: { text },
+                      references: true,
+                      context,
+                    })
+                    .pipe(
+                      Effect.mapError(
+                        (error) => new ToolFailure({ message: "Failed to prepare subagent references", error }),
+                      ),
+                    )
+                : { text }
               const childID = previous?.id ?? SessionSchema.ID.create()
               const recovery = {
                 kind: "subagent" as const,
@@ -144,7 +165,7 @@ export const Plugin = {
                   // Acquire existing-child ownership before mutating it; a new child's UUID is private until progress.
                   if (previous) yield* own
                   const existing =
-                    previous === undefined || options?.permissions === undefined
+                    previous === undefined || (options?.permissions === undefined && !options?.resolveReferences)
                       ? previous
                       : yield* sessions
                           .get(previous.id)
@@ -158,6 +179,21 @@ export const Plugin = {
                     return yield* new ToolFailure({
                       message: "Subagent child permissions do not match the existing session",
                     })
+                  if (options?.resolveReferences) {
+                    const placement =
+                      existing ??
+                      (yield* sessions
+                        .get(parent.id)
+                        .pipe(
+                          Effect.mapError(
+                            (error) => new ToolFailure({ message: `Parent session not found: ${parent.id}`, error }),
+                          ),
+                        ))
+                    if (!isDeepStrictEqual(placement.location, (previous ?? parent).location))
+                      return yield* new ToolFailure({
+                        message: "Subagent Location changed during reference preparation",
+                      })
+                  }
                   if (existing) yield* prepare(false)
                   // Continuing with a different agent switches the child, mirroring create semantics
                   // where an explicit model wins over the agent's configured model, which wins over the inherited one.
@@ -209,10 +245,7 @@ export const Plugin = {
                     .prompt({
                       sessionID: child.id,
                       ...(inputID === undefined ? {} : { id: inputID }),
-                      text:
-                        existing === undefined
-                          ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
-                          : input.prompt,
+                      ...prompt,
                       ...(running && inputID === undefined ? {} : { resume: false }),
                     })
                     .pipe(

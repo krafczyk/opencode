@@ -68,6 +68,7 @@ import { SessionInstructions } from "../session/instructions.js"
 import { SessionSearch } from "../session/search.js"
 import { SessionSearchBuild } from "../session/search-build.js"
 import { SubagentJob } from "../session/subagent-job.js"
+import { PromptReference } from "../session/prompt-reference.js"
 import { SharedCache } from "../shared-cache.js"
 import { Shell } from "../shell.js"
 import { ShellSelect } from "../shell/select.js"
@@ -189,6 +190,7 @@ const nodes = [
   SessionSearch.node,
   SessionSearchBuild.node,
   SubagentJob.node,
+  PromptReference.node,
   SharedCache.node,
   Shell.node,
   ShellSelect.node,
