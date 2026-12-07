@@ -189,26 +189,26 @@ const make = Effect.gen(function* () {
       if (!claim?.reference || !claim.job) return { state: "unknown" }
       const job = yield* jobs.observeExecution(claim.job)
       if (job.state === "unknown") return job
-      return structuredClone({
+      return {
         state: job.state,
-        reference: claim.reference,
-        binding: claim.binding,
+        reference: structuredClone(claim.reference),
+        binding: structuredClone(claim.binding),
         jobGeneration: claim.job.generation,
         drainGeneration: claim.drain?.generation,
         info: job.info,
-      })
+      }
+    })
+
+  const startOrdinary = (recovery: Recovery) =>
+    Effect.gen(function* () {
+      const owner = yield* Effect.serviceOption(NativeResources.Service)
+      return yield* start(jobs, execution, recovery).pipe(
+        Effect.setContext(owner._tag === "Some" ? Context.add(context, NativeResources.Service, owner.value) : context),
+      )
     })
 
   return Service.of({
-    start: (recovery) =>
-      Effect.gen(function* () {
-        const owner = yield* Effect.serviceOption(NativeResources.Service)
-        return yield* start(jobs, execution, recovery).pipe(
-          Effect.setContext(
-            owner._tag === "Some" ? Context.add(context, NativeResources.Service, owner.value) : context,
-          ),
-        )
-      }),
+    start: startOrdinary,
     track: (execute, binding) => (input, call) =>
       Effect.gen(function* () {
         const invocation = yield* Effect.serviceOption(Invocation)
@@ -258,12 +258,7 @@ const make = Effect.gen(function* () {
         const optional = yield* Effect.serviceOption(Claim)
         if (optional._tag === "None") {
           yield* admit(undefined, Effect.void)
-          const owner = yield* Effect.serviceOption(NativeResources.Service)
-          return yield* start(jobs, execution, recovery).pipe(
-            Effect.setContext(
-              owner._tag === "Some" ? Context.add(context, NativeResources.Service, owner.value) : context,
-            ),
-          )
+          return yield* startOrdinary(recovery)
         }
         const claim = optional.value
         const childID = recovery.childSessionID

@@ -238,6 +238,15 @@ sweeper. This does not qualify all interaction/ancestor retention cases. U3 is
 complete; serving receipts, child-rule/scratch support and plugin-consumer
 integration remain pending, and unsupported fields are refused.
 
+The U1–U3 midpoint simplification pass applied one shared ordinary-start path
+(reuse/quality) and removed one redundant observation clone (efficiency), keeping
+the Job owner's detached snapshot. Test-only branching cleanup and conversion of
+bounded polling to event listeners were not applied: neither justified changing
+the test's observation ordering here. All 57 affected child/report/lifetime cases,
+Core typecheck and exact-path lint pass after cleanup (`ce-u3-simplify-tests`,
+`ce-u3-simplify-types`, `ce-u3-simplify-lint`). Broad verification remains reserved
+for integrated closeout.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
