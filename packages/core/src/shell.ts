@@ -1,8 +1,10 @@
+/** Native daemon/spawned Shell commands, file-backed output and inherited exact-command resource closure. */
 export * as Shell from "./shell.js"
 
 import path from "path"
 import { isUtf8 } from "node:buffer"
 import {
+  Cause,
   Context,
   Deferred,
   Duration,
@@ -38,6 +40,7 @@ import { Location } from "./location.js"
 import { PersistentPty } from "./persistent-pty.js"
 import { PluginHooks } from "./plugin/hooks.js"
 import { SessionEnvironment } from "./session/environment.js"
+import { NativeResources } from "./session/native-resources.js"
 import { SessionSchema } from "./session/schema.js"
 import { EnvSecret } from "./env-secret.js"
 import { Flag } from "./flag.js"
@@ -103,6 +106,7 @@ type Stored = typeof Stored.Type
 const decodeStored = Schema.decodeUnknownOption(Stored)
 
 type CommandProcess = {
+  readonly closed: Effect.Effect<void>
   readonly pid?: number
   readonly startedAt: number
   readonly output: ShellCapture.OutputStore
@@ -116,6 +120,7 @@ type CommandProcess = {
   readonly remove: () => Effect.Effect<void, { readonly message: string }>
 }
 type Run = {
+  readonly resourceOwner?: NativeResources.Owner
   info: Info
   process: CommandProcess
   toolCall?: ToolCall
@@ -150,8 +155,13 @@ type RunCreateInput = {
  * Local commands run in the process daemon when it is available (`Daemon`), so they outlive a planned server
  * restart: the next server takes them back. Remote workspaces, a working directory in another environment and an
  * unavailable daemon keep spawning them from the server.
+ * An inherited NativeResources owner retains each command's actual process/output
+ * closure and auxiliary fibers, never the shared daemon's lifetime. Terminal Info,
+ * removal and stop acknowledgement alone do not prove closure; failed or interrupted
+ * closure cannot grant a successful receipt. Ordinary command lifetimes are unchanged.
  */
 export interface Interface {
+  /** Starts caller input after hooks and the optional before callback; callers own permissions. Returns running Info or the native spawn/callback failure, retaining inherited exact-command closure before returning independent work. Does not clean scratch. */
   readonly create: <E = never, R = never>(
     input: CreateInput,
     before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
@@ -181,12 +191,13 @@ export interface Interface {
   readonly remove: (id: Shell.ID) => Effect.Effect<void, NotFoundError>
   // Clears a retained shell, so the exited cap may evict it now that its call has read the result.
   readonly release: (id: Shell.ID) => Effect.Effect<void, NotFoundError>
-  /** Runs `effect` until it ends or the server stops, outliving this Location (e.g. a job's completion notice). */
+  /** Runs `effect` until it ends or the server stops, outliving this Location. Preserves an inherited resource owner and retains the watcher's closure, including completion-notice descendants; failures cannot grant settlement. */
   readonly watch: DaemonInterface["watch"]
   /** Whether the server is handing this daemon-run command over to the next one, which takes it over. */
   readonly handoffPrepared: (id: Shell.ID) => boolean
 }
 
+/** Location-scoped native command owner; daemon-backed commands retain their server-owned lifetime across Location reloads. */
 export class Service extends Context.Service<Service, Interface>()("@opencode/Shell") {}
 
 export const cleanup = Effect.fn("Shell.cleanup")(function* () {
@@ -269,7 +280,7 @@ export interface DaemonInterface {
   readonly at: (
     location: Location.Interface,
   ) => Effect.Effect<Runs<PersistentPty.UnavailableError | PersistentPty.RequestError>>
-  /** Runs `effect` until it ends or the server stops, outliving the caller's Location (e.g. a job's completion notice). */
+  /** Runs `effect` until it ends or the server stops, outliving the caller's Location. Preserves and retains optional inherited resource ownership; logging a watcher failure does not turn it into successful closure. */
   readonly watch: (effect: Effect.Effect<void, unknown>) => Effect.Effect<void>
   readonly handoffPrepared: () => boolean
 }
@@ -289,6 +300,26 @@ const makeRunPool = <E, Extra = {}>(options: {
   readonly start: (input: RunCreateInput & Extra & { readonly metadata: Stored }) => Effect.Effect<CommandProcess, E>
 }) => {
   const runs = new Map<Shell.ID, Run>()
+  // Replacing timeouts and forgetting runs intentionally interrupts auxiliary fibers.
+  // The separate process gate still requires actual successful closure.
+  const fork = (run: Run, effect: Effect.Effect<void>) =>
+    options
+      .fork(effect)
+      .pipe(
+        Effect.tap((fiber) =>
+          Effect.sync(() =>
+            run.resourceOwner?.retain(
+              Fiber.await(fiber).pipe(
+                Effect.flatMap((exit) =>
+                  Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+                    ? Effect.failCause(exit.cause)
+                    : Effect.void,
+                ),
+              ),
+            ),
+          ),
+        ),
+      )
   const exitOrder: Shell.ID[] = []
   const publishOptions = options.persistent
     ? {
@@ -396,7 +427,8 @@ const makeRunPool = <E, Extra = {}>(options: {
       run.timeoutDeadline = undefined
       yield* store(run)
       yield* run.process.signal("SIGTERM").pipe(Effect.ignore)
-      run.stopping = yield* options.fork(
+      run.stopping = yield* fork(
+        run,
         Effect.gen(function* () {
           const ended = yield* Deferred.await(run.done).pipe(
             Effect.timeoutOption(options.stopGrace ?? STOP_GRACE),
@@ -409,7 +441,7 @@ const makeRunPool = <E, Extra = {}>(options: {
     }).pipe(Effect.uninterruptible)
 
   const arm = (run: Run, duration: number) =>
-    options.fork(Effect.sleep(Duration.millis(duration)).pipe(Effect.andThen(stop(run, "timeout")))).pipe(
+    fork(run, Effect.sleep(Duration.millis(duration)).pipe(Effect.andThen(stop(run, "timeout")))).pipe(
       Effect.tap((fiber) =>
         Effect.sync(() => {
           run.timeoutFiber = fiber
@@ -431,7 +463,8 @@ const makeRunPool = <E, Extra = {}>(options: {
   })
 
   const attach = Effect.fnUntraced(function* (run: Run, duration: number | undefined) {
-    run.wait = yield* options.fork(
+    run.wait = yield* fork(
+      run,
       run.process.wait().pipe(
         Effect.map((exit) => {
           if (exit.killed !== undefined) run.killed = exit.killed
@@ -458,7 +491,7 @@ const makeRunPool = <E, Extra = {}>(options: {
     )
     // A stop interrupted by a restart lost its grace period: kill now.
     if (run.stopReason !== undefined) {
-      run.stopping = yield* options.fork(run.process.signal("SIGKILL").pipe(Effect.ignore))
+      run.stopping = yield* fork(run, run.process.signal("SIGKILL").pipe(Effect.ignore))
       return
     }
     if (duration === undefined) return
@@ -467,6 +500,7 @@ const makeRunPool = <E, Extra = {}>(options: {
   })
 
   const create: Runs<E, Extra>["create"] = Effect.fnUntraced(function* (input) {
+    const resourceOwner = Option.getOrUndefined(yield* Effect.serviceOption(NativeResources.Service))
     const pending = {
       info: input.info,
       toolCall: input.toolCall,
@@ -484,12 +518,14 @@ const makeRunPool = <E, Extra = {}>(options: {
         )
         const run: Run = {
           ...pending,
+          resourceOwner,
           info: produce(input.info, (draft) => {
             if (created.pid !== undefined) draft.pid = created.pid
             draft.time.started = created.startedAt
           }),
           process: created,
         }
+        resourceOwner?.retain(created.closed)
         runs.set(run.info.id, run)
         yield* attach(run, input.timeout > 0 ? input.timeout : undefined)
         yield* options.bus.publish(Shell.Event.Created, { info: run.info }, publishOptions)
@@ -598,9 +634,11 @@ export const daemonNode = makeGlobalNode({
         effect.pipe(Effect.forkIn(scope, { startImmediately: true }), Effect.setContext(context))
 
       const wrapPipe = (info: PersistentPty.PipeInfo): CommandProcess => {
+        const closed = Deferred.makeUnsafe<void>()
         let lines: number | undefined = info.lifecycle.status === "running" ? undefined : info.outputLines
         let err: string | undefined = info.lifecycle.status === "running" ? undefined : info.outputError
         return {
+          closed: Deferred.await(closed),
           pid: info.pid,
           startedAt: info.startedAt,
           output: ShellCapture.createFileStore({
@@ -618,6 +656,9 @@ export const daemonNode = makeGlobalNode({
                   lines = exit.outputLines
                   err = exit.outputError
                 }),
+              ),
+              Effect.onExit((exit) =>
+                Deferred.done(closed, Exit.isSuccess(exit) ? Exit.void : Exit.die(Cause.squash(exit.cause))),
               ),
             ),
           signal: (signal) => pty.signalPipe(info.id, signal),
@@ -673,10 +714,19 @@ export const daemonNode = makeGlobalNode({
 
       return Daemon.of({
         at,
-        watch: (effect) =>
-          fork(effect.pipe(Effect.catch((error) => Effect.logError("shell watcher failed", { error })))).pipe(
-            Effect.asVoid,
-          ),
+        watch: Effect.fnUntraced(function* (effect) {
+          const owner = yield* Effect.serviceOption(NativeResources.Service)
+          const closed = Deferred.makeUnsafe<void>()
+          if (Option.isSome(owner)) owner.value.retain(Deferred.await(closed))
+          yield* fork(
+            (Option.isSome(owner) ? Effect.provideService(effect, NativeResources.Service, owner.value) : effect).pipe(
+              Effect.onExit((exit) =>
+                Deferred.done(closed, Exit.isSuccess(exit) ? Exit.void : Exit.die(Cause.squash(exit.cause))),
+              ),
+              Effect.catch((error) => Effect.logError("shell watcher failed", { error })),
+            ),
+          )
+        }),
         handoffPrepared: pty.handoffPrepared,
       })
     }),
@@ -1098,6 +1148,23 @@ const manageCommandProcess = (
 ) =>
   Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
+      const owner = yield* Effect.serviceOption(NativeResources.Service)
+      const closed = Deferred.makeUnsafe<void>()
+      if (Option.isSome(owner)) owner.value.retain(Deferred.await(closed))
+      const fork = (effect: Effect.Effect<void>) => {
+        const fiber = runFork(effect)
+        if (Option.isSome(owner))
+          owner.value.retain(
+            Fiber.await(fiber).pipe(
+              Effect.flatMap((exit) =>
+                Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+                  ? Effect.die(Cause.squash(exit.cause))
+                  : Effect.void,
+              ),
+            ),
+          )
+        return fiber
+      }
       const ready = Deferred.makeUnsafe<CommandProcess, AppProcess.AppProcessError>()
       const release = Deferred.makeUnsafe<void>()
       let exited = false
@@ -1107,6 +1174,7 @@ const manageCommandProcess = (
           Effect.gen(function* () {
             const proc = yield* start(hasExited)
             yield* Deferred.succeed(ready, {
+              closed: Deferred.await(closed),
               pid: proc.pid,
               startedAt,
               output: proc.output,
@@ -1129,12 +1197,11 @@ const manageCommandProcess = (
                   yield* Deferred.succeed(release, undefined)
                   return { ...outcome, exitedAt }
                 }),
-              signal: (signal) =>
-                Effect.sync(() => void runFork(proc.kill({ killSignal: signal }).pipe(Effect.ignore))),
+              signal: (signal) => Effect.sync(() => void fork(proc.kill({ killSignal: signal }).pipe(Effect.ignore))),
               remove: () =>
                 Effect.gen(function* () {
                   if (proc.onRemove) yield* proc.onRemove
-                  if (!exited) runFork(proc.kill({ forceKillAfter: STOP_GRACE }).pipe(Effect.ignore))
+                  if (!exited) fork(proc.kill({ forceKillAfter: STOP_GRACE }).pipe(Effect.ignore))
                   yield* Deferred.succeed(release, undefined)
                 }),
             })
@@ -1143,6 +1210,7 @@ const manageCommandProcess = (
         ),
       )
       manager.addObserver((exit) => {
+        Deferred.doneUnsafe(closed, Exit.isSuccess(exit) ? Exit.void : Exit.die(Cause.squash(exit.cause)))
         if (Exit.isFailure(exit)) Deferred.doneUnsafe(ready, Exit.failCause(exit.cause))
       })
       return yield* restore(Deferred.await(ready)).pipe(Effect.onInterrupt(() => Fiber.interrupt(manager)))

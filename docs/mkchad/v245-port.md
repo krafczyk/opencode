@@ -185,6 +185,29 @@ typecheck and exact-path lint pass (`ce-u1-authoritative-typecheck`,
 `ce-u1-authoritative-lint`). This completes U1 only; tracked-child integration and
 installed CE qualification remain pending.
 
+### Native Shell settlement
+
+Inherited owners now retain each command's actual spawned-process/output closure,
+daemon wait and auxiliary-fiber closure, plus background-notice finalizers. Gates
+belong to the exact command, not the shared daemon lifetime. A successor cannot
+settle its predecessor. Stop acknowledgement, visible exit and removal remain
+distinct from successful resource closure; failed or interrupted closure grants
+no settlement. Persistent-daemon reuse, file-backed output, Session environment
+isolation and native foreground/background behavior are preserved.
+
+`ce-u2-characterize` passed 125 existing cases with six existing skips before
+production changes. Corrected real-spawner tests in `ce-u2-owner-red` then
+demonstrated three premature-success failures; the earlier setup failures remain
+in their receipts, not counted as regression evidence. Coordinator verification
+`ce-u2-authoritative-subsystem` passes 159 cases with the same six skips across
+Shell/tool, inherited resources, tracked Jobs and subagent reports. Nine new Shell
+cases and five native Job lifetime cases pass ten repetitions
+(`ce-u2-authoritative-repeat`); Core typecheck and exact-path lint also pass
+(`ce-u2-authoritative-typecheck`, `ce-u2-authoritative-lint`). Daemon edge cases
+use the existing protocol fixture and process-finalizer cases use the real
+spawner; installed-daemon qualification remains pending. This completes U2, not
+tracked-child or scratch integration.
+
 ### Remaining execution port
 
 The attempted large CE patch encountered substantial changes in native background
