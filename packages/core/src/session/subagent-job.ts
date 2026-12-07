@@ -14,6 +14,7 @@ import { SessionExecution } from "./execution.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { NativeResources } from "./native-resources.js"
+import { AssistantObservation } from "./assistant-observation.js"
 import type { SessionRunCoordinator } from "./run-coordinator.js"
 import type { SessionRunner } from "./runner/index.js"
 
@@ -51,7 +52,17 @@ export const Reference = Schema.Struct({
 })
 export type Reference = typeof Reference.Type
 
-/** Detached owner facts, with no inferred serving evidence. Only the exact Job's successful child/descendant/resource closure permits settled. Missing, retired and other-host references are unknown. */
+/** Serving facts from a completed, non-error native assistant after the bound input's promotion, inside this exact child drain. Model/variant are host-observed selection, not physical-provider attestation; absent variants remain unverified. */
+export type Serving = {
+  readonly assistantMessageID: SessionMessage.ID
+  readonly model: SessionMessage.Assistant["model"]
+  readonly variant: "host-observed" | "unverified"
+  readonly physicalProvider: "unverified"
+  readonly evidence: "native-assistant"
+  readonly delivery: typeof Generation.Type
+}
+
+/** Detached owner facts, with serving collected only by native publication inside the owned drain. Only the exact Job's successful child/descendant/resource closure permits settled. Missing, retired and other-host references are unknown. */
 export type Observation =
   | { readonly state: "unknown" }
   | {
@@ -61,6 +72,7 @@ export type Observation =
       readonly jobGeneration?: string
       readonly drainGeneration?: string
       readonly info?: Job.Info
+      readonly serving: ReadonlyArray<Serving>
     }
 
 type Execute = Tool.Info["execute"]
@@ -72,6 +84,7 @@ type ClaimState = {
   reference?: Reference
   job?: Job.Execution
   drain?: SessionRunCoordinator.Owned<SessionRunner.RunError>
+  readonly serving: Serving[]
 }
 class Claim extends Context.Service<Claim, ClaimState>()("@opencode/SubagentJob/Claim") {}
 
@@ -196,6 +209,7 @@ const make = Effect.gen(function* () {
         jobGeneration: claim.job.generation,
         drainGeneration: claim.drain?.generation,
         info: job.info,
+        serving: structuredClone(claim.serving),
       }
     })
 
@@ -230,6 +244,7 @@ const make = Effect.gen(function* () {
           binding: structuredClone(frozen),
           available: lifetime._tag === "Some" ? lifetime.value.available : () => true,
           used: false,
+          serving: [],
         }
         yield* current(claim)
         if (
@@ -291,11 +306,45 @@ const make = Effect.gen(function* () {
           const own = Effect.gen(function* () {
             const owned = yield* startOwned(childID, (drain, generation) => {
               const resources = NativeResources.make(generation)
+              const assistants = new Map<SessionMessage.ID, Serving["delivery"]>()
+              let observing = true
               return Effect.addFinalizer(() => resources.await).pipe(
                 Effect.andThen(Deferred.await(admitted)),
                 Effect.andThen(drain),
-                Effect.onExit((exit) => (Exit.isFailure(exit) ? Effect.sync(resources.stop) : Effect.void)),
+                Effect.onExit((exit) =>
+                  Effect.sync(() => {
+                    observing = false
+                    if (Exit.isFailure(exit)) resources.stop()
+                  }),
+                ),
                 Effect.provideService(NativeResources.Service, resources),
+                Effect.provideService(AssistantObservation.Service, {
+                  started: (sessionID, id) =>
+                    Effect.gen(function* () {
+                      if (!observing || sessionID !== childID) return
+                      const input = yield* sessions.message({ sessionID, messageID: inputID }).pipe(Effect.orDie)
+                      if (input?.type !== "user") return
+                      const delivery = yield* sessions.delivery(childID).pipe(Effect.orDie)
+                      assistants.set(id, { epoch: delivery.epoch, generation: delivery.generation })
+                    }),
+                  completed: (sessionID, id) =>
+                    Effect.gen(function* () {
+                      if (!observing || sessionID !== childID) return
+                      const delivery = assistants.get(id)
+                      if (!delivery) return
+                      assistants.delete(id)
+                      const message = yield* sessions.message({ sessionID, messageID: id }).pipe(Effect.orDie)
+                      if (message?.type !== "assistant" || message.time.completed === undefined || message.error) return
+                      claim.serving.push({
+                        assistantMessageID: message.id,
+                        model: structuredClone(message.model),
+                        variant: message.model.variant === undefined ? "unverified" : "host-observed",
+                        physicalProvider: "unverified",
+                        evidence: "native-assistant",
+                        delivery,
+                      })
+                    }),
+                }),
               )
             })
             if (!owned) return yield* failure()

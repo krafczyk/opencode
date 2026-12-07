@@ -69,6 +69,16 @@ export interface SessionTitle extends SessionRequest {
  */
 export type SessionRequestKind = "primary" | "compaction" | "title" | "generate"
 
+/** Transient complete real-user text before lowering, title truncation or compaction flattening. Only `text` is editable; captured native correspondence applies it to the original message regardless of edits to public source IDs. Attachments and non-user input are excluded. No history, delivery authority or provider identity is changed. Rejection, interruption or disposal during a callback abort derivation without raw fallback. */
+export interface SessionTextProjection {
+  readonly sessionID: Session.ID
+  readonly kind: SessionRequestKind
+  readonly sources: readonly {
+    readonly source: { readonly messageID: SessionMessage.ID; readonly text: string }
+    text: string
+  }[]
+}
+
 /**
  * Runs whenever a Session resolves the model for a request, before anything is built for it. `model` starts as the
  * Session's or agent's selection; change it to serve this request with another model from the same provider, including
@@ -207,6 +217,7 @@ export interface SessionIdle {
 }
 
 export interface SessionHooks {
+  readonly "text.project": SessionTextProjection
   readonly fork: { readonly sessionID: Session.ID }
   readonly prompt: SessionPrompt
   readonly context: SessionContext

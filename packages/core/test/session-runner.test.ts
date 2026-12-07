@@ -4087,6 +4087,48 @@ describe("SessionRunnerLLM", () => {
     expect(JSON.stringify(s.requests[7].messages)).toContain('"encrypted":"second"')
   })
 
+  scenario("projects native compaction input and retained users without rewriting original messages", function* (s) {
+    s.currentModel = LanguageModel.make({
+      id: "native",
+      provider: "openai",
+      api: OpenAIResponses.api.with({
+        baseURL: "https://api.openai.com/v1",
+        metadataKey: "openai",
+        options: { native: { store: false, include: ["reasoning.encrypted_content"] } },
+      }),
+    })
+    modelLimits.set("native", { context: 11_000, output: 1_000 })
+    s.compaction = { type: "native" }
+    const hooks = yield* PluginHooks.Service
+    const kinds: string[] = []
+    yield* hooks.register("session", "text.project", (event) =>
+      Effect.sync(() => {
+        kinds.push(event.kind)
+        event.sources.forEach((entry) => {
+          entry.text = entry.text.replace(" consumed command", "")
+        })
+      }),
+    )
+    yield* s.llm.push(TestLLM.textWithUsage("Earlier answer", "before-projected-native", 10_000))
+    yield* s.runPrompt("First real consumed command request")
+    yield* s.llm.push(
+      CompactionCheckpointResponse.make({
+        responseID: "resp_projected",
+        checkpoint: { type: "compaction", provider: s.currentModel.provider, encrypted: "projected-checkpoint" },
+      }),
+      TestLLM.text("Continued", "after-projected-native"),
+    )
+    yield* s.runPrompt("Second real consumed command request")
+    expect(s.requests).toHaveLength(3)
+    expect(userTexts(s.requests[1])).toEqual(["First real request", "Second real request"])
+    expect(userTexts(s.requests[2])).toEqual(["First real request", "Second real request"])
+    expect(kinds).toContain("compaction")
+    expect((yield* s.messages).filter((message) => message.type === "user").map((message) => message.text)).toEqual([
+      "Second real consumed command request",
+      "First real consumed command request",
+    ])
+  })
+
   scenario("recovers an overflowing native window with another native compaction", function* (s) {
     s.currentModel = openai().model("native")
     modelLimits.set("native", { context: 11_000, output: 1_000 })

@@ -25,7 +25,7 @@ const MAX_FIRST_MESSAGE_LENGTH = 2_000
 class TitleChanged extends Data.TaggedError("SessionTitle.TitleChanged") {}
 
 export interface Interface {
-  /** Generates an initial title or regenerates one from bounded conversation history. */
+  /** Generates an initial title or regenerates one from bounded conversation history. Projects complete user sources before truncation; projection defects/interruption abort without raw fallback or renaming. */
   readonly generate: (sessionID: SessionSchema.ID) => Effect.Effect<void>
 }
 
@@ -147,11 +147,22 @@ export const layer = Layer.effect(
       if (!session) return
       const firstUser = yield* SessionHistory.firstUserMessage(db, session.id)
       if (!firstUser) return
+      const source = yield* store.message(firstUser.id)
+      if (source?.message.type !== "user") return
       const currentTitle = session.title && !isUntitled(session) ? session.title : undefined
-      const text = currentTitle
-        ? yield* store.context(session.id).pipe(
-            Effect.map((messages) => {
-              const original = `Original request:\n${TextBoundary.head(firstUser.text, MAX_FIRST_MESSAGE_LENGTH)}`
+      // Keep the native history-read fallback outside projection: hook failure must never expose raw text.
+      const history = currentTitle ? yield* store.context(session.id).pipe(Effect.orElseSucceed(() => undefined)) : []
+      const messages = yield* context.request.projectText({
+        sessionID,
+        kind: "title",
+        messages: [source.message, ...(history ?? []).filter((message) => message.id !== firstUser.id)],
+      })
+      const first = messages.find((message) => message.type === "user" && message.id === firstUser.id)
+      if (!first || first.type !== "user") return yield* Effect.die(new Error("Missing projected title source"))
+      const text =
+        currentTitle && history !== undefined
+          ? (() => {
+              const original = `Original request:\n${TextBoundary.head(first.text, MAX_FIRST_MESSAGE_LENGTH)}`
               const recent = messages
                 .flatMap((message) => {
                   if (message.type === "user" && message.id !== firstUser.id) return [`User: ${message.text.trim()}`]
@@ -167,10 +178,8 @@ export const layer = Layer.effect(
               const prefix = `${original}\n\nRecent conversation:\n`
               const budget = MAX_CONTEXT_LENGTH - conversationPrompt("", currentTitle).length - prefix.length
               return conversationPrompt(`${prefix}${TextBoundary.tail(recent, budget)}`, currentTitle)
-            }),
-            Effect.orElseSucceed(() => messagePrompt(firstUser.text, currentTitle)),
-          )
-        : messagePrompt(firstUser.text)
+            })()
+          : messagePrompt(first.text, currentTitle)
       const selection = yield* context.selectTitle(session)
       if (!selection) return
       const title =

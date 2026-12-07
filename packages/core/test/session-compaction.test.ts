@@ -50,7 +50,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Money } from "@opencode/schema/money"
 import { Skill } from "@opencode/schema/skill"
 import { Shell } from "@opencode/schema/shell"
-import { DateTime, Deferred, Effect, Fiber, Layer, Schema, Stream, Tracer } from "effect"
+import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Stream, Tracer } from "effect"
 import { TestClock } from "effect/testing"
 import { asc, eq, inArray, sql } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
@@ -1118,6 +1118,125 @@ testEffect(
     const sent = JSON.stringify(toLLMMessages(history, resolved.ref))
     expect(sent).toContain("hooked window")
     expect(sent).not.toContain("old conversation")
+  }),
+)
+
+for (const supplied of [false, true])
+  it.effect(`projects exact user text before compaction hooks and flattening (supplied=${supplied})`, () =>
+    Effect.gen(function* () {
+      requests = []
+      const hooks = yield* PluginHooks.Service
+      const session = yield* insertSession(Session.ID.create())
+      const messages = [textUser("keep operator words; consumed command"), textUser("new question")]
+      const compaction = yield* SessionCompaction.Service
+      yield* compaction.transform((editor) => editor.configure({ keep: 0 }))
+      yield* storeMessages(session.id, messages)
+      const original = structuredClone(messages)
+      yield* hooks.register("session", "text.project", (event) =>
+        Effect.sync(() => {
+          expect(event.kind).toBe("compaction")
+          event.sources.forEach((entry) => {
+            entry.text = entry.text.replace("; consumed command", "")
+          })
+        }),
+      )
+      yield* hooks.register("session", "compaction", (event) =>
+        Effect.sync(() => {
+          expect(JSON.stringify(event.messages)).toContain("keep operator words")
+          expect(JSON.stringify(event.messages)).not.toContain("consumed command")
+          if (supplied) event.result = { summary: "## Objective\n- projected hooked summary" }
+        }),
+      )
+      // Overflow uses the native text path from its first request; the normal hook can still supply a result.
+      expect(
+        yield* compaction.compact({
+          reason: "overflow",
+          context: loaded(session, messages),
+          estimate: { measured: 180_000, estimated: 0 },
+        }),
+      ).toEqual({ status: "completed" })
+      expect(requests).toHaveLength(supplied ? 0 : 1)
+      if (!supplied) {
+        expect(JSON.stringify(requests[0].messages)).toContain("[User]")
+        expect(JSON.stringify(requests[0].messages)).toContain("keep operator words")
+        expect(JSON.stringify(requests[0].messages)).not.toContain("consumed command")
+      }
+      expect(messages).toEqual(original)
+      const store = yield* SessionStore.Service
+      expect((yield* store.message(messages[0].id))?.message).toEqual(original[0])
+    }),
+  )
+
+it.effect("compaction aborts derivation on projection failure without raw fallback or input mutation", () =>
+  Effect.gen(function* () {
+    requests = []
+    const hooks = yield* PluginHooks.Service
+    const session = yield* insertSession(Session.ID.create())
+    const messages = [textUser("original command")]
+    yield* storeMessages(session.id, messages)
+    yield* hooks.register("session", "text.project", () => Effect.die("projection failed"))
+    expect(Exit.isFailure(yield* compactManually(session, messages).pipe(Effect.exit))).toBe(true)
+    expect(requests).toEqual([])
+    const store = yield* SessionStore.Service
+    expect((yield* store.message(messages[0].id))?.message).toEqual(messages[0])
+  }),
+)
+
+it.effect("projects background summary input and exact keepID sources before checkpoint recent text is flattened", () =>
+  Effect.gen(function* () {
+    requests = []
+    const hooks = yield* PluginHooks.Service
+    const compaction = yield* SessionCompaction.Service
+    const builder = yield* SessionModelRequest.Service
+    const store = yield* SessionStore.Service
+    const session = yield* insertSession(Session.ID.create())
+    const history = precomputeHistory()
+    yield* storeMessages(session.id, history.due)
+    yield* hooks.register("session", "text.project", (event) =>
+      Effect.sync(() =>
+        event.sources.forEach((entry) => {
+          entry.text = entry.text.replace("question", "projected words")
+        }),
+      ),
+    )
+    yield* compaction.precompute(Effect.succeed(loaded(session, history.near)))
+    expect(yield* compaction.compact({ reason: "auto", context: loaded(session, history.due) })).toEqual({
+      status: "completed",
+    })
+    expect(requests).toHaveLength(1)
+    expect(JSON.stringify(requests[0].messages)).toContain("Second projected words")
+    expect(JSON.stringify(requests[0].messages)).not.toContain("Second question")
+    const messages = yield* store.context(session.id)
+    expect(JSON.stringify(messages)).toContain("Third question")
+    for (const kind of ["primary", "generate", "compaction"] as const) {
+      const projected = yield* builder.projectText({ sessionID: session.id, kind, messages })
+      expect(JSON.stringify(projected)).toContain("Third projected words")
+      expect(JSON.stringify(projected)).not.toContain("Third question")
+    }
+    expect(JSON.stringify(yield* store.context(session.id))).toContain("Third question")
+    requests = []
+    expect(
+      yield* compaction.compact({
+        reason: "overflow",
+        context: loaded(session, [...messages, textUser("fourth question")]),
+        estimate: { measured: 180_000, estimated: 0 },
+      }),
+    ).toEqual({ status: "completed" })
+    expect(requests).toHaveLength(1)
+    expect(JSON.stringify(requests[0].messages)).toContain("Third projected words")
+    expect(JSON.stringify(requests[0].messages)).not.toContain("Third question")
+    const anonymous = Schema.decodeUnknownSync(SessionMessage.CompactionCompleted)({
+      id: SessionMessage.ID.create(),
+      type: "compaction",
+      status: "completed",
+      reason: "auto",
+      summary: "anonymous question",
+      metadata: { recent: "anonymous question" },
+      time: { created: 0 },
+    })
+    expect(yield* builder.projectText({ sessionID: session.id, kind: "primary", messages: [anonymous] })).toEqual([
+      anonymous,
+    ])
   }),
 )
 
