@@ -1,5 +1,7 @@
-/** Promise interfaces for host-local delivery and environment access; no HTTP calls. */
+/** Promise interfaces for host-local delivery and environment access; no HTTP calls. Trusted ordered child-rule input types are shared with Effect. These types do not enable tracking forwarding or advertise a host capability. */
 import type { DeliverySnapshot } from "../effect/mkchad.js"
+export type { SubagentChild } from "../effect/mkchad.js"
+export { Permission } from "@opencode/schema/permission"
 
 /** Host-local operations available to native Promise plugins. */
 export interface MkChadDomain {

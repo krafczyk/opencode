@@ -269,6 +269,27 @@ lint pass (`ce-u4-authoritative-core-types`, `ce-u4-authoritative-plugin-types`,
 generation was needed. Child rules, scratch, public MkChad forwarding and installed
 consumer qualification remain pending.
 
+### Trusted ordered child permissions
+
+U5 validates and detaches host-selected ordered native child rules before native
+dispatch. Omission preserves inheritance; an explicit empty ruleset remains
+distinct. Continuations require structurally equal ordered rules before mutation,
+progress or admission. Parent authorization, native agent/depth checks,
+external-directory policy and the CE alias's native `subagent` permission remain
+unchanged. Model arguments and metadata cannot supply trusted rules. Core support
+and shared plugin input types are present; U7 still owns public forwarding and
+truthful capability advertisement. See [child permission contracts](child-permissions.md).
+
+`ce-u5-characterize` passed 187 existing cases before edits and
+`ce-u5-owner-red` exposed refusal of valid trusted child rules. Expanded tests
+also caught mutation during mismatched continuation before correction.
+Coordinator verification `ce-u5-authoritative-subsystem` passes 281 cases across
+nine affected authorization/subagent/serving files; all 26 child-rule cases passed
+ten repetitions (`ce-u5-repeat`). Core/Plugin typechecks pass
+(`ce-u5-authoritative-core-types`, `ce-u5-authoritative-plugin-types`); exact-path
+lint reports no warnings/errors (`ce-u5-lint`). Scratch and installed consumer
+qualification remain pending; no new permission policy was introduced.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through

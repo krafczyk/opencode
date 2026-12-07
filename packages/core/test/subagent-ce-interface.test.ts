@@ -223,7 +223,7 @@ describe("canonical native tracked subagent", () => {
             ? { delivery: { ...original.delivery, generation: original.delivery.generation + 1 } }
             : {}),
           ...(kind === "malformed" ? { requestID: "" } : {}),
-          ...(kind === "unsupported" ? { child: { scratch: { directory: "/not-implemented" } } } : {}),
+          ...(kind === "unsupported" ? { child: { permissions: [], scratch: { directory: "/not-implemented" } } } : {}),
         }
         yield* fixture.install(binding)
         const jobs = yield* Job.Service
