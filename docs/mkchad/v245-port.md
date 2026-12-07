@@ -1,0 +1,48 @@
+# MkChad v2.4.5 port
+
+This branch starts at upstream tag `v2.4.5`, commit
+`891bb1ba27226896e237752663fa4d9e5067ed1d`. Its port input is the released fork
+`v2.0.26-mkchad.1`, commit `c0f406d5532e1751a1becca47389de157c03c2b6`, whose
+upstream base is `4617210822bdbb31e5749751afbfb4584ccedac8`.
+
+This is a port, not a new migration or a change to the supported security stance.
+Live deployment, history, configuration, parent gitlinks and release pins remain
+unchanged. Historical `v2-port.md` evidence applies to its original source only;
+it is not qualification evidence for this branch.
+
+## Functional groups
+
+1. Managed provenance, compiled-Bun packaging and upstream-update refusal.
+2. Authenticated readiness lifecycle signals.
+3. Native CE execution, delivery, serving receipts, command/text hooks, child
+   permissions and execution-scoped scratch.
+4. Exact editor/TUI targeting and explicit admission placement.
+5. Configurable automatic-compaction ceiling.
+6. Scoped admission, inspection, directory/context/Location controls.
+7. Shared Client reconciliation, web/TUI controls and CE child presentation.
+8. Managed legacy migration/history preservation and release integration.
+
+Port groups in dependency order, retaining upstream improvements instead of
+replacing files with old versions. Regenerate public clients from the owning API.
+Adapt consumers only where a changed contract requires integration work.
+
+## Local verification
+
+The operator approved `/data1/matthew/mkchad-v1-v2/v245` as a task-specific
+storage exception and a local Bun 1.4.4 installation, matching the new upstream
+manifest. No system tool is replaced. `run.py` in that task directory wraps the
+existing isolated command supervisor with clean HOME, all XDG/cache/tmp/service
+roots, explicit synthetic database selection and owned-child teardown.
+
+Dependencies were installed from the unchanged v2.4.5 lockfile with
+`bun install --frozen-lockfile --ignore-scripts`. Executable capability and
+installed integration results must be recorded separately from source provenance.
+
+### Source identity group
+
+The retained compatibility suite passes all 23 cases against the new pin. Before
+updating manifest provenance it correctly failed on the old upstream identity.
+CLI package `bun typecheck` passes on Bun 1.4.4. Receipts are `provenance-red`,
+`provenance-green` and `provenance-types` under the task's `runs/` directory.
+The source-only capability list remains unchanged; this is not installed runtime
+qualification or permission to mix old and new source descriptors.

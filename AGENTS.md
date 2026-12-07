@@ -3,6 +3,24 @@
 - This repository does not use Changesets. Do not add `.changeset` files; follow the existing release workflow instead.
 - The default branch is `dev`. Base branches and worktrees on `origin/dev`, target PRs at `dev`, and diff against `origin/dev` unless told otherwise.
 
+## MkChad V2 Port Boundary
+
+- This branch ports the released `2.0.26` fork at `c0f406d5532e1751a1becca47389de157c03c2b6`
+  onto upstream `v2.4.5` (`891bb1ba27226896e237752663fa4d9e5067ed1d`).
+  Read `docs/mkchad/v245-port.md` for functional groups and current evidence.
+- Preserve the existing managed lifecycle, TLS/authentication, CE ownership,
+  editor targeting, scoped controls, compaction and history contracts. Do not add
+  security policy or unrelated native improvements as part of this port.
+- Managed execution uses compiled Bun, explicit `serve`/`--server`, authenticated
+  `/api/info`, and explicit database selection, not native service replacement.
+- Use clean HOME, all XDG/cache/tmp/service roots and explicit `OPENCODE_DB`
+  before executable checks. Never use live credentials/history or `dev:live`.
+- This task has an operator-approved storage/tool exception at
+  `/data1/matthew/mkchad-v1-v2/v245`, with local Bun 1.4.4 under `tools/bun-linux-x64`.
+  Run resource-intensive checks serially. Do not change deployed tools or pins.
+- After public Protocol/Server API changes run both `generate` and
+  `check:generated` in `packages/client`; never hand-edit generated clients.
+
 ## Live TUI Testing
 
 - Run `bun run dev:live` from a development worktree to test its TUI against the currently elected `opencode` background server and live sessions.

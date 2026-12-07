@@ -2,6 +2,12 @@
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@opencode/cli",
   "version": "2.4.5",
+  "mkchad": {
+    "schemaVersion": 1,
+    "component": "cli",
+    "family": "mkchad-v2",
+    "upstreamCommit": "891bb1ba27226896e237752663fa4d9e5067ed1d"
+  },
   "type": "module",
   "license": "MIT",
   "bin": {
@@ -13,7 +19,8 @@
   ],
   "exports": {
     "./vite-host": "./dev/host.js",
-    "./server-process": "./src/server-process.ts"
+    "./server-process": "./src/server-process.ts",
+    "./mkchad-provenance": "./src/mkchad-provenance.ts"
   },
   "scripts": {
     "build": "bun run script/build.ts",
@@ -22,6 +29,7 @@
     "pack:docker": "chmod +x dist/cli-linux-*-musl/bin/opencode && mkdir -p ../../dist/docker && docker buildx build --platform linux/amd64,linux/arm64 --output type=oci,dest=../../dist/docker/opencode-image.tar .",
     "dev": "bun run src/index.ts",
     "test": "bun test --timeout 30000 --only-failures",
+    "test:mkchad-provenance": "bun test test/mkchad-provenance.test.ts",
     "typecheck": "bun check --no-script -b",
     "typecheck:tsc": "tsc -b"
   },
