@@ -7,6 +7,7 @@ import { V1Migration } from "@opencode/core/database/v1-migration"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionTable } from "@opencode/core/session/sql"
+import { Snapshot } from "@opencode/schema/snapshot"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -229,6 +230,32 @@ describe("V1Migration.transformSession", () => {
       ).toThrow("MkChad V1 preservation refused")
   })
 
+  test("MkChad preserves an empty legacy revert diff without losing its message or snapshot", () => {
+    const source = user("msg_empty_diff")
+    const revert = {
+      messageID: SessionMessage.ID.make(source.id),
+      snapshot: Snapshot.ID.make("a".repeat(40)),
+      diff: "",
+    }
+    const input = {
+      session: session({ revert: revert as NonNullable<ReturnType<typeof session>["revert"]> }),
+      messages: [source],
+      parts: [],
+      mkchad: true,
+    }
+    expect(V1Migration.transformSession(input).session.revert).toEqual({
+      messageID: revert.messageID,
+      snapshot: revert.snapshot,
+    })
+    for (const extra of [{ diff: "patch" }, { diff: null }, { future: true }, { partID: "prt_boundary" }])
+      expect(() =>
+        V1Migration.transformSession({
+          ...input,
+          session: session({ revert: { ...revert, ...extra } as NonNullable<ReturnType<typeof session>["revert"]> }),
+        }),
+      ).toThrow("MkChad V1 preservation refused")
+  })
+
   test("MkChad U28 refuses malformed required rows rather than reporting a lossy completion", () => {
     expect(() =>
       V1Migration.transformSession({
@@ -302,6 +329,35 @@ describe("V1Migration.transformSession", () => {
       expect(() => V1Migration.transformSession({ ...input, legacyPermission })).toThrow(
         "MkChad V1 preservation refused",
       )
+  })
+
+  test("MkChad retains retired todowrite denials in order without changing other action policy", () => {
+    const input = { session: session(), messages: [], parts: [], mkchad: true }
+    const rules = [
+      { permission: "*", pattern: "*", action: "allow" },
+      { permission: "todowrite", pattern: "*", action: "deny" },
+      { permission: "task", pattern: "review", action: "ask" },
+    ]
+    const permission = V1Migration.transformSession({
+      ...input,
+      legacyPermission: JSON.stringify(rules),
+    }).session.permission
+    expect(permission).toEqual([
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "todowrite", resource: "*", effect: "deny" },
+      { action: "subagent", resource: "review", effect: "ask" },
+    ])
+    expect(Permission.evaluate("todowrite", "*", permission ?? []).effect).toBe("deny")
+    for (const action of ["edit", "patch", "shell"])
+      expect(Permission.evaluate(action, "*", permission ?? []).effect).toBe("allow")
+    expect(Permission.evaluate("subagent", "review", permission ?? []).effect).toBe("ask")
+    for (const action of ["allow", "ask"])
+      expect(() =>
+        V1Migration.transformSession({
+          ...input,
+          legacyPermission: JSON.stringify([{ permission: "todowrite", pattern: "*", action }]),
+        }),
+      ).toThrow("permission action has no equivalent current mapping")
   })
 
   test("MkChad U28 keeps coordinate-independent permission rules ordered without source context", () => {

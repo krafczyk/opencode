@@ -246,8 +246,9 @@ let runtimeState: RuntimeState = { status: "idle" }
 /**
  * Pure V1-to-current projection. Ordinary calls retain native behavior. Explicit
  * mkchad calls preserve routed/request/reference history and message reverts,
- * translate ordered permissions using corroborated legacy file context when
- * scoped read/edit rules apply, and throw a payload-free preservation refusal
+ * normalize empty legacy revert diffs without changing snapshot/message boundaries,
+ * retain literal retired-tool denials, and translate ordered permissions using
+ * corroborated legacy file context when scoped read/edit rules apply. Throws a payload-free preservation refusal
  * for malformed rows, unknown/different file-resource bases or unrepresentable state.
  * No attachment I/O, task admission, execution or source mutation occurs.
  */
@@ -627,9 +628,11 @@ function refuse(sessionID: string, reason: string): never {
 function preserveRevert(session: TransformInput["session"], messages: TransformResult["messages"]) {
   if (session.revert === null) return null
   if ("partID" in session.revert) refuse(session.id, "part-level revert has no current runtime boundary")
-  const revert = Option.getOrUndefined(
-    Schema.decodeUnknownOption(Revert, { onExcessProperty: "error" })(session.revert),
-  )
+  // An empty V1 snapshot diff represents no changed files; there is no patch to
+  // translate. Keep strict validation for nonempty diffs and every other field.
+  const value: Record<string, unknown> = { ...session.revert }
+  if (value.diff === "") delete value.diff
+  const revert = Option.getOrUndefined(Schema.decodeUnknownOption(Revert, { onExcessProperty: "error" })(value))
   if (!revert) refuse(session.id, "unrepresentable revert state")
   if (!messages.some((message) => message.id === revert.messageID))
     refuse(session.id, "revert message boundary has no visible output")
@@ -648,13 +651,14 @@ function preservePermission(
     ),
   )
   if (!rules) refuse(input.session.id, "unrepresentable legacy permissions")
-  // These native action renames are one-to-one. Collapsing write/patch into edit
-  // would widen a Session grant; wildcard expressions over renamed names cannot
-  // be translated by renaming one literal either.
+  // Retain a retired todowrite denial under its exact literal name, never under
+  // a replacement action. Grants/asks cannot recover the removed operation.
+  // Collapsing write/patch into edit or renaming action wildcards is not equivalent.
   if (
     rules.some(
       (rule) =>
-        ["write", "patch", "apply_patch", "todowrite"].includes(rule.permission) ||
+        ["write", "patch", "apply_patch"].includes(rule.permission) ||
+        (rule.permission === "todowrite" && rule.action !== "deny") ||
         (rule.permission !== "*" && /[?*]/.test(rule.permission)),
     )
   )

@@ -3327,10 +3327,15 @@ shared Schema contract changes are introduced.
 - **Revert:** a current-schema message boundary is retained only when that exact
   message has a visible output. Supported snapshot/files fields retain their
   current-schema references; this does not capture snapshot bytes or apply a revert.
+  An empty legacy `diff: ""` represents no changed-file patch and is omitted while
+  preserving the exact message boundary and snapshot. Nonempty diffs remain refused.
 - **Session permissions:** ordered legacy `{permission, pattern, action}` rules
   become `{action, resource, effect}` without sorting. Literal `bash` maps to
   `shell`, `task` to `subagent`; other supported literal actions and `*` retain their
   spelling. Patterns and allow/deny/ask effects remain exact, including empty lists.
+  A literal `todowrite` **deny** is retained under that same action name and in the
+  same position. The removed tool is not reintroduced and the rule is not transferred
+  to `edit`, `patch` or another operation; `todowrite` allow/ask remains refused.
   Resource patterns consisting entirely of one or more `*` characters are universal
   under the native matcher and require no source-coordinate context. Null/absent
   permissions, empty rulesets, and rules for other literal actions likewise do not
@@ -3357,8 +3362,8 @@ shared Schema contract changes are introduced.
 Managed migration refuses malformed/orphan source rows, cross-session source rows,
 outputs invalid under existing current message schemas, compaction requests with
 additional mixed parts or missing/nonpreceding tail references, and malformed
-permission JSON. It also refuses permission actions `write`, `patch`, `apply_patch`
-or `todowrite`, and nontrivial action wildcard expressions: collapsing retired
+permission JSON. It also refuses permission actions `write`, `patch`, `apply_patch`,
+`todowrite` allow/ask, and nontrivial action wildcard expressions: collapsing retired
 actions or rewriting wildcard matching would not establish equivalent policy.
 Scoped `read`/`edit`/`*` rules also refuse when the source file-resource base is
 unknown (missing/null/inconsistent source path, missing source project/root,
@@ -3380,7 +3385,7 @@ retained original input set before retrying that case.
 Null/absent, empty, universal and other-action rules still use native cursor recovery.
 
 All part-level reverts are refused: current runtime commit operates on whole
-messages even though its compatibility schema can store a part ID. Legacy `diff`,
+messages even though its compatibility schema can store a part ID. Nonempty legacy `diff`,
 unknown/unrepresentable revert fields, and missing/collapsed message boundaries
 are also refused rather than cleared. Diagnostics identify the session and reason
 without echoing transcript/permission payloads.
