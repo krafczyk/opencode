@@ -41,8 +41,11 @@ import { SessionStore } from "./store.js"
 import { contentFilterError, toSessionError } from "./to-session-error.js"
 import { SessionUsage } from "./usage.js"
 
+/** Runtime compaction policy replayed from ordered overlays; config validates token budgets before binding. */
 export type Settings = {
   auto: boolean
+  /** Positive automatic-trigger ceiling, default 180000. Only lowers known native capacity; summary request sizes are unchanged. */
+  max_tokens: number
   /** Room kept free below the model's limits before compacting: a share such as "20%", or tokens. Unset keeps 15%, and at least 16k, free. */
   buffer?: number | string
   /** Tokens of recent conversation kept verbatim beside the summary. */
@@ -275,7 +278,7 @@ export const layer = Layer.effect(
 
     const state = State.create<Settings, Editor>({
       name: "session-compaction",
-      initial: () => ({ auto: true, keep: 15_000, background: true }),
+      initial: () => ({ auto: true, max_tokens: 180_000, keep: 15_000, background: true }),
       editor: (settings) => ({
         configure: (update) => {
           Object.assign(settings, update)
@@ -313,10 +316,7 @@ export const layer = Layer.effect(
 
       // Only the user compacts when automatic compaction is off, overflow included.
       if (trigger.reason !== "manual" && !settings.auto) return { status: "skipped" }
-      if (
-        trigger.reason === "auto" &&
-        !due(context, calculateCeiling(context.model.limit, settings.buffer), trigger.estimate)
-      )
+      if (trigger.reason === "auto" && !due(context, automaticCeiling(context.model.limit, settings), trigger.estimate))
         return { status: "skipped" }
       const held = precomputed.get(context.session.id)
       precomputed.delete(context.session.id)
@@ -369,7 +369,7 @@ export const layer = Layer.effect(
       if (context.model.compaction?.type === "native") return
       // An unknown window has an infinite ceiling, which this never reaches. Past the ceiling it still starts: at the
       // end of a turn, the next prompt then swaps it in instead of waiting for a summary.
-      const ceiling = calculateCeiling(context.model.limit, settings.buffer)
+      const ceiling = automaticCeiling(context.model.limit, settings)
       const estimate = given ?? estimatePrompt(context)
       const first = context.messages.find((message) => hasMeasuredPrompt(message, context.model.ref))
       const cycleStart = first?.type === "assistant" && first.tokens ? promptTokens(first.tokens) : 0
@@ -1230,6 +1230,12 @@ export const calculateCeiling = (limit: SessionContext.Loaded["model"]["limit"],
   // A buffer that leaves no room, such as one set for a larger model, is ignored.
   if (tokens !== undefined && tokens < window) return window - tokens
   return window - Math.max(Math.floor(window * RESERVE_SHARE), window >= 2 * RESERVE_MIN ? RESERVE_MIN : 0)
+}
+
+// Keep unknown native capacity unknown; the fork ceiling must not invent a model window.
+const automaticCeiling = (limit: SessionContext.Loaded["model"]["limit"], settings: Settings) => {
+  const ceiling = calculateCeiling(limit, settings.buffer)
+  return Number.isFinite(ceiling) ? Math.min(ceiling, settings.max_tokens) : ceiling
 }
 
 /**

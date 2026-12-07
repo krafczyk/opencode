@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Arbitrary, Duration, Effect, Schema } from "effect"
 import { ConfigNormalize } from "@opencode/core/config/normalize"
 import { Info } from "@opencode/schema/config"
+import { ConfigCompaction } from "@opencode/schema/config/compaction"
 
 const options = { errors: "all", onExcessProperty: "ignore" } as const
 
@@ -555,6 +556,7 @@ describe("ConfigNormalize", () => {
     const result = normalized({
       compaction: {
         auto: false,
+        max_tokens: 500_000,
         preserve_recent_tokens: 1000,
         keep: { tokens: 2000 },
         reserved: 3000,
@@ -563,7 +565,12 @@ describe("ConfigNormalize", () => {
         prune: true,
       },
     })
-    expect(result.encoded.compaction).toEqual({ auto: false, keep: { tokens: 2000 }, buffer: 4000 })
+    expect(result.encoded.compaction).toEqual({
+      auto: false,
+      max_tokens: 500_000,
+      keep: { tokens: 2000 },
+      buffer: 4000,
+    })
     expect(result.diagnostics.map((item) => [item.kind, item.path])).toEqual([
       ["unsupported", ["compaction", "tail_turns"]],
       ["unsupported", ["compaction", "prune"]],
@@ -576,6 +583,34 @@ describe("ConfigNormalize", () => {
       const result = normalized({ compaction: { buffer } })
       expect(result.encoded.compaction).toBeUndefined()
       expect(result.diagnostics.map((item) => [item.kind, item.path])).toEqual([["invalid", ["compaction", "buffer"]]])
+    }
+  })
+
+  test("preserves the MkChad ceiling through normalization and the public config codec", () => {
+    for (const max_tokens of [1, 42_000, 180_000, 500_000]) {
+      const result = normalized({ compaction: { max_tokens, reserved: 20_000, preserve_recent_tokens: 8_000 } })
+      expect(result.diagnostics).toEqual([])
+      expect(Schema.decodeUnknownSync(Info)(result.encoded).compaction).toEqual({
+        max_tokens,
+        buffer: 20_000,
+        keep: { tokens: 8_000 },
+      })
+      expect(
+        Schema.encodeSync(ConfigCompaction.Info)(Schema.decodeUnknownSync(ConfigCompaction.Info)({ max_tokens })),
+      ).toEqual({ max_tokens })
+    }
+    expect(Schema.encodeSync(ConfigCompaction.Info)(new ConfigCompaction.Info({}))).toEqual({})
+    expect(Schema.encodeSync(ConfigCompaction.Info)(new ConfigCompaction.Info({ max_tokens: undefined }))).toEqual({})
+  })
+
+  test("diagnoses invalid MkChad ceilings without losing valid sibling policy", () => {
+    for (const max_tokens of [0, -1, 1.5, "500000", null, true, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const result = normalized({ compaction: { max_tokens, auto: false, keep: { tokens: 8_000 } } })
+      expect(result.encoded.compaction).toEqual({ auto: false, keep: { tokens: 8_000 } })
+      expect(result.diagnostics.map((item) => [item.kind, item.path])).toEqual([
+        ["invalid", ["compaction", "max_tokens"]],
+      ])
+      expect(() => Schema.decodeUnknownSync(ConfigCompaction.Info)({ max_tokens })).toThrow()
     }
   })
 

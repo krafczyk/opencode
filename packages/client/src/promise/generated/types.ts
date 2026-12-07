@@ -2962,6 +2962,7 @@ export type ConfigEntry =
         }
         compaction?: {
           auto?: boolean
+          max_tokens?: number
           background?: boolean
           keep?: { tokens?: number }
           buffer?: ConfigCompactionPercent | number
