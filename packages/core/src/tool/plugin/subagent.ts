@@ -77,7 +77,7 @@ export const Plugin = {
           description,
           input: Input,
           output: Output,
-          execute: (input, context) =>
+          execute: SubagentJob.nativeExecutor((input: typeof Input.Type, context) =>
             Effect.gen(function* () {
               const parent = yield* sessions
                 .get(context.sessionID)
@@ -124,68 +124,78 @@ export const Plugin = {
                   message: `Session ${existing.id} is not a child of the current session`,
                 })
               const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
-              // Continuing with a different agent switches the child, mirroring create semantics
-              // where an explicit model wins over the agent's configured model, which wins over the inherited one.
-              if (existing !== undefined) {
-                const switched = existing.agent !== agent.id
-                const model = override ?? (switched ? agent.model : undefined)
-                yield* Effect.all([
-                  switched ? sessions.switchAgent({ sessionID: existing.id, agent: agent.id }) : Effect.void,
-                  model === undefined ? Effect.void : sessions.switchModel({ sessionID: existing.id, model }),
-                ]).pipe(
-                  Effect.mapError(
-                    (error) => new ToolFailure({ message: `Failed to switch subagent session: ${existing.id}`, error }),
-                  ),
-                )
-              }
-
-              const model = override ?? agent.model ?? parent.model
-              const child =
-                existing ??
-                (yield* sessions
-                  .create({
-                    parentID: context.sessionID,
-                    title: input.description,
-                    agent: agent.id,
-                    model,
-                  })
-                  .pipe(
-                    Effect.mapError(
-                      (error) => new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
-                    ),
-                  ))
-
-              // A child that is not draining yet must be admitted without waking: the job's resume
-              // owns the start, so the period cannot run before its boundary is registered.
-              const running =
-                existing !== undefined &&
-                ((yield* sessions.active).has(existing.id) || (yield* jobs.get(existing.id))?.status === "running")
-              yield* context.progress({ sessionID: child.id, status: "running" })
-
-              yield* sessions
-                .prompt({
-                  sessionID: child.id,
-                  text:
-                    existing === undefined
-                      ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
-                      : input.prompt,
-                  ...(running ? {} : { resume: false }),
-                })
-                .pipe(
-                  Effect.mapError(
-                    (error) => new ToolFailure({ message: `Failed to prompt subagent: ${child.id}`, error }),
-                  ),
-                )
-
+              const childID = existing?.id ?? SessionSchema.ID.create()
               const recovery = {
                 kind: "subagent" as const,
                 parentSessionID: context.sessionID,
-                childSessionID: child.id,
+                childSessionID: childID,
                 agent: agent.name,
                 description: input.description,
               }
-              yield* subagents.start(recovery)
-              return backgroundResult(child.id)
+              yield* subagents.dispatch(context, recovery, (inputID, own) =>
+                Effect.gen(function* () {
+                  // Acquire existing-child ownership before mutating it; a new child's UUID is private until progress.
+                  if (existing) yield* own
+                  // Continuing with a different agent switches the child, mirroring create semantics
+                  // where an explicit model wins over the agent's configured model, which wins over the inherited one.
+                  if (existing !== undefined) {
+                    const switched = existing.agent !== agent.id
+                    const model = override ?? (switched ? agent.model : undefined)
+                    yield* Effect.all([
+                      switched ? sessions.switchAgent({ sessionID: existing.id, agent: agent.id }) : Effect.void,
+                      model === undefined ? Effect.void : sessions.switchModel({ sessionID: existing.id, model }),
+                    ]).pipe(
+                      Effect.mapError(
+                        (error) =>
+                          new ToolFailure({ message: `Failed to switch subagent session: ${existing.id}`, error }),
+                      ),
+                    )
+                  }
+
+                  const model = override ?? agent.model ?? parent.model
+                  const child =
+                    existing ??
+                    (yield* sessions
+                      .create({
+                        id: childID,
+                        parentID: context.sessionID,
+                        title: input.description,
+                        agent: agent.id,
+                        model,
+                      })
+                      .pipe(
+                        Effect.mapError(
+                          (error) =>
+                            new ToolFailure({ message: `Parent session not found: ${context.sessionID}`, error }),
+                        ),
+                      ))
+
+                  if (!existing) yield* own
+                  // A child that is not draining yet must be admitted without waking: the job's resume
+                  // owns the start, so the period cannot run before its boundary is registered.
+                  const running =
+                    existing !== undefined &&
+                    ((yield* sessions.active).has(existing.id) || (yield* jobs.get(existing.id))?.status === "running")
+                  yield* context.progress({ sessionID: child.id, status: "running" })
+
+                  yield* sessions
+                    .prompt({
+                      sessionID: child.id,
+                      ...(inputID === undefined ? {} : { id: inputID }),
+                      text:
+                        existing === undefined
+                          ? ["You are a subagent spawned by another session.", input.prompt].join("\n")
+                          : input.prompt,
+                      ...(running && inputID === undefined ? {} : { resume: false }),
+                    })
+                    .pipe(
+                      Effect.mapError(
+                        (error) => new ToolFailure({ message: `Failed to prompt subagent: ${child.id}`, error }),
+                      ),
+                    )
+                }),
+              )
+              return backgroundResult(childID)
             }).pipe(
               Effect.map((output) => ({
                 output,
@@ -193,6 +203,7 @@ export const Plugin = {
                 metadata: { sessionID: output.sessionID, status: output.status },
               })),
             ),
+          ),
         }),
       )
       .pipe(Effect.orDie)

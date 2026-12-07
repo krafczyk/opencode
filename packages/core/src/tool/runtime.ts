@@ -3,11 +3,16 @@ import { emptyInputJsonSchema } from "@opencode/ai/internal"
 import { isRecord } from "@opencode/util/record"
 import { Tool } from "@opencode/schema/tool"
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
-import { Effect, JsonPointer, JsonSchema, Result, Schema, SchemaIssue, SchemaRepresentation } from "effect"
+import { Context, Effect, JsonPointer, JsonSchema, Result, Schema, SchemaIssue, SchemaRepresentation } from "effect"
 import { $ZodType, toJSONSchema } from "zod/v4/core"
 import { Permission } from "../permission.js"
 
 const formatEffectIssues = SchemaIssue.makeFormatterStandardSchemaV1()
+
+/** Canonical decoded invocation supplied only by the existing runtime boundary. Carries the exact context object, not model input or execution authorization; captured native wrappers can reject raw or copied contexts. */
+export class Invocation extends Context.Service<Invocation, { readonly context: Tool.Context }>()(
+  "@opencode/Tool/Invocation",
+) {}
 
 // Codecs for raw JSON Schema inputs (mostly MCP tools), built once per schema object; schemas are not edited after
 // registration. Not an Effect `Cache`: each entry keeps its lookup fiber, which keeps the caller's stack frames and
@@ -65,6 +70,7 @@ export const settle = (tool: Tool.Info<any, any>, result: Tool.Result, codemode 
     }
   })
 
+/** Decode unknown input, invoke the captured leaf with this exact canonical context and normalize its declared result. Exposes Invocation only inside execution, without granting authorization. Invalid input/output and foreign typed failures become Tool.Error; interruption and defects remain unchanged. Leaf side effects and permission ordering stay with the producer. */
 export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool.Context) =>
   Effect.gen(function* () {
     const decoded = yield* decode(tool, input, context.codemode === true)
@@ -73,7 +79,9 @@ export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool
     // downstream and leave its call permanently unsettled, so the declared contract is
     // enforced here at the untrusted boundary. Declines tunnel through as defects and
     // interrupts are not errors; neither is touched.
-    const result = yield* tool.execute(decoded, context).pipe(Effect.mapError(settleError))
+    const result = yield* tool
+      .execute(decoded, context)
+      .pipe(Effect.provideService(Invocation, { context }), Effect.mapError(settleError))
     return yield* settle(tool, result, context.codemode === true)
   })
 

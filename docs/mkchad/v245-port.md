@@ -208,6 +208,53 @@ use the existing protocol fixture and process-finalizer cases use the real
 spawner; installed-daemon qualification remains pending. This completes U2, not
 tracked-child or scratch integration.
 
+### Exact native child execution
+
+Tracked wrappers now bind the producer-marked native subagent leaf to the runtime's
+canonical invocation, one admitted input, an exact retained Job and an exclusive
+child drain. Native permissions, depth, reference expansion, awaited progress,
+background-only return, numeric reporting and continued restart recovery retain
+their existing owners. Observation, lost-response reconciliation and retirement
+never dispatch work. Durable refusal-only markers prevent replay after retirement
+or restart without reconstructing tracking authority. Failed admission releases
+the empty child's execution claim; host shutdown instead preserves native recovery.
+
+`ce-u3-characterize` passed 66 native cases and `ce-u3-interface-red` exposed the
+missing reconciliation interface before production changes. The interrupted
+adaptation was preserved and completed, not restored wholesale. Strengthened
+tests then exposed an admission-defect recovery claim and premature terminal Job
+state during scoped host shutdown before their fixes. Coordinator verification
+`ce-u3-authoritative-subsystem` passes 349 cases with six existing Shell skips
+across 13 affected/native-neighbor files; all 38 interface, retirement and owned
+coordinator cases pass ten repetitions (`ce-u3-authoritative-repeat`). Core
+typecheck and exact-path lint pass (`ce-u3-authoritative-types`,
+`ce-u3-authoritative-lint`). Restart evidence uses fresh native owner graphs over
+shared synthetic SQLite, not installed process-kill qualification.
+
+The newer 2.0 pending-interaction regression is characterized here: native tracked
+children awaiting questions or permissions survive two simulated hours with
+inactivity sweeps enabled and complete after answers, without restoring the old
+sweeper. This does not qualify all interaction/ancestor retention cases. U3 is
+complete; serving receipts, child-rule/scratch support and plugin-consumer
+integration remain pending, and unsupported fields are refused.
+
+### Additional 2.0 patch input
+
+The operator extended the port input to the newer `mkchad-v1-2` history through
+`f3446f99bdf775a3205dc0bc0c83885d623e9087`. The original released pin remains the
+baseline; these are additional retained contracts, not changes to the security
+stance or permission for deployment. Exact release-scoped comparison found:
+
+| Commit | Contract | Current disposition / remaining verification |
+|---|---|---|
+| `039f9671e6` | Empty legacy revert diff and literal retired-tool denial preservation | Carry into U18 Bun migration/history verification; not yet ported or qualified. |
+| `424542f7c7` | Newer ChatGPT models retain catalog context/input capacity | Upstream 2.4.5's OpenAI model transform no longer applies the blanket capacity override; preserve that newer implementation and eligibility policy. Targeted capacity regression verification remains pending. |
+| `1241eb8bf2` | Live pending interactions survive older read snapshots; parent-only clients hydrate descendant requests | Current Client still replaces permission/Form lists from snapshots. Adapt missing race protection in U14 and qualify descendant hydration in U15/U16 without replacing newer request-tree logic. |
+| `470a74c535` | Human-input waits survive inactivity sweeps, including cross-Location ancestor retention | Upstream 2.4.5 retains active execution and running background-Job Locations. U3 proves tracked question/permission waits; global Forms and cross-Location ancestor cases still need explicit disposition and verification. |
+
+`f3446f99bd` merges the stop-recovery change and documents the combined release;
+its release suffix/publication is not adopted for the candidate.
+
 ### Remaining execution port
 
 The attempted large CE patch encountered substantial changes in native background

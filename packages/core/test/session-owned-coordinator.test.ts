@@ -61,6 +61,32 @@ describe("owned native coordinator", () => {
     }),
   )
 
+  it.effect("keeps exact shutdown distinct from explicit cancellation and cannot stop a successor", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const reasons: Array<string | undefined> = []
+      const coordinator = yield* SessionRunCoordinator.make({
+        ownedInterruptionReason: "user",
+        drain: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+        settled: (_key, _exit, reason) => Effect.sync(() => void reasons.push(reason)),
+      })
+      const first = yield* coordinator.startOwned("child")
+      if (!first) return yield* Effect.die("Missing exact native owner")
+      yield* Deferred.await(entered)
+      expect(yield* first.shutdown).toBe(true)
+      expect(Exit.isFailure(yield* first.completion.pipe(Effect.exit))).toBe(true)
+      yield* first.resources
+      expect(reasons).toEqual([undefined])
+      const successor = yield* coordinator.startOwned("child")
+      if (!successor) return yield* Effect.die("Missing successor native owner")
+      expect(yield* first.shutdown).toBe(false)
+      expect(yield* coordinator.isActive("child")).toBe(true)
+      yield* successor.interrupt
+      yield* successor.completion.pipe(Effect.exit)
+      expect(reasons).toEqual([undefined, "user"])
+    }),
+  )
+
   it.effect("retains a failed closure instead of granting a resource receipt", () =>
     Effect.gen(function* () {
       const defect = new Error("native resource closure failed")
