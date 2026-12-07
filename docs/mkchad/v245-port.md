@@ -83,3 +83,29 @@ editor method; only their fixture editors changed, not native assertions.
 command/config/plugin and affected automation/goal consumers. Core and Plugin
 typechecks pass (`command-core-types-final`, `command-plugin-types`). This does
 not yet qualify the native CE execution/delivery port or the external CE consumer.
+
+### Automatic-compaction ceiling
+
+The released `compaction.max_tokens` contract is ported through 2.4.5's normalized
+config observer. The default remains 180000 tokens, with unknown model capacity,
+native lower thresholds, manual requests and summary sizing preserved. Background
+summaries now prepare near the same capped automatic threshold, retaining the new
+upstream precomputation and history-reference behavior. See [configuration and
+semantics](compaction.md).
+
+`compaction-subsystem-green` passes all 394 cases across config normalization,
+binding, native compaction and the Session runner. `compaction-schema-tests`
+passes 15 contract hygiene tests. Core, Schema and Client typechecks pass. The
+Promise config type was regenerated from its owning Schema; no generated file
+was hand-edited.
+`compaction-check-generated` confirms regeneration is stable, and the focused
+Client contract/Effect/Promise suites pass (`compaction-client-tests`).
+
+### Remaining execution port
+
+The attempted large CE patch encountered substantial changes in native background
+subagents, Job recovery, Shell daemon ownership and inbox services. Its unverified
+adaptation was saved outside the repository as a task-local patch and removed
+from the working source. Port those contracts in smaller verified units; do not
+restore old Core files wholesale. No CE runtime, editor/control, migration or
+installed integration parity is claimed yet.

@@ -4,6 +4,7 @@ import { LanguageModel, StreamEvent } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/internal/protocols"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
+import { ConfigNormalize } from "@opencode/core/config/normalize"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { Flag } from "@opencode/core/flag"
@@ -24,6 +25,7 @@ import { Money } from "@opencode/schema/money"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { DateTime, Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { testEffect } from "../lib/effect"
+import { drain } from "../lib/clock"
 import { host } from "../plugin/host"
 
 const model = LanguageModel.make({
@@ -56,6 +58,76 @@ const it = testEffect(
   ),
 )
 describe("ConfigObservers.compaction", () => {
+  for (const scenario of [
+    { name: "default below 180K", tokens: 179_999, due: false },
+    { name: "default at 180K", tokens: 180_000, due: true },
+    { name: "Schumann below 500K", max_tokens: 500_000, tokens: 499_999, due: false },
+    { name: "Schumann at 500K", max_tokens: 500_000, tokens: 500_000, due: true },
+    { name: "custom positive ceiling", max_tokens: 42_000, tokens: 42_000, due: true },
+    { name: "lower natural threshold", max_tokens: 500_000, window: 100_000, tokens: 84_000, due: true },
+    { name: "lower input threshold", max_tokens: 500_000, input: 100_000, tokens: 84_000, due: true },
+    { name: "known input with unknown context", window: 0, input: 100_000, tokens: 84_000, due: true },
+    { name: "buffer before ceiling", max_tokens: 500_000, buffer: 600_000, tokens: 400_000, due: true },
+    { name: "ceiling after buffer", max_tokens: 500_000, buffer: 100_000, tokens: 500_000, due: true },
+    { name: "unknown capacity", window: 0, tokens: 1_000_000, due: false },
+    { name: "disabled auto", auto: false, tokens: 1_000_000, due: false },
+    { name: "retention is independent", keep: { tokens: 8_000 }, tokens: 180_000, due: true },
+  ]) {
+    it.effect(`applies MkChad ceiling: ${scenario.name}`, () =>
+      Effect.gen(function* () {
+        const config = yield* Config.Test
+        const result = ConfigNormalize.normalize({ compaction: scenario })
+        if (result.type !== "normalized") return yield* Effect.die("Expected normalized ceiling config")
+        expect(result.diagnostics).toEqual([])
+        yield* config.setEntries([
+          new Document({ type: "document", info: Schema.decodeUnknownSync(Info)(result.encoded) }),
+        ])
+        const bus = yield* Bus.Service
+        yield* ConfigObservers.compaction.effect(host({ event: { subscribe: () => bus.subscribe(Event.Updated) } }))
+        const compaction = yield* SessionCompaction.Service
+        const context = input(scenario.tokens).context
+        const outcome = yield* compaction.compact({
+          reason: "auto",
+          context: {
+            ...context,
+            model: {
+              ...context.model,
+              limit: { context: scenario.window ?? 1_000_000, input: scenario.input, output: 1_000 },
+            },
+          },
+        })
+        expect(outcome.status !== "skipped").toBe(scenario.due)
+      }),
+    )
+  }
+
+  it.effect("reloads the MkChad ceiling and restores the default when removed", () =>
+    Effect.gen(function* () {
+      const config = yield* Config.Test
+      const bus = yield* Bus.Service
+      const compaction = yield* SessionCompaction.Service
+      const context = input(200_000).context
+      const due = compaction
+        .compact({
+          reason: "auto",
+          context: { ...context, model: { ...context.model, limit: { context: 1_000_000, output: 1_000 } } },
+        })
+        .pipe(Effect.map((outcome) => outcome.status !== "skipped"))
+      yield* config.setEntries([
+        new Document({
+          type: "document",
+          info: new Info({ compaction: new ConfigCompaction.Info({ max_tokens: 500_000 }) }),
+        }),
+      ])
+      yield* ConfigObservers.compaction.effect(host({ event: { subscribe: () => bus.subscribe(Event.Updated) } }))
+      expect(yield* due).toBe(false)
+      yield* config.setEntries([new Document({ type: "document", info: new Info({}) })])
+      yield* bus.publish(Event.Updated, {})
+      yield* drain
+      expect(yield* due).toBe(true)
+    }),
+  )
+
   it.live("merges settings and reloads changed config", () =>
     Effect.gen(function* () {
       const compaction = yield* SessionCompaction.Service

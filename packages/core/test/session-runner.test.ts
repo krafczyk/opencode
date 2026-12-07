@@ -3844,6 +3844,42 @@ describe("SessionRunnerLLM", () => {
     })
   })
 
+  scenario("MkChad ceiling triggers a checkpoint and continuation below natural capacity", function* (s) {
+    s.currentModel = largeOutputModel
+    const compaction = yield* SessionCompaction.Service
+    yield* compaction.transform((editor) => editor.configure({ keep: 1_000, background: false }))
+    yield* s.llm.push(TestLLM.textWithUsage("Earlier answer", "ceiling-first", 179_900))
+    yield* s.runPrompt("Earlier task")
+    s.requests.length = 0
+
+    yield* s.llm.push(
+      TestLLM.text("## Objective\n- Preserve the capped task", "ceiling-summary"),
+      TestLLM.textWithUsage("Continued below the cap", "ceiling-continued", 1_000),
+    )
+    yield* s.runPrompt("Recent exact requirement ".repeat(100))
+
+    expect(s.requests).toHaveLength(2)
+    expect(userTexts(s.requests[0]).at(-1)).toBe(SessionCompaction.buildPrompt(false))
+    expect(userTexts(s.requests[1])[0]).toContain("## Objective\n- Preserve the capped task")
+    expect(userTexts(s.requests[1])[0]).toContain("Recent exact requirement")
+    expect(s.requests[1].model.id).toBe(largeOutputModel.id)
+    const store = yield* SessionStore.Service
+    expect((yield* store.context(sessionID)).map((message) => message.type)).toEqual(["compaction", "assistant"])
+    expect((yield* store.context(sessionID))[0]).toMatchObject({
+      metadata: { recent: expect.stringContaining("Recent exact requirement") },
+    })
+    expect((yield* s.messages).filter((message) => message.type === "compaction")).toMatchObject([
+      { status: "completed", reason: "auto", metadata: { keepID: expect.any(String) } },
+    ])
+
+    s.requests.length = 0
+    yield* s.llm.push(TestLLM.text("Still continuing", "ceiling-next"))
+    yield* s.runPrompt("Continue the capped task")
+    expect(s.requests).toHaveLength(1)
+    expect(userTexts(s.requests[0])[0]).toContain("Preserve the capped task")
+    expect((yield* s.messages).filter((message) => message.type === "compaction")).toHaveLength(1)
+  })
+
   scenario("automatically compacts into a completed summary and retained recent turn", function* (s) {
     const store = yield* SessionStore.Service
     yield* s.llm.push(TestLLM.textWithUsage("Earlier answer", "text-first", 3_950))

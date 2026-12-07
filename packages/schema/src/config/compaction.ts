@@ -1,7 +1,7 @@
 export * as ConfigCompaction from "./compaction.js"
 
 import { Schema } from "effect"
-import { NonNegativeInt, optional } from "../schema.js"
+import { NonNegativeInt, PositiveInt, optional } from "../schema.js"
 
 export class Keep extends Schema.Class<Keep>("Config.Compaction.Keep")({
   tokens: NonNegativeInt.pipe(optional),
@@ -13,8 +13,13 @@ export const Percent = Schema.String.check(Schema.isPattern(/^([1-9]\d?(\.\d+)?)
 })
 export type Percent = typeof Percent.Type
 
+/** Serializable compaction policy. Omitted fields use Core's runtime defaults; invalid token budgets fail decoding. */
 export class Info extends Schema.Class<Info>("Config.Compaction")({
   auto: Schema.Boolean.pipe(optional),
+  max_tokens: PositiveInt.annotate({
+    description:
+      "Automatic-compaction token ceiling (default 180000). Only lowers a known native threshold; independent of buffer and keep.tokens. Does not limit summary request size.",
+  }).pipe(optional),
   background: Schema.Boolean.pipe(optional).annotate({
     description:
       "Write the summary in the background as the session nears automatic compaction, so it does not wait for one (default: true). A summary that is never used still costs tokens.",

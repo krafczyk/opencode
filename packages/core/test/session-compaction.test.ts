@@ -381,6 +381,8 @@ test("compaction prompts prohibit task execution", () => {
 it.effect("auto compaction estimates current content against the buffered prompt ceiling", () =>
   Effect.gen(function* () {
     const compaction = yield* SessionCompaction.Service
+    // Keep the upstream native-threshold assertions independent of the fork's lower default ceiling.
+    yield* compaction.transform((editor) => editor.configure({ max_tokens: 500_000 }))
     const session = yield* insertSession(Session.ID.make("ses_input_limit"))
     const input = (tokens: number, limit: { context: number; input?: number; output: number }) => ({
       session,
@@ -1287,6 +1289,27 @@ it.effect("background summaries stay off when disabled", () =>
   }),
 )
 
+it.effect("background summaries prepare near the MkChad ceiling on a larger native window", () =>
+  Effect.gen(function* () {
+    requests = []
+    const compaction = yield* SessionCompaction.Service
+    const session = yield* insertSession(Session.ID.make("ses_precompute_mkchad"))
+    const history = precomputeHistory()
+    const capped = (messages: readonly SessionMessage.Info[]) => {
+      const context = loaded(session, messages)
+      return { ...context, model: { ...context.model, limit: { context: 1_000_000, output: 16_000 } } }
+    }
+    yield* storeMessages(session.id, history.due)
+    yield* compaction.precompute(Effect.succeed(capped(history.near)))
+    expect(yield* compaction.compact({ reason: "auto", context: capped(history.due) })).toEqual({
+      status: "completed",
+    })
+    expect(requests).toHaveLength(1)
+    expect(JSON.stringify(requests[0].messages)).toContain("Second question")
+    expect(JSON.stringify(requests[0].messages)).not.toContain("Second answer")
+  }),
+)
+
 it.effect("automatic compaction swaps in the background summary without another model call", () =>
   Effect.gen(function* () {
     requests = []
@@ -1586,6 +1609,8 @@ it.effect("a background summary starts a fixed lead before the threshold, not at
   Effect.gen(function* () {
     requests = []
     const compaction = yield* SessionCompaction.Service
+    // Exercise the upstream 1M-window lead independently of the fork's lower default ceiling.
+    yield* compaction.transform((editor) => editor.configure({ max_tokens: 1_000_000 }))
     const session = yield* insertSession(Session.ID.make("ses_precompute_lead"))
     // A 1M window compacts at 850k, so a background summary starts 60k before that, at 790k.
     const large = (messages: readonly SessionMessage.Info[]) => ({
