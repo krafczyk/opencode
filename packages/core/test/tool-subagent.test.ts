@@ -144,6 +144,7 @@ const nodes = LayerNode.group([
   SessionExecution.node,
   LocationServiceMap.node,
   SessionStore.node,
+  KV.node,
 ])
 const replacements = [
   SessionExecution.node.replace(executionNode),
@@ -1015,10 +1016,14 @@ describe("SubagentJob cancellation", () => {
         awaitIdle: () => Effect.void,
       })
       const jobs = yield* Job.make.pipe(Scope.provide(scope), Effect.provideService(Database.Service, database))
+      const sessions = yield* Session.Service
+      const kv = yield* KV.Service
       const context = yield* Layer.buildWithScope(
         SubagentJob.layer.pipe(
           Layer.provide(Layer.succeed(SessionExecution.Service, execution)),
           Layer.provide(Layer.succeed(Job.Service, jobs)),
+          Layer.provide(Layer.succeed(Session.Service, sessions)),
+          Layer.provide(Layer.succeed(KV.Service, kv)),
         ),
         scope,
       )

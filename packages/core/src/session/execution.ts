@@ -1,6 +1,6 @@
 export * as SessionExecution from "./execution.js"
 
-import { Cause, Context, Effect, Exit, Layer } from "effect"
+import { Cause, Context, Effect, Exit, Layer, Scope } from "effect"
 import { Bus } from "../bus.js"
 import { CodeModeJob } from "../codemode/job.js"
 import { Database } from "../database/database.js"
@@ -30,6 +30,14 @@ export interface Interface {
     sessionID: SessionSchema.ID,
     options?: { readonly continued?: boolean },
   ) => Effect.Effect<void, SessionRunner.RunError>
+  /** Native opt-in exclusive drain. Refuses an active Session with undefined, before draining. The decorator receives the actual UUID drain in its resource Scope; the returned handle observes exact completion/closure and never cancels a successor. Optional for durable-only embedders, which cannot issue tracked receipts. */
+  readonly startOwned?: (
+    sessionID: SessionSchema.ID,
+    decorate: (
+      drain: Effect.Effect<void, SessionRunner.RunError, Scope.Scope>,
+      generation: string,
+    ) => Effect.Effect<void, SessionRunner.RunError, Scope.Scope>,
+  ) => Effect.Effect<SessionRunCoordinator.Owned<SessionRunner.RunError> | undefined>
   /** Registers newly recorded work. Repeated wakeups may coalesce. */
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /**
@@ -150,6 +158,7 @@ export const layer = Layer.effect(
       })
     })
     const coordinator = yield* SessionRunCoordinator.make<SessionSchema.ID, SessionRunner.RunError, InterruptReason>({
+      ownedInterruptionReason: "user",
       started: (sessionID) =>
         reportLifecycle(
           sessionID,
@@ -216,6 +225,7 @@ export const layer = Layer.effect(
           return interrupted
         }),
       resume: coordinator.run,
+      startOwned: coordinator.startOwned,
       wake: coordinator.wake,
       awaitIdle: coordinator.awaitIdle,
     })

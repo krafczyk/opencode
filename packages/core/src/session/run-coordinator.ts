@@ -14,6 +14,8 @@ export interface Owned<E> {
   readonly resources: Effect.Effect<void>
   /** Accept interruption only if this exact execution is still owned. Never interrupts a same-key successor. */
   readonly interrupt: Effect.Effect<boolean>
+  /** Interrupt this exact execution as host shutdown, preserving the native implicit shutdown reason. Never interrupts a successor; resource closure is still independently observed. */
+  readonly shutdown: Effect.Effect<boolean>
 }
 
 /** Serializes execution for each key while allowing different keys to run concurrently. */
@@ -96,7 +98,12 @@ type Execution<E, Reason> = {
 export const make = <Key, E, Reason = never>(options: {
   /** Reason attached to explicit exact-handle cancellation; Scope shutdown still retains its ordinary implicit reason. */
   readonly ownedInterruptionReason?: Reason
-  readonly drain: (key: Key, force: boolean, scope: Promotable, continued: boolean) => Effect.Effect<void, E, Scope.Scope>
+  readonly drain: (
+    key: Key,
+    force: boolean,
+    scope: Promotable,
+    continued: boolean,
+  ) => Effect.Effect<void, E, Scope.Scope>
   /** Runs once when a process-local busy period begins, before its first drain. */
   readonly started?: (key: Key) => Effect.Effect<void>
   /**
@@ -226,7 +233,8 @@ export const make = <Key, E, Reason = never>(options: {
           return yield* Deferred.await(execution.done)
         }
         return yield* Deferred.await(
-          start(key, true, "input", undefined, owner._tag === "Some" ? owner.value : undefined, runOptions?.continued).done,
+          start(key, true, "input", undefined, owner._tag === "Some" ? owner.value : undefined, runOptions?.continued)
+            .done,
         )
       })
 
@@ -313,6 +321,9 @@ export const make = <Key, E, Reason = never>(options: {
               executions.get(key) === execution
                 ? interrupt(key, options.ownedInterruptionReason)
                 : Effect.succeed(false),
+            ),
+            shutdown: Effect.suspend(() =>
+              executions.get(key) === execution ? interrupt(key) : Effect.succeed(false),
             ),
           }
         }),
