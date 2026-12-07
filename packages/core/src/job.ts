@@ -1,3 +1,4 @@
+/** Process-global native Job execution, durable background reporting and inherited resource ownership. */
 export * as Job from "./job.js"
 
 import { and, asc, eq, exists, isNull, or } from "drizzle-orm"
@@ -27,6 +28,7 @@ import { JobTable } from "./job/sql.js"
 import { SessionMessage } from "./session/message.js"
 import { SessionInboxTable, SessionTable } from "./session/sql.js"
 import { SessionSchema } from "./session/schema.js"
+import { NativeResources } from "./session/native-resources.js"
 
 export type { Recovery }
 
@@ -88,6 +90,7 @@ type Active = {
   done: Deferred.Deferred<Info>
   backgrounded: Deferred.Deferred<Info>
   scope: Scope.Closeable
+  close: Effect.Effect<void>
   generation: number
   blockingSessions: Map<SessionSchema.ID, number>
   isBackgrounded: boolean
@@ -110,6 +113,7 @@ type FinishResult = {
   done?: Deferred.Deferred<Info>
   cancel?: Effect.Effect<void>
   scope?: Scope.Closeable
+  close?: Effect.Effect<void>
   generation?: Scope.Closeable
   listed?: JobInfo
 }
@@ -133,6 +137,7 @@ type BlockStart =
   | { type: "backgrounded"; info: Info }
   | { type: "wait"; wait: BlockWait }
 
+/** Native Job input. The owner provides `run` with its resource Scope; failures remain native terminal outcomes. Inherited attempts observe actual closure independently of visible completion. */
 export type StartInput = {
   id: string
   type: string
@@ -141,7 +146,7 @@ export type StartInput = {
   recovery?: Recovery
   notificationID?: SessionMessage.ID
   background?: boolean
-  run: Effect.Effect<string, unknown>
+  run: Effect.Effect<string, unknown, Scope.Scope>
   // Runs when the job is cancelled (`cancel`, `cancelSession`), before its work is interrupted. Teardown, such as
   // a server shutdown, interrupts the work without it.
   cancel?: Effect.Effect<void>
@@ -171,12 +176,13 @@ export type BackgroundAllInput = {
 
 export interface Interface {
   readonly get: (id: string) => Effect.Effect<Info | undefined>
+  /** Starts native work or joins a running ID. Returns visible Info without waiting for completion; the registry owns run resources independently of the caller's Scope. */
   readonly start: (input: StartInput) => Effect.Effect<Info>
   readonly wait: (input: WaitInput) => Effect.Effect<WaitResult>
   readonly block: (input: BlockInput) => Effect.Effect<BlockResult | undefined>
   readonly background: (id: string) => Effect.Effect<Info | undefined>
   readonly backgroundAll: (input: BackgroundAllInput) => Effect.Effect<Info[]>
-  /** With `quiet`, no completion notice follows and the job's outbox row is removed. */
+  /** Cancels running work and awaits shared resource closure, propagating closure defects. Already-terminal work returns visible Info without waiting for outstanding finalizers. With `quiet`, no completion notice follows and the outbox row is removed. Neither visible completion nor shutdown grants an inherited settlement receipt. */
   readonly cancel: (id: string, options?: { readonly quiet?: boolean }) => Effect.Effect<Info | undefined>
   /** With `quiet`, like a quiet `cancel` for each job: none of them sends a notice. */
   readonly cancelSession: (sessionID: SessionSchema.ID, options?: { readonly quiet?: boolean }) => Effect.Effect<Info[]>
@@ -194,6 +200,7 @@ export interface Interface {
   readonly deleteBackgroundRow: (notificationID: SessionMessage.ID) => Effect.Effect<void>
 }
 
+/** Global native Job owner; host Scope teardown preserves running durable work for restart recovery. */
 export class Service extends Context.Service<Service, Interface>()("@opencode/Job") {}
 
 function snapshot(job: Active): Info {
@@ -250,6 +257,9 @@ function decrementSession(input: Map<SessionSchema.ID, number>, sessionID: Sessi
 /**
  * Makes one scoped, process-local registry backed by the durable SQLite `job` table for
  * backgrounded work until its completion notification is admitted.
+ * Optional inherited attempts retain each newly started generation's actual closure
+ * gate, not its visible terminal result. Failed closure and registry shutdown never
+ * prove settlement, and same-ID history replacement cannot replace a captured gate.
  */
 export const make = Effect.gen(function* () {
   const db = (yield* Database.Service).db
@@ -347,26 +357,26 @@ export const make = Effect.gen(function* () {
         // A newer generation may already have replaced this one in the registry. Its waiters still
         // need their deferred resolved and its scope closed, so never drop the settlement on the floor.
         if (!job || job.scope !== active.scope) {
-          return [{ info: snapshot(terminal(active)), done: active.done, scope: active.scope }, jobs]
+          return [{ info: snapshot(terminal(active)), done: active.done, close: active.close }, jobs]
         }
         if (job.info.status !== "running") return [{ info: snapshot(job) }, jobs]
         const next = terminal(job)
         if (job.consumed) {
           const remaining = new Map(jobs)
           remaining.delete(id)
-          return [{ info: snapshot(next), done: job.done, scope: job.scope }, remaining]
+          return [{ info: snapshot(next), done: job.done, close: job.close }, remaining]
         }
         // A consumed job's notification row is gone; persisting here would resurrect it.
         // A settling generation's row belongs to the settlement commit; leaving it alone keeps
         // conflict-retained markers and late settlements consistent.
         if (status !== "cancelled" && !job.settling && !job.consumed) yield* persistBackground(next)
-        return [{ info: snapshot(next), done: job.done, scope: job.scope }, new Map(jobs).set(id, next)]
+        return [{ info: snapshot(next), done: job.done, close: job.close }, new Map(jobs).set(id, next)]
       }),
     )
     if (result.info && result.done) yield* Deferred.succeed(result.done, result.info)
     if (result.done && result.info) yield* updated(listed(result.info, active.recovery))
-    if (result.scope) {
-      yield* Scope.close(result.scope, Exit.void).pipe(Effect.forkIn(state.scope, { startImmediately: true }))
+    if (result.close) {
+      yield* result.close.pipe(Effect.forkIn(state.scope, { startImmediately: true }))
     }
     return result.info
   })
@@ -378,6 +388,7 @@ export const make = Effect.gen(function* () {
   })
 
   const start: Interface["start"] = Effect.fnUntraced(function* (input) {
+    const resourceOwner = yield* Effect.serviceOption(NativeResources.Service)
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const started_at = yield* Clock.currentTimeMillis
@@ -391,7 +402,33 @@ export const make = Effect.gen(function* () {
             if (existing?.info.status === "running" && !existing.settling) {
               return [{ info: snapshot(existing) }, jobs]
             }
-            const scope = yield* Scope.fork(state.scope, "parallel")
+            const owner = yield* Scope.fork(state.scope)
+            const scope = yield* Scope.make("parallel")
+            const closed = yield* Deferred.make<void>()
+            let receipt = false
+            if (resourceOwner._tag === "Some")
+              resourceOwner.value.retain(
+                Deferred.await(closed).pipe(
+                  Effect.andThen(
+                    Effect.suspend(() => (receipt ? Effect.void : Effect.die("Native Job shutdown is not settlement"))),
+                  ),
+                ),
+              )
+            let closing = false
+            const close = (exit: Exit.Exit<unknown, unknown>, shutdown = false): Effect.Effect<void> =>
+              Effect.gen(function* () {
+                if (closing) return yield* Deferred.await(closed)
+                closing = true
+                receipt = !shutdown && state.scope.state._tag !== "Closed"
+                // Scope.close marks Closed before finalizers finish. Every observer
+                // must join this shared operation, never infer closure from that tag.
+                const result = yield* Scope.close(scope, exit).pipe(Effect.exit)
+                yield* Deferred.done(closed, result)
+                // Detach completed work from registry teardown without replacing its gate.
+                yield* Scope.close(owner, Exit.void).pipe(Effect.exit)
+                return yield* result
+              }).pipe(Effect.uninterruptible)
+            yield* Scope.addFinalizerExit(owner, (exit) => close(exit, true))
             // Closing the registry interrupts the work without settling it; interrupt its observers too.
             yield* Scope.addFinalizer(scope, Deferred.interrupt(done))
             const notificationID =
@@ -409,6 +446,7 @@ export const make = Effect.gen(function* () {
               done,
               backgrounded,
               scope,
+              close: close(Exit.void),
               generation: yield* Ref.updateAndGet(state.generations, (generation) => generation + 1),
               blockingSessions: new Map<SessionSchema.ID, number>(),
               isBackgrounded: input.background === true,
@@ -428,6 +466,7 @@ export const make = Effect.gen(function* () {
         if ("job" in result && result.job.isBackgrounded) yield* updated(listed(result.info, result.job.recovery))
         if ("job" in result)
           yield* restore(input.run).pipe(
+            Effect.provideService(Scope.Scope, result.job.scope),
             Effect.exit,
             Effect.flatMap((exit) => settle(input.id, result.job, exit)),
             Effect.asVoid,
@@ -595,6 +634,7 @@ export const make = Effect.gen(function* () {
             info: snapshot(next),
             done: job.done,
             scope: job.scope,
+            close: job.close,
             generation: job.scope,
             cancel: job.cancel,
             listed: listed(next.info, job.recovery),
@@ -607,7 +647,7 @@ export const make = Effect.gen(function* () {
     if (result.cancel) yield* Effect.ignoreCause(result.cancel)
     if (result.info && result.done) yield* Deferred.succeed(result.done, result.info)
     if (result.done) yield* updated(result.listed)
-    if (result.scope) yield* Scope.close(result.scope, Exit.void)
+    if (result.close) yield* result.close
     if (result.generation) yield* consume(id, result.generation)
     // Nothing acknowledges a quiet cancel, so its entry goes now. Notifiers already waiting got its info above.
     if (result.info?.quiet && result.scope) {

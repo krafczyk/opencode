@@ -146,6 +146,24 @@ resource producers, tracked-child execution, serving receipts and scratch cleanu
 are not yet integrated. The full repository check remains deferred until the port
 groups are integrated; no installed or live-runtime qualification is implied.
 
+### CE native Job resource gates
+
+Ordinary Jobs now retain their actual generation's shared closure gate when an
+execution owner is inherited. Runs receive the Job-owned resource Scope, not the
+caller's Scope. Cancellation joins closure already begun by owner shutdown; failed
+closure remains observable, and shutdown cannot grant an attempt settlement
+receipt. Same-ID replacement cannot replace an earlier captured closure gate.
+The native SQLite background table, numeric report generations, cancellation
+hooks, quiet cancellation and notification/recovery ordering are retained.
+
+`ce-job-resources-red` first exposed all four missing inherited gates.
+`ce-job-resources-subsystem` then passes 216 tests across ten affected Job,
+coordinator, Session execution, subagent-report and Code Mode files. All five
+resource-lifetime tests also pass ten consecutive repetitions. Core typecheck and
+exact-path lint pass (`ce-job-resources-types-final`, `ce-job-resources-lint`).
+Tracked Job retention/acknowledgement, Shell resource gates, serving receipts,
+child permissions and scratch cleanup remain pending.
+
 ### Remaining execution port
 
 The attempted large CE patch encountered substantial changes in native background
