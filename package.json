@@ -6,6 +6,20 @@
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.4",
+  "mkchad": {
+    "schemaVersion": 1,
+    "component": "workspace",
+    "family": "mkchad-v2",
+    "upstreamCommit": "891bb1ba27226896e237752663fa4d9e5067ed1d",
+    "preservedV1Commit": "6356184ac960c833dab7880edfac73c2d0c59935",
+    "preservedV1Version": "1.18.35-mkchad.2",
+    "preservedV1UpstreamCommit": "53d1eabb61e21162157817bf677da0a4ad3332e3",
+    "evidence": "source-only",
+    "capabilities": [
+      "mkchad.source-provenance.v1",
+      "mkchad.compatibility-check.v1"
+    ]
+  },
   "scripts": {
     "dev": "bun run --cwd packages/cli src/index.ts",
     "dev:live": "sh -c 'OPENCODE_TUI_CHANNEL=dev OPENCODE_PASSWORD=\"$(opencode service get password)\" exec bun run dev \"$@\" --server \"$(opencode service status)\"' --",

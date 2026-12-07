@@ -2,6 +2,12 @@
   "$schema": "https://json.schemastore.org/package.json",
   "version": "2.5.1",
   "name": "@opencode/core",
+  "mkchad": {
+    "schemaVersion": 1,
+    "component": "core",
+    "family": "mkchad-v2",
+    "upstreamCommit": "891bb1ba27226896e237752663fa4d9e5067ed1d"
+  },
   "type": "module",
   "license": "MIT",
   "repository": {
