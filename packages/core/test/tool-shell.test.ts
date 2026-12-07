@@ -51,6 +51,7 @@ import { SessionEvent } from "@opencode/core/session/event"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionStore } from "@opencode/core/session/store"
+import { NativeResources } from "@opencode/core/session/native-resources"
 import { Permission } from "@opencode/core/permission"
 import { PermissionSaved } from "@opencode/core/permission/saved"
 import { Plugin } from "@opencode/core/plugin"
@@ -1033,6 +1034,217 @@ describe("ShellTool ordinary shell syntax", () => {
 })
 
 describe("ShellTool", () => {
+  for (const mode of ["complete", "cancel", "remove", "failure", "shutdown"] as const)
+    it.live(`retains a background shell's actual process finalizer (${mode})`, () =>
+      withTempDir((tmp) => {
+        reset()
+        return withSession(tmp.path, () =>
+          Effect.gen(function* () {
+            const environment = yield* Environment.Service
+            const shell = yield* Shell.Service
+            const owner = NativeResources.make(`shell-${mode}`)
+            const closing = yield* Deferred.make<void>()
+            const release = yield* Deferred.make<void>()
+            const manager = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>()
+            const defect = new Error("native Shell process finalizer failed")
+            let finalized = 0
+            const target = {
+              ...environment,
+              spawner: {
+                ...environment.spawner,
+                spawn: (command: Parameters<typeof environment.spawner.spawn>[0]) =>
+                  Effect.gen(function* () {
+                    yield* Deferred.succeed(manager, yield* Effect.fiber)
+                    // The real spawner owns the process; only its surrounding Environment release is gated.
+                    yield* Effect.addFinalizer(() =>
+                      Deferred.succeed(closing, undefined).pipe(
+                        Effect.andThen(Deferred.await(release)),
+                        Effect.andThen(Effect.sync(() => finalized++)),
+                        Effect.andThen(mode === "failure" ? Effect.die(defect) : Effect.void),
+                      ),
+                    )
+                    return yield* environment.spawner.spawn(command)
+                  }),
+              },
+            }
+            yield* Effect.gen(function* () {
+              const info = yield* shell
+                .create({
+                  command: mode === "shutdown" || mode === "cancel" || mode === "remove" ? idleCommand : helloCommand,
+                  environment: target,
+                  metadata: { sessionID, background: true },
+                })
+                .pipe(Effect.provideService(NativeResources.Service, owner))
+              const id = info.id
+              expect(info.status).toBe("running")
+              const receipt = yield* owner.await.pipe(Effect.forkChild({ startImmediately: true }))
+              const shutdown =
+                mode === "shutdown"
+                  ? yield* Fiber.interrupt(yield* Deferred.await(manager)).pipe(
+                      Effect.forkChild({ startImmediately: true }),
+                    )
+                  : undefined
+              if (mode === "cancel") yield* shell.stop(id, "killed")
+              if (mode === "remove") {
+                yield* shell.remove(id)
+                expect(Exit.isFailure(yield* shell.get(id).pipe(Effect.exit))).toBe(true)
+              }
+              if (mode === "complete" || mode === "failure") {
+                expect((yield* shell.wait(id)).status).toBe("exited")
+                expect((yield* shell.output(id)).output).toBe("hello")
+              }
+              yield* Deferred.await(closing)
+              const cancellation =
+                mode === "shutdown"
+                  ? yield* shell
+                      .stop(id, "killed")
+                      .pipe(Effect.andThen(owner.await), Effect.exit, Effect.forkChild({ startImmediately: true }))
+                  : undefined
+              expect(receipt.pollUnsafe()).toBeUndefined()
+              if (cancellation) expect(cancellation.pollUnsafe()).toBeUndefined()
+              expect(finalized).toBe(0)
+              yield* Deferred.succeed(release, undefined)
+              const closed = yield* Fiber.await(receipt)
+              expect(Exit.isSuccess(closed)).toBe(mode !== "failure" && mode !== "shutdown")
+              if (mode === "failure" && Exit.isFailure(closed)) expect(Cause.squash(closed.cause)).toBe(defect)
+              if (shutdown) yield* Fiber.join(shutdown)
+              if (cancellation) yield* Fiber.join(cancellation)
+              expect(finalized).toBe(1)
+              expect(Exit.isSuccess(yield* owner.await.pipe(Effect.exit))).toBe(
+                mode !== "failure" && mode !== "shutdown",
+              )
+            }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))
+          }),
+        )
+      }),
+    )
+
+  fakeDaemonIt.live("keeps inherited command gates separate on the reused daemon", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, () =>
+        Effect.gen(function* () {
+          const shell = yield* Shell.Service
+          const first = NativeResources.make("first-daemon-command")
+          const second = NativeResources.make("second-daemon-command")
+          const predecessor = yield* shell
+            .create({ command: "first" })
+            .pipe(Effect.provideService(NativeResources.Service, first))
+          const successor = yield* shell
+            .create({ command: "second" })
+            .pipe(Effect.provideService(NativeResources.Service, second))
+          const processFor = (file: string) => {
+            const found = fake?.processes.find((item) => item.pipe?.output_path === file)
+            if (!found) throw new Error("missing daemon process")
+            return found.id
+          }
+          const receipt = yield* first.await.pipe(Effect.forkChild({ startImmediately: true }))
+          fake?.exit(processFor(successor.file), 0)
+          yield* shell.wait(successor.id)
+          yield* second.await
+          expect(receipt.pollUnsafe()).toBeUndefined()
+          fake?.output(processFor(predecessor.file), "first output")
+          fake?.exit(processFor(predecessor.file), 0)
+          yield* Fiber.join(receipt)
+          expect((yield* shell.output(predecessor.id)).output).toBe("first output")
+          // The shared daemon is still available; neither gate waits for its lifetime.
+          expect(fake?.ops).not.toContain("shutdown")
+        }),
+      )
+    }),
+  )
+
+  fakeDaemonIt.live("does not turn a lost daemon wait into inherited successful closure", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, () =>
+        Effect.gen(function* () {
+          const shell = yield* Shell.Service
+          const owner = NativeResources.make("lost-daemon-command")
+          const info = yield* shell
+            .create({ command: "lost" })
+            .pipe(Effect.provideService(NativeResources.Service, owner))
+          // Removal deliberately interrupts the native wait before forgetting the daemon process.
+          yield* shell.remove(info.id)
+          expect(Exit.isFailure(yield* owner.await.pipe(Effect.exit))).toBe(true)
+        }),
+      )
+    }),
+  )
+
+  fakeDaemonIt.live("keeps an inherited background tool call unsettled until its daemon command and notice close", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const owner = NativeResources.make("background-daemon-tool")
+          const shell = yield* Shell.Service
+          const bus = yield* Bus.Service
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const result = yield* executeTool(registry, call({ command: "background", background: true })).pipe(
+            Effect.provideService(NativeResources.Service, owner),
+          )
+          expect(result.status).toBe("completed")
+          const info = yield* shell.get(ID.make(String(result.metadata?.shellID)))
+          const process = fake?.processes.find((item) => item.pipe?.output_path === info.file)
+          if (!process) throw new Error("missing daemon process")
+          const receipt = yield* owner.await.pipe(Effect.forkChild({ startImmediately: true }))
+          expect(receipt.pollUnsafe()).toBeUndefined()
+          fake?.output(process.id, "background output")
+          fake?.exit(process.id, 0)
+          yield* Fiber.join(receipt)
+          expect((yield* Fiber.join(admitted)).valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("background output"),
+            metadata: { shellID: info.id, state: "completed", exit: 0 },
+          })
+        }),
+      )
+    }),
+  )
+
+  it.live("retains a background notice's actual finalizer and propagates its failure", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, () =>
+        Effect.gen(function* () {
+          const shell = yield* Shell.Service
+          const owner = NativeResources.make("notice-finalizer")
+          const entered = yield* Deferred.make<void>()
+          const release = yield* Deferred.make<void>()
+          const defect = new Error("background notice finalizer failed")
+          yield* Effect.gen(function* () {
+            yield* shell
+              .watch(
+                Effect.scoped(
+                  Effect.gen(function* () {
+                    expect((yield* Effect.serviceOption(NativeResources.Service)).valueOrUndefined).toBe(owner)
+                    yield* Effect.addFinalizer(() =>
+                      Deferred.succeed(entered, undefined).pipe(
+                        Effect.andThen(Deferred.await(release)),
+                        Effect.andThen(Effect.die(defect)),
+                      ),
+                    )
+                  }),
+                ),
+              )
+              .pipe(Effect.provideService(NativeResources.Service, owner))
+            yield* Deferred.await(entered)
+            const receipt = yield* owner.await.pipe(Effect.forkChild({ startImmediately: true }))
+            expect(receipt.pollUnsafe()).toBeUndefined()
+            yield* Deferred.succeed(release, undefined)
+            const result = yield* Fiber.await(receipt)
+            expect(Exit.isFailure(result)).toBe(true)
+            if (Exit.isFailure(result)) expect(Cause.squash(result.cause)).toBe(defect)
+          }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))
+        }),
+      )
+    }),
+  )
+
   it.live(
     "keeps a CodeMode shell result's exit code and output path when the execute output is truncated",
     () =>
