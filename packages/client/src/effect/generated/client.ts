@@ -24,6 +24,8 @@ import type {
   PluginCheckOutput,
   PluginUpdateInput,
   PluginUpdateOutput,
+  SessionChangeDirectoryInput,
+  SessionChangeDirectoryOutput,
   SessionReloadContextInput,
   SessionReloadContextOutput,
   SessionListInput,
@@ -521,6 +523,17 @@ const adaptGroupPlugin = (raw: RawClient["server.plugin"]) => ({
   update: EndpointPluginUpdate(raw),
 })
 
+const EndpointSessionChangeDirectory = (raw: RawClient["server.session"]) => (input: SessionChangeDirectoryInput) =>
+  preserveEffect<SessionChangeDirectoryOutput>()(
+    raw["session.changeDirectory"]({
+      params: { sessionID: input["sessionID"] },
+      payload: { expectedSource: input["expectedSource"], destination: input["destination"] },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointSessionReloadContext = (raw: RawClient["server.session"]) => (input: SessionReloadContextInput) =>
   preserveEffect<SessionReloadContextOutput>()(
     raw["session.reloadContext"]({ params: { sessionID: input["sessionID"] }, payload: {} }).pipe(
@@ -861,6 +874,7 @@ const EndpointSessionInspect = (raw: RawClient["server.session"]) => (input: Ses
   )
 
 const adaptGroupSession = (raw: RawClient["server.session"]) => ({
+  changeDirectory: EndpointSessionChangeDirectory(raw),
   reloadContext: EndpointSessionReloadContext(raw),
   list: EndpointSessionList(raw),
   create: EndpointSessionCreate(raw),

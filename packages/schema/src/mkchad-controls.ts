@@ -1,10 +1,11 @@
-/** Browser-safe scoped-control observations; process-local ownership never crosses this boundary. */
+/** Browser-safe scoped observations, mutation inputs and confirmed/refusal outcomes. Process-local ownership never crosses this boundary. */
 export * as MkChadControls from "./mkchad-controls.js"
 
 import { Schema } from "effect"
 import { Location } from "./location.js"
 import { ProjectID } from "./project-id.js"
 import { SessionID } from "./session-id.js"
+import { Session } from "./session.js"
 import { AbsolutePath, NonNegativeInt, optional } from "./schema.js"
 
 /** A process-local Session/exact-Location control refused admission before side effects. Not an authorization decision. */
@@ -42,6 +43,35 @@ export const Inspection = Schema.Struct({
   control: Control,
 }).annotate({ identifier: "MkChadControls.Inspection" })
 export interface Inspection extends Schema.Schema.Type<typeof Inspection> {}
+
+/** Exact idle-only directory mutation. Absolute expectedSource rejects delayed dispatch; destination must already exist. Neither path requests worktree creation. */
+export const ChangeDirectoryInput = Schema.Struct({
+  sessionID: SessionID,
+  expectedSource: AbsolutePath,
+  destination: AbsolutePath,
+}).annotate({ identifier: "MkChadControls.ChangeDirectoryInput" })
+export interface ChangeDirectoryInput extends Schema.Schema.Type<typeof ChangeDirectoryInput> {}
+
+/** Cooperative placement refusals, not filesystem confinement or authorization. Missing Session uses native not-found. */
+export const DirectoryRefusal = Schema.Literals([
+  "stale_source",
+  "blocked",
+  "missing_directory",
+  "not_directory",
+  "not_git",
+  "origin_missing",
+  "origin_mismatch",
+]).annotate({ identifier: "MkChadControls.DirectoryRefusal" })
+export type DirectoryRefusal = typeof DirectoryRefusal.Type
+
+/** Confirmation follows restored admission and includes authoritative placement. Precommit failure changes nothing. Event/response loss requires exact Session read, never automatic retry; there is no durable operation receipt or deduplication. */
+export const ChangeDirectoryResult = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("completed"), session: Session.Info }),
+  Schema.Struct({ type: Schema.Literal("noop"), session: Session.Info }),
+  Schema.Struct({ type: Schema.Literal("refused"), reason: DirectoryRefusal }),
+  Schema.Struct({ type: Schema.Literal("precommit_failed") }),
+]).annotate({ identifier: "MkChadControls.ChangeDirectoryResult" })
+export type ChangeDirectoryResult = typeof ChangeDirectoryResult.Type
 
 /** Exact selected Session. Instructions are discovered only by the next explicit execution, not by reload. */
 export const ReloadContextInput = Schema.Struct({ sessionID: SessionID }).annotate({

@@ -92,6 +92,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
 
     return handlers
       .handle(
+        "session.changeDirectory",
+        Effect.fnUntraced(function* (ctx) {
+          return { data: yield* controls.changeDirectory({ ...ctx.payload, sessionID: ctx.params.sessionID }) }
+        }),
+      )
+      .handle(
         "session.reloadContext",
         Effect.fnUntraced(function* (ctx) {
           return { data: yield* controls.reloadContext({ sessionID: ctx.params.sessionID }) }

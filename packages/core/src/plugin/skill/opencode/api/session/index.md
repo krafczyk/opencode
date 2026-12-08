@@ -31,13 +31,13 @@ Body:
 - `metadata?: Record<string, unknown>` Opaque to OpenCode. Child sessions inherit the parent's metadata unless you pass your own.
 - `permissions?: Permission.Ruleset` Applied on top of the agent's rules. Child sessions inherit the parent's rules unless you pass your own.
 
-Returns: `{ data: Session.Info }`
+Returns: `{ data: Session.Info_1 }`
 
 ## GET /api/session/{sessionID}
 
 Retrieve a session by ID.
 
-Returns: `{ data: Session.Info }`
+Returns: `{ data: Session.Info_1 }`
 
 ## PATCH /api/session/{sessionID}
 
@@ -57,5 +57,5 @@ Returns: nothing
 - `Model.Ref`: `{ id: string; providerID: string; variant?: string }`
 - `Permission.Rule`: `{ action: string; resource: string; effect: "allow" | "deny" | "ask" }`
 - `Permission.Ruleset`: `Permission.Rule[]`
-- `Session.Info`: `{ id, parentID, fork, projectID, agent, model, cost, tokens, outcome, time, title, subpath, metadata, permissions, revert, location }`
-- `SessionsResponse`: `{ data: Session.Info[]; cursor: { previous, next } }`
+- `Session.Info_1`: `{ id, parentID, fork, projectID, agent, model, cost, tokens, outcome, time, title, subpath, metadata, permissions, revert, location }`
+- `SessionsResponse`: `{ data: Session.Info_1[]; cursor: { previous, next } }`

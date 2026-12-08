@@ -110,6 +110,8 @@ export interface PublishOptions<E = never> {
    * A failure rolls back the transaction, publishes nothing and surfaces from `publish`.
    */
   readonly commit?: (seq: number) => Effect.Effect<void, E>
+  /** Live predecessor assertion inside the immediate transaction before projection. Failure rolls back publication. Not serialized or replayed: replay folds committed facts, independently of later cross-aggregate adoption. */
+  readonly beforeProject?: Effect.Effect<void>
   /** Capture post-commit observer notification without awaiting it under an admission lock. The caller must run the captured interruptible Effect after releasing its lock. Failed projection captures nothing. */
   readonly deferNotification?: (notification: Effect.Effect<void>) => void
 }
@@ -314,6 +316,7 @@ export function configured(options?: Options) {
             readonly strictOwner?: boolean
           },
           commit?: (seq: number) => Effect.Effect<void, E>,
+          beforeProject?: Effect.Effect<void>,
         ) {
           return Effect.gen(function* () {
             const durable = definition.durable
@@ -414,6 +417,7 @@ export function configured(options?: Options) {
                           durable: { aggregateID, seq, version: durable.version },
                         } as Event.Payload
                         const route = yield* prepareRoutes([committed])
+                        if (beforeProject) yield* beforeProject
                         for (const projector of list) {
                           yield* projector(committed)
                         }
@@ -469,9 +473,10 @@ export function configured(options?: Options) {
           event: Event.Payload<D>,
           commit?: PublishOptions<E>["commit"],
           deferNotification?: PublishOptions["deferNotification"],
+          beforeProject?: PublishOptions["beforeProject"],
         ) {
           return Effect.gen(function* () {
-            if (!definition.durable && commit)
+            if (!definition.durable && (commit || beforeProject))
               return yield* Effect.die(
                 new InvalidDurableEventError({
                   type: event.type,
@@ -482,7 +487,13 @@ export function configured(options?: Options) {
               const aggregateID = yield* requireAggregateID(event.type, definition.durable.aggregate, event.data)
               return yield* durableLocks.withLock(aggregateID)(
                 Effect.gen(function* () {
-                  const committed = yield* commitDurableEvent(definition, event as Event.Payload, undefined, commit)
+                  const committed = yield* commitDurableEvent(
+                    definition,
+                    event as Event.Payload,
+                    undefined,
+                    commit,
+                    beforeProject,
+                  )
                   if (!committed) return event
                   event = committed.event as Event.Payload<D>
                   if (deferNotification) deferNotification(notify(event as Event.Payload, true))
@@ -551,7 +562,13 @@ export function configured(options?: Options) {
         ) {
           return Effect.gen(function* () {
             const event = (yield* makePayload(definition, data, options)) as Event.Payload<D>
-            return yield* publishEvent(definition, event, options?.commit, options?.deferNotification)
+            return yield* publishEvent(
+              definition,
+              event,
+              options?.commit,
+              options?.deferNotification,
+              options?.beforeProject,
+            )
           })
         }
 
@@ -565,6 +582,7 @@ export function configured(options?: Options) {
                   aggregateID,
                   // The tuple's own commit types are what PublishError<I> reads; the loop erases them to unknown.
                   commit: options?.commit as PublishOptions<PublishError<I>>["commit"],
+                  beforeProject: options?.beforeProject,
                   event: yield* makePayload(definition, data, options),
                 }
               }),
@@ -626,6 +644,7 @@ export function configured(options?: Options) {
                                 )
                             }
                             const event = queued[index]
+                            if (item.beforeProject) yield* item.beforeProject
                             for (const projector of projectors.get(
                               versionedType(item.definition.type, item.definition.durable.version),
                             ) ?? []) {

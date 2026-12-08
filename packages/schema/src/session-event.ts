@@ -1,3 +1,4 @@
+/** Native Session facts. A confirmed directory control augments Moved with its registered root; ordinary queued movement remains unchanged. */
 export * as SessionEvent from "./session-event.js"
 
 import { Schema } from "effect"
@@ -6,7 +7,7 @@ import { Event } from "./event.js"
 import { FinishReason } from "./llm.js"
 import { Content } from "./tool.js"
 import { Model } from "./model.js"
-import { NonNegativeInt, PositiveInt, RelativePath } from "./schema.js"
+import { AbsolutePath, NonNegativeInt, PositiveInt, RelativePath } from "./schema.js"
 import { SessionID } from "./session-id.js"
 import { SessionMetadata } from "./session-metadata.js"
 import { Location } from "./location.js"
@@ -85,6 +86,8 @@ export const Moved = Event.durable({
   schema: {
     ...Base,
     ...SessionInbox.MovePayload.fields,
+    /** Present only for confirmed idle directory controls: register this root and reset the selected instruction baseline atomically. Ordinary queued moves retain their semantics. */
+    directoryControl: Schema.Struct({ root: AbsolutePath }).pipe(optional),
   },
 })
 export type Moved = typeof Moved.Type

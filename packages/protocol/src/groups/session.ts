@@ -138,12 +138,27 @@ export const SessionsQuery = Schema.Struct({
   }),
 }).annotate({ identifier: "SessionsQuery" })
 
-/** Build declarative Session routes using native Session/Form middleware keys. Scoped reload targets only its path Session and supplies no authorization or local ownership through the wire. */
+/** Build declarative Session routes using native Session/Form middleware keys. Scoped directory/reload controls target only their path Session and supply no authorization or local ownership through the wire. */
 export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI extends HttpApiMiddleware.AnyId, FormS>(
   sessionLocationMiddleware: Context.Key<I, S>,
   formLocationMiddleware: Context.Key<FormI, FormS>,
 ) =>
   HttpApiGroup.make("server.session")
+    .add(
+      HttpApiEndpoint.post("session.changeDirectory", "/api/session/:sessionID/directory", {
+        params: { sessionID: Session.ID },
+        payload: Schema.Struct(Struct.omit(MkChadControls.ChangeDirectoryInput.fields, ["sessionID"])),
+        success: Schema.Struct({ data: MkChadControls.ChangeDirectoryResult }),
+        error: SessionNotFoundError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "session.changeDirectory",
+          summary: "Change selected session directory",
+          description:
+            "Under Session and source/destination admission fences, verify expectedSource and existing same-project destination, then atomically register its root, change placement and reset only the selected instruction baseline. No worktrees, Projects, prompts or provider requests are created; native queued move is separate. Returns authoritative Session in completed/noop, refused or precommit_failed after admission restoration. Missing Session is not-found. Native authentication and permissions remain unchanged. Notification/response loss is uncertain: read the original exact Session, never automatically retry mutation. No durable operation receipt or deduplication is supplied.",
+        }),
+      ),
+    )
     .add(
       HttpApiEndpoint.post("session.reloadContext", "/api/session/:sessionID/context/reload", {
         params: { sessionID: Session.ID },

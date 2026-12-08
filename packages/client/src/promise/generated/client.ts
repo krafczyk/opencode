@@ -18,6 +18,8 @@ import type {
   PluginCheckOutput,
   PluginUpdateInput,
   PluginUpdateOutput,
+  SessionChangeDirectoryInput,
+  SessionChangeDirectoryOutput,
   SessionReloadContextInput,
   SessionReloadContextOutput,
   SessionListInput,
@@ -696,6 +698,18 @@ export function make(options: ClientOptions) {
         ),
     },
     session: {
+      changeDirectory: (input: SessionChangeDirectoryInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: SessionChangeDirectoryOutput }>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/directory`,
+            body: { expectedSource: input["expectedSource"], destination: input["destination"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
       reloadContext: (input: SessionReloadContextInput, requestOptions?: RequestOptions) =>
         request<{ readonly data: SessionReloadContextOutput }>(
           {

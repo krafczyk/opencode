@@ -887,6 +887,94 @@
         }
       }
     },
+    "/api/session/{sessionID}/directory": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "session.changeDirectory",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MkChadControls.ChangeDirectoryResult"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Under Session and source/destination admission fences, verify expectedSource and existing same-project destination, then atomically register its root, change placement and reset only the selected instruction baseline. No worktrees, Projects, prompts or provider requests are created; native queued move is separate. Returns authoritative Session in completed/noop, refused or precommit_failed after admission restoration. Missing Session is not-found. Native authentication and permissions remain unchanged. Notification/response loss is uncertain: read the original exact Session, never automatically retry mutation. No durable operation receipt or deduplication is supplied.",
+        "summary": "Change selected session directory",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedSource": {
+                    "$ref": "#/components/schemas/AbsolutePath"
+                  },
+                  "destination": {
+                    "$ref": "#/components/schemas/AbsolutePath"
+                  }
+                },
+                "required": ["expectedSource", "destination"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/session/{sessionID}/context/reload": {
       "post": {
         "tags": ["session"],
@@ -1128,7 +1216,7 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/Session.Info"
+                      "$ref": "#/components/schemas/Session.Info_1"
                     }
                   },
                   "required": ["data"],
@@ -1390,7 +1478,7 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/Session.Info"
+                      "$ref": "#/components/schemas/Session.Info_1"
                     }
                   },
                   "required": ["data"],
@@ -1449,7 +1537,7 @@
                 "type": "object",
                 "properties": {
                   "info": {
-                    "$ref": "#/components/schemas/Session.Info"
+                    "$ref": "#/components/schemas/Session.Info_1"
                   },
                   "messages": {
                     "type": "array"
@@ -1641,7 +1729,7 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/Session.Info"
+                      "$ref": "#/components/schemas/Session.Info_1"
                     }
                   },
                   "required": ["data"],
@@ -1874,7 +1962,7 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/Session.Info"
+                      "$ref": "#/components/schemas/Session.Info_1"
                     }
                   },
                   "required": ["data"],
@@ -26913,6 +27001,63 @@
         "required": ["_tag", "sessionID", "messageID", "message"],
         "additionalProperties": false
       },
+      "MkChadControls.ChangeDirectoryResult": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["completed"]
+              },
+              "session": {
+                "$ref": "#/components/schemas/Session.Info"
+              }
+            },
+            "required": ["type", "session"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["noop"]
+              },
+              "session": {
+                "$ref": "#/components/schemas/Session.Info"
+              }
+            },
+            "required": ["type", "session"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["refused"]
+              },
+              "reason": {
+                "$ref": "#/components/schemas/MkChadControls.DirectoryRefusal"
+              }
+            },
+            "required": ["type", "reason"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["precommit_failed"]
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          }
+        ]
+      },
       "MkChadControls.Classification": {
         "type": "string",
         "enum": ["primary_worktree", "recognized_worktree", "registered_directory", "unregistered"]
@@ -26975,6 +27120,18 @@
         },
         "required": ["activity", "control", "claims", "jobs", "pendingInputs", "pendingInteractions"],
         "additionalProperties": false
+      },
+      "MkChadControls.DirectoryRefusal": {
+        "type": "string",
+        "enum": [
+          "stale_source",
+          "blocked",
+          "missing_directory",
+          "not_directory",
+          "not_git",
+          "origin_missing",
+          "origin_mismatch"
+        ]
       },
       "MkChadControls.Inspection": {
         "type": "object",
@@ -30154,6 +30311,94 @@
           "title": {
             "type": "string"
           },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "subpath": {
+            "$ref": "#/components/schemas/RelativePath"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Session.Metadata"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/Permission.Ruleset"
+          },
+          "revert": {
+            "$ref": "#/components/schemas/Session.Revert"
+          }
+        },
+        "required": ["id", "projectID", "cost", "tokens", "time", "location"],
+        "additionalProperties": false
+      },
+      "Session.Info_1": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "parentID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "fork": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "boundary": {
+                "$ref": "#/components/schemas/Session.ForkBoundary"
+              }
+            },
+            "required": ["sessionID", "boundary"],
+            "additionalProperties": false
+          },
+          "projectID": {
+            "$ref": "#/components/schemas/Project.ID"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/Agent.ID"
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/Money.USD"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/TokenUsage.Info"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["succeeded", "failed", "interrupted"]
+          },
+          "time": {
+            "type": "object",
+            "properties": {
+              "created": {
+                "type": "number"
+              },
+              "updated": {
+                "type": "number"
+              },
+              "busy": {
+                "type": "number"
+              },
+              "idle": {
+                "type": "number"
+              },
+              "viewed": {
+                "type": "number"
+              },
+              "archived": {
+                "type": "number"
+              }
+            },
+            "required": ["created", "updated"],
+            "additionalProperties": false
+          },
+          "title": {
+            "type": "string"
+          },
           "subpath": {
             "$ref": "#/components/schemas/RelativePath"
           },
@@ -32129,7 +32374,7 @@
         "type": "object",
         "properties": {
           "info": {
-            "$ref": "#/components/schemas/Session.Info"
+            "$ref": "#/components/schemas/Session.Info_1"
           },
           "messages": {
             "type": "array",
@@ -32151,7 +32396,7 @@
           "data": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Session.Info"
+              "$ref": "#/components/schemas/Session.Info_1"
             }
           },
           "cursor": {
@@ -36299,6 +36544,16 @@
               },
               "subpath": {
                 "$ref": "#/components/schemas/RelativePath"
+              },
+              "directoryControl": {
+                "type": "object",
+                "properties": {
+                  "root": {
+                    "$ref": "#/components/schemas/AbsolutePath"
+                  }
+                },
+                "required": ["root"],
+                "additionalProperties": false
               }
             },
             "required": ["sessionID", "location", "projectID"],
