@@ -24,6 +24,7 @@ import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
 import { SessionProjector } from "./projector.js"
 import { SessionMessageTable, SessionTable } from "./sql.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 
 export const Data = SessionTransfer.Data
 export type Data = SessionTransfer.Data
@@ -44,10 +45,14 @@ export interface Interface {
     sessionID: Session.ID
     sanitize?: boolean
   }) => Effect.Effect<Data, Session.NotFoundError | Session.MessageDecodeError>
+  /** Import settled history into exact native placement. Session/Location/parent fences refuse InProgress before discovery or persistence; existing identity conflicts and missing parent errors propagate. Does not execute imported work. */
   readonly import: (input: {
     data: Data
     location: Location.Ref
-  }) => Effect.Effect<Session.Info, ImportConflictError | MessageConflictError | Session.NotFoundError>
+  }) => Effect.Effect<
+    Session.Info,
+    ImportConflictError | MessageConflictError | Session.NotFoundError | MkChadControls.InProgress
+  >
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionTransfer") {}
@@ -73,142 +78,150 @@ const layer = Layer.effect(
       }),
       import: Effect.fn("SessionTransfer.import")(function* (input) {
         const sessionID = input.data.info.id
-        const recorded = yield* db
-          .select({ id: SessionTable.id })
-          .from(SessionTable)
-          .where(eq(SessionTable.id, sessionID))
-          .get()
-          .pipe(Effect.orDie)
-        if (recorded) return yield* new ImportConflictError({ sessionID })
-        const settled = input.data.messages.filter(isSettled)
-        const messageIDs = settled.map((message) => message.id)
-        if (new Set(messageIDs).size !== messageIDs.length)
-          return yield* new MessageConflictError({ sessionID })
-        for (const batch of batches(messageIDs)) {
-          const taken = yield* db
-            .select({ id: SessionMessageTable.id })
-            .from(SessionMessageTable)
-            .where(inArray(SessionMessageTable.id, batch))
+        const importing = Effect.gen(function* () {
+          const recorded = yield* db
+            .select({ id: SessionTable.id })
+            .from(SessionTable)
+            .where(eq(SessionTable.id, sessionID))
             .get()
             .pipe(Effect.orDie)
-          if (taken) return yield* new MessageConflictError({ sessionID })
-        }
-        if (input.data.info.parentID) yield* sessions.get(input.data.info.parentID)
-        const project = yield* projects.resolve(input.location.directory)
-        yield* upsertProject(db, project).pipe(Effect.orDie)
-        const importedAt = yield* Clock.currentTimeMillis
-        const subpath = RelativePath.make(
-          path.relative(project.directory, input.location.directory).replaceAll("\\", "/"),
-        )
-        const messages = settled.map((message, index) => {
-          const encoded = encodeMessage(message)
-          const { id: _, type, ...data } = encoded
-          return {
-            id: message.id,
-            session_id: sessionID,
-            type,
-            seq: index + 1,
-            time_created: DateTime.toEpochMillis(message.time.created),
-            data,
+          if (recorded) return yield* new ImportConflictError({ sessionID })
+          const settled = input.data.messages.filter(isSettled)
+          const messageIDs = settled.map((message) => message.id)
+          if (new Set(messageIDs).size !== messageIDs.length) return yield* new MessageConflictError({ sessionID })
+          for (const batch of batches(messageIDs)) {
+            const taken = yield* db
+              .select({ id: SessionMessageTable.id })
+              .from(SessionMessageTable)
+              .where(inArray(SessionMessageTable.id, batch))
+              .get()
+              .pipe(Effect.orDie)
+            if (taken) return yield* new MessageConflictError({ sessionID })
           }
-        })
-        // Only inline media the import carries becomes blobs, and only its blobs get refs: refs it carried in
-        // could otherwise keep or expose blobs it never held. The destination's config is loaded only when needed.
-        const split = messages.map((message) => SessionBlob.split(message.data))
-        const media =
-          split.some((row) => row.moved) &&
-          (yield* SessionBlob.enabledFor(instances, {
-            ...input.data.info,
-            projectID: project.id,
-            location: input.location,
-            subpath,
-          }))
-        yield* bus
-          .publish(
-            SessionEvent.Created,
-            {
-              sessionID,
-              parentID: input.data.info.parentID,
-              slug: Slug.create(),
-              version: app.version,
+          if (input.data.info.parentID) yield* sessions.get(input.data.info.parentID)
+          const project = yield* projects.resolve(input.location.directory)
+          yield* upsertProject(db, project).pipe(Effect.orDie)
+          const importedAt = yield* Clock.currentTimeMillis
+          const subpath = RelativePath.make(
+            path.relative(project.directory, input.location.directory).replaceAll("\\", "/"),
+          )
+          const messages = settled.map((message, index) => {
+            const encoded = encodeMessage(message)
+            const { id: _, type, ...data } = encoded
+            return {
+              id: message.id,
+              session_id: sessionID,
+              type,
+              seq: index + 1,
+              time_created: DateTime.toEpochMillis(message.time.created),
+              data,
+            }
+          })
+          // Only inline media the import carries becomes blobs, and only its blobs get refs: refs it carried in
+          // could otherwise keep or expose blobs it never held. The destination's config is loaded only when needed.
+          const split = messages.map((message) => SessionBlob.split(message.data))
+          const media =
+            split.some((row) => row.moved) &&
+            (yield* SessionBlob.enabledFor(instances, {
+              ...input.data.info,
               projectID: project.id,
               location: input.location,
               subpath,
-              title: input.data.info.title,
-              agent: input.data.info.agent,
-              model: input.data.info.model,
-              metadata: input.data.info.metadata,
-              permissions: input.data.info.permissions,
-            },
-            {
-              location: input.location,
-              commit: (seq) =>
-                Effect.gen(function* () {
-                  if (messages.length > 0) {
-                    if (media) yield* Effect.forEach(split, (row) => SessionBlob.save(db, row.blobs), { discard: true })
-                    const stored = media
-                      ? messages.map((message, i) => ({ ...message, data: split[i]!.data }))
-                      : messages
-                    for (const batch of DatabaseBatch.insertBatches(SessionMessageTable, stored))
-                      yield* db.insert(SessionMessageTable).values(batch).run().pipe(Effect.orDie)
-                    if (media)
-                      yield* Effect.forEach(
-                        stored,
-                        (message, i) =>
-                          SessionBlob.recordHashes(
-                            db,
-                            { sessionID, messageID: message.id, seq: message.seq },
-                            new Set(split[i]!.blobs.map((blob) => blob.hash)),
-                          ),
-                        { discard: true },
-                      )
-                    yield* Bus.reserveSequence(db, sessionID, seq + messages.length)
-                  }
-                  yield* db
-                    .update(SessionTable)
-                    .set({
-                      cost: input.data.info.cost,
-                      tokens_input: input.data.info.tokens.input,
-                      tokens_output: input.data.info.tokens.output,
-                      tokens_reasoning: input.data.info.tokens.reasoning,
-                      tokens_cache_read: input.data.info.tokens.cache.read,
-                      tokens_cache_write: input.data.info.tokens.cache.write,
-                      time_created: DateTime.toEpochMillis(input.data.info.time.created),
-                      time_updated: importedAt,
-                      time_busy:
-                        input.data.info.time.idle && input.data.info.time.busy
-                          ? Math.min(
-                              DateTime.toEpochMillis(input.data.info.time.idle),
-                              DateTime.toEpochMillis(input.data.info.time.busy),
-                            )
+            }))
+          yield* bus
+            .publish(
+              SessionEvent.Created,
+              {
+                sessionID,
+                parentID: input.data.info.parentID,
+                slug: Slug.create(),
+                version: app.version,
+                projectID: project.id,
+                location: input.location,
+                subpath,
+                title: input.data.info.title,
+                agent: input.data.info.agent,
+                model: input.data.info.model,
+                metadata: input.data.info.metadata,
+                permissions: input.data.info.permissions,
+              },
+              {
+                location: input.location,
+                commit: (seq) =>
+                  Effect.gen(function* () {
+                    if (messages.length > 0) {
+                      if (media)
+                        yield* Effect.forEach(split, (row) => SessionBlob.save(db, row.blobs), { discard: true })
+                      const stored = media
+                        ? messages.map((message, i) => ({ ...message, data: split[i]!.data }))
+                        : messages
+                      for (const batch of DatabaseBatch.insertBatches(SessionMessageTable, stored))
+                        yield* db.insert(SessionMessageTable).values(batch).run().pipe(Effect.orDie)
+                      if (media)
+                        yield* Effect.forEach(
+                          stored,
+                          (message, i) =>
+                            SessionBlob.recordHashes(
+                              db,
+                              { sessionID, messageID: message.id, seq: message.seq },
+                              new Set(split[i]!.blobs.map((blob) => blob.hash)),
+                            ),
+                          { discard: true },
+                        )
+                      yield* Bus.reserveSequence(db, sessionID, seq + messages.length)
+                    }
+                    yield* db
+                      .update(SessionTable)
+                      .set({
+                        cost: input.data.info.cost,
+                        tokens_input: input.data.info.tokens.input,
+                        tokens_output: input.data.info.tokens.output,
+                        tokens_reasoning: input.data.info.tokens.reasoning,
+                        tokens_cache_read: input.data.info.tokens.cache.read,
+                        tokens_cache_write: input.data.info.tokens.cache.write,
+                        time_created: DateTime.toEpochMillis(input.data.info.time.created),
+                        time_updated: importedAt,
+                        time_busy:
+                          input.data.info.time.idle && input.data.info.time.busy
+                            ? Math.min(
+                                DateTime.toEpochMillis(input.data.info.time.idle),
+                                DateTime.toEpochMillis(input.data.info.time.busy),
+                              )
+                            : null,
+                        time_idle: input.data.info.time.idle ? DateTime.toEpochMillis(input.data.info.time.idle) : null,
+                        time_viewed:
+                          input.data.info.time.idle && input.data.info.time.viewed
+                            ? Math.min(
+                                DateTime.toEpochMillis(input.data.info.time.idle),
+                                DateTime.toEpochMillis(input.data.info.time.viewed),
+                              )
+                            : null,
+                        idle_outcome: input.data.info.time.idle ? (input.data.info.outcome ?? null) : null,
+                        time_archived: input.data.info.time.archived
+                          ? DateTime.toEpochMillis(input.data.info.time.archived)
                           : null,
-                      time_idle: input.data.info.time.idle ? DateTime.toEpochMillis(input.data.info.time.idle) : null,
-                      time_viewed:
-                        input.data.info.time.idle && input.data.info.time.viewed
-                          ? Math.min(
-                              DateTime.toEpochMillis(input.data.info.time.idle),
-                              DateTime.toEpochMillis(input.data.info.time.viewed),
-                            )
-                          : null,
-                      idle_outcome: input.data.info.time.idle ? (input.data.info.outcome ?? null) : null,
-                      time_archived: input.data.info.time.archived
-                        ? DateTime.toEpochMillis(input.data.info.time.archived)
-                        : null,
-                    })
-                    .where(eq(SessionTable.id, sessionID))
-                    .run()
-                    .pipe(Effect.orDie)
-                }),
-            },
-          )
-          .pipe(
-            Effect.catchDefect((defect) =>
-              defect instanceof SessionProjector.SessionAlreadyProjected
-                ? Effect.fail(new ImportConflictError({ sessionID }))
-                : Effect.die(defect),
-            ),
-          )
-        return yield* sessions.get(sessionID).pipe(Effect.orDie)
+                      })
+                      .where(eq(SessionTable.id, sessionID))
+                      .run()
+                      .pipe(Effect.orDie)
+                  }),
+              },
+            )
+            .pipe(
+              Effect.catchDefect((defect) =>
+                defect instanceof SessionProjector.SessionAlreadyProjected
+                  ? Effect.fail(new ImportConflictError({ sessionID }))
+                  : Effect.die(defect),
+              ),
+            )
+          return yield* sessions.get(sessionID).pipe(Effect.orDie)
+        })
+        return yield* sessions.withAdmission(
+          { sessionID, location: input.location },
+          input.data.info.parentID
+            ? sessions.withAdmission({ sessionID: input.data.info.parentID }, importing)
+            : importing,
+        )
       }),
     })
   }),
@@ -227,7 +240,9 @@ function isSettled(message: SessionMessage.Info) {
 }
 
 function batches<T>(items: T[]) {
-  return Array.from({ length: Math.ceil(items.length / 500) }, (_, index) => items.slice(index * 500, (index + 1) * 500))
+  return Array.from({ length: Math.ceil(items.length / 500) }, (_, index) =>
+    items.slice(index * 500, (index + 1) * 500),
+  )
 }
 
 function redact(kind: string, id: string, value: string) {

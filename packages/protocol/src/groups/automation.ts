@@ -2,7 +2,13 @@ import { Automation } from "@opencode/schema/automation"
 import { Session } from "@opencode/schema/session"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiSchema, OpenApi } from "effect/http-api"
-import { AutomationNotFoundError, ForbiddenError, InvalidRequestError, SessionNotFoundError } from "../errors.js"
+import {
+  AutomationNotFoundError,
+  ConflictError,
+  ForbiddenError,
+  InvalidRequestError,
+  SessionNotFoundError,
+} from "../errors.js"
 
 const EXPERIMENTAL =
   "Experimental: may change without compatibility guarantees. Set automations to false in the directory's config to disable access."
@@ -33,7 +39,7 @@ export const AutomationEndpoints = [
   HttpApiEndpoint.post("automation.create", "/api/experimental/automation", {
     payload: CreatePayload,
     success: Schema.Struct({ data: Automation.Info }),
-    error: [InvalidRequestError, SessionNotFoundError, ForbiddenError],
+    error: [ConflictError, InvalidRequestError, SessionNotFoundError, ForbiddenError],
   }).annotateMerge(
     annotations(
       "create",

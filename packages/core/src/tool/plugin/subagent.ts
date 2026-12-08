@@ -83,6 +83,9 @@ export const Plugin = {
           output: Output,
           execute: SubagentJob.nativeExecutor((input: typeof Input.Type, context) =>
             Effect.gen(function* () {
+              yield* sessions
+                .withAdmission({ sessionID: context.sessionID }, Effect.void)
+                .pipe(Effect.mapError((error) => new ToolFailure({ message: "Session control in progress", error })))
               const parent = yield* sessions
                 .get(context.sessionID)
                 .pipe(
@@ -171,7 +174,7 @@ export const Plugin = {
                 agent: agent.name,
                 description: input.description,
               }
-              yield* subagents.dispatch(context, recovery, (inputID, own, prepare) =>
+              const dispatch = subagents.dispatch(context, recovery, (inputID, own, prepare) =>
                 Effect.gen(function* () {
                   // Acquire existing-child ownership before mutating it; a new child's UUID is private until progress.
                   if (previous) yield* own
@@ -283,6 +286,12 @@ export const Plugin = {
                     )
                 }),
               )
+              yield* sessions
+                .withAdmission(
+                  { sessionID: context.sessionID, destination: location },
+                  sessions.withAdmission({ sessionID: childID, location }, dispatch),
+                )
+                .pipe(Effect.mapError((error) => new ToolFailure({ message: "Failed to admit subagent", error })))
               return backgroundResult(childID)
             }).pipe(
               Effect.map((output) => ({

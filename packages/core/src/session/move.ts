@@ -23,6 +23,8 @@ import { SessionModelTransport } from "./model-transport.js"
 import { SessionProjector } from "./projector.js"
 import { SessionRunner } from "./runner/index.js"
 import { SessionStore } from "./store.js"
+import { MkChadAdmission } from "./mkchad-admission.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 
 export class DestinationNotFoundError extends Schema.TaggedError<DestinationNotFoundError>()(
   "Session.DestinationNotFoundError",
@@ -40,6 +42,7 @@ export class DestinationUnavailableError extends Schema.TaggedError<DestinationU
 ) {}
 
 export interface Interface {
+  /** Validate/discover an exact destination and admit/apply its native move, following same-source children. Reserves source and inbound placement before discovery; overlapping controls fail InProgress without effects. Missing Session/destination and unavailable graph errors retain native behavior. Does not wait for execution completion. */
   readonly move: (input: {
     sessionID: Session.ID
     directory: AbsolutePath
@@ -47,7 +50,11 @@ export interface Interface {
     delivery?: SessionInbox.Delivery
   }) => Effect.Effect<
     void,
-    NotFoundError | DestinationNotFoundError | DestinationNotDirectoryError | DestinationUnavailableError
+    | NotFoundError
+    | DestinationNotFoundError
+    | DestinationNotDirectoryError
+    | DestinationUnavailableError
+    | MkChadControls.InProgress
   >
 }
 
@@ -121,68 +128,79 @@ const layer = Layer.effect(
     const service: Interface = Service.of({
       move: Effect.fn("SessionMove.move")(function* (input) {
         const session = yield* get(input.sessionID)
-        const destination = yield* resolveDestination(session, input)
-        // Probe outside the inbox lock so cancellation remains available during initialization.
-        const unavailable = yield* sourceUnavailable(session)
-        // An idle Session applies the move directly; only an active execution needs the inbox handoff.
-        const active = yield* execution.isActive(input.sessionID)
-        const item = SessionInbox.Item.make({
-          type: "move",
-          payload: destination,
-          delivery: input.delivery ?? "steer",
+        const destinationRef = Location.Ref.make({
+          directory: AbsolutePath.make(
+            FileAccess.resolvePath(session.location.directory, input.directory.trim(), global.home),
+          ),
+          workspaceID: input.workspaceID,
         })
-        const admitted = yield* admission.serialized(
-          input.sessionID,
+        return yield* MkChadAdmission.make(database.db).work(
+          { sessionID: input.sessionID, destination: destinationRef },
           Effect.gen(function* () {
-            const latest = yield* get(input.sessionID)
-            // Recover directly when the source cannot run or the Session is idle; active runners retain
-            // their step-boundary handoff. Recheck activity because one can start while the source is probed.
-            if (
-              (unavailable || !active) &&
-              latest.location.directory === session.location.directory &&
-              latest.location.workspaceID === session.location.workspaceID &&
-              !(yield* execution.isActive(input.sessionID))
-            ) {
-              // Close the warm connection so the first turn in the destination reconnects
-              // with its provider configuration.
-              yield* modelTransport.close(input.sessionID)
-              const cancellations = (yield* SessionInbox.moveIDs(database.db, input.sessionID)).map(
-                (item) => [SessionEvent.InboxCancelled, { sessionID: input.sessionID, inboxID: item.id }] as const,
-              )
-              const moved = [SessionEvent.Moved, { sessionID: input.sessionID, ...destination }] as const
-              const first = cancellations[0]
-              if (!first) yield* bus.publish(...moved).pipe(Effect.asVoid)
-              else yield* bus.publishAll([first, ...cancellations.slice(1), moved])
-              return false
-            }
-            yield* admission
-              .admit({
-                id: SessionMessage.ID.create(),
-                sessionID: input.sessionID,
-                item,
-              })
-              .pipe(Effect.orDie)
-            return true
+            const destination = yield* resolveDestination(session, input)
+            // Probe outside the inbox lock so cancellation remains available during initialization.
+            const unavailable = yield* sourceUnavailable(session)
+            // An idle Session applies the move directly; only an active execution needs the inbox handoff.
+            const active = yield* execution.isActive(input.sessionID)
+            const item = SessionInbox.Item.make({
+              type: "move",
+              payload: destination,
+              delivery: input.delivery ?? "steer",
+            })
+            const admitted = yield* admission.serialized(
+              input.sessionID,
+              Effect.gen(function* () {
+                const latest = yield* get(input.sessionID)
+                // Recover directly when the source cannot run or the Session is idle; active runners retain
+                // their step-boundary handoff. Recheck activity because one can start while the source is probed.
+                if (
+                  (unavailable || !active) &&
+                  latest.location.directory === session.location.directory &&
+                  latest.location.workspaceID === session.location.workspaceID &&
+                  !(yield* execution.isActive(input.sessionID))
+                ) {
+                  // Close the warm connection so the first turn in the destination reconnects
+                  // with its provider configuration.
+                  yield* modelTransport.close(input.sessionID)
+                  const cancellations = (yield* SessionInbox.moveIDs(database.db, input.sessionID)).map(
+                    (item) => [SessionEvent.InboxCancelled, { sessionID: input.sessionID, inboxID: item.id }] as const,
+                  )
+                  const moved = [SessionEvent.Moved, { sessionID: input.sessionID, ...destination }] as const
+                  const first = cancellations[0]
+                  if (!first) yield* bus.publish(...moved).pipe(Effect.asVoid)
+                  else yield* bus.publishAll([first, ...cancellations.slice(1), moved])
+                  return false
+                }
+                yield* admission
+                  .admit({
+                    id: SessionMessage.ID.create(),
+                    sessionID: input.sessionID,
+                    item,
+                  })
+                  .pipe(Effect.orDie)
+                return true
+              }),
+            )
+            if (admitted) yield* execution.wake(input.sessionID)
+            const children = yield* store.list({ directory: session.location.directory, parentID: session.id })
+            yield* Effect.forEach(
+              children.filter((child) => child.location.workspaceID === session.location.workspaceID),
+              (child) =>
+                service
+                  .move({
+                    sessionID: child.id,
+                    directory: destination.location.directory,
+                    workspaceID: input.workspaceID,
+                    delivery: input.delivery,
+                  })
+                  .pipe(
+                    Effect.catch((error) =>
+                      Effect.logWarning("session move did not reach child", { sessionID: child.id, error }),
+                    ),
+                  ),
+              { discard: true },
+            )
           }),
-        )
-        if (admitted) yield* execution.wake(input.sessionID)
-        const children = yield* store.list({ directory: session.location.directory, parentID: session.id })
-        yield* Effect.forEach(
-          children.filter((child) => child.location.workspaceID === session.location.workspaceID),
-          (child) =>
-            service
-              .move({
-                sessionID: child.id,
-                directory: destination.location.directory,
-                workspaceID: input.workspaceID,
-                delivery: input.delivery,
-              })
-              .pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("session move did not reach child", { sessionID: child.id, error }),
-                ),
-              ),
-          { discard: true },
         )
       }),
     })

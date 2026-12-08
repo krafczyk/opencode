@@ -17,6 +17,7 @@ import type { FileDiff } from "@opencode/schema/file-diff"
 import type { Money } from "@opencode/schema/money"
 import type { Form } from "@opencode/schema/form"
 import type { DateTime } from "effect"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 import type { Skill } from "@opencode/schema/skill"
 import type { SessionContextUsage } from "@opencode/schema/session-context-usage"
 import type { InstructionEntry } from "@opencode/schema/instruction-entry"
@@ -416,6 +417,10 @@ export type SessionViewInput = { readonly sessionID: Session.ID; readonly idle: 
 export type SessionViewOutput = void
 export type SessionViewOperation<E = never> = (input: SessionViewInput) => Effect.Effect<SessionViewOutput, E>
 
+export type SessionInspectInput = { readonly sessionID: Session.ID }
+export type SessionInspectOutput = MkChadControls.Inspection
+export type SessionInspectOperation<E = never> = (input: SessionInspectInput) => Effect.Effect<SessionInspectOutput, E>
+
 export interface SessionApi<E = never> {
   readonly list: SessionListOperation<E>
   readonly create: SessionCreateOperation<E>
@@ -457,6 +462,7 @@ export interface SessionApi<E = never> {
   }
   readonly environment: SessionEnvironmentOperation<E>
   readonly view: SessionViewOperation<E>
+  readonly inspect: SessionInspectOperation<E>
 
   /** @deprecated Use `client.experimental.session.stats`. Removed in the next minor. */
   readonly stats: ExperimentalSessionStatsOperation<E>

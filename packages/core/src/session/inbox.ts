@@ -30,6 +30,7 @@ import { SessionSchema } from "./schema.js"
 import { SessionStored } from "./stored.js"
 import { SessionInboxTable, SessionMessageTable } from "./sql.js"
 import { SessionHistory } from "./history.js"
+import { MkChadAdmission } from "./mkchad-admission.js"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -160,11 +161,13 @@ export type Interface = Effect.Success<ReturnType<typeof make>>
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionInbox") {}
 
+/** Build the native durable inbox owner. Admission reserves fresh Session/destination placement and may refuse InProgress before reservation/publication; matching input reconciliation and native LifecycleConflict semantics are unchanged. Promotion/cancellation/delivery changes retain their native serialization. Claims cover admission only, not execution. */
 export const make = Effect.fn("SessionInbox.make")(function* () {
   const database = yield* Database.Service
   const db = database.db
   const bus = yield* Bus.Service
   const serialized = SessionAdmission.serialized
+  const controls = MkChadAdmission.make(db)
 
   const publishMutation = <A, E, R>(input: PendingRef, effect: Effect.Effect<A, E, R>) =>
     serialized(input.sessionID, effect).pipe(
@@ -193,38 +196,44 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     readonly sessionID: SessionSchema.ID
     readonly item: Item & { readonly type: Type }
   }) {
-    if (request.item.type !== "user")
-      yield* SessionSubmission.make(db)
-        .checkMessage(request.id)
-        .pipe(Effect.mapError(() => new LifecycleConflict({ id: request.id })))
-    const existing = yield* reconcile({ ...request, type: request.item.type, delivery: request.item.delivery })
-    if (existing !== undefined) return existing
-    const admitted = yield* bus
-      .publish(SessionEvent.InboxEnqueued, {
-        inboxID: request.id,
-        sessionID: request.sessionID,
-        item: request.item,
-      })
-      .pipe(
-        Effect.map((event) =>
-          Info.make({
-            id: request.id,
+    const item: Item = request.item
+    return yield* controls.work(
+      { sessionID: request.sessionID, ...(item.type === "move" ? { destination: item.payload.location } : {}) },
+      Effect.gen(function* () {
+        if (request.item.type !== "user")
+          yield* SessionSubmission.make(db)
+            .checkMessage(request.id)
+            .pipe(Effect.mapError(() => new LifecycleConflict({ id: request.id })))
+        const existing = yield* reconcile({ ...request, type: request.item.type, delivery: request.item.delivery })
+        if (existing !== undefined) return existing
+        const admitted = yield* bus
+          .publish(SessionEvent.InboxEnqueued, {
+            inboxID: request.id,
             sessionID: request.sessionID,
-            time: { created: DateTime.makeUnsafe(event.created) },
-            ...request.item,
-          }),
-        ),
-        Effect.catchDefect((defect) =>
-          defect instanceof LifecycleConflict
-            ? find(db, request.id).pipe(
-                Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
-              )
-            : Effect.die(defect),
-        ),
-      )
-    if (!matches(admitted, { ...request, type: request.item.type }))
-      return yield* new LifecycleConflict({ id: request.id })
-    return admitted
+            item: request.item,
+          })
+          .pipe(
+            Effect.map((event) =>
+              Info.make({
+                id: request.id,
+                sessionID: request.sessionID,
+                time: { created: DateTime.makeUnsafe(event.created) },
+                ...request.item,
+              }),
+            ),
+            Effect.catchDefect((defect) =>
+              defect instanceof LifecycleConflict
+                ? find(db, request.id).pipe(
+                    Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
+                  )
+                : Effect.die(defect),
+            ),
+          )
+        if (!matches(admitted, { ...request, type: request.item.type }))
+          return yield* new LifecycleConflict({ id: request.id })
+        return admitted
+      }),
+    )
   })
 
   const admitCompaction = Effect.fn("SessionInbox.admitCompaction")(function* (input: {

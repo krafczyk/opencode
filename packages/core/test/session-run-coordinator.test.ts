@@ -2,11 +2,84 @@ import { describe, expect } from "bun:test"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionRunCoordinator } from "@opencode/core/session/run-coordinator"
+import { NativeResources } from "@opencode/core/session/native-resources"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(Layer.empty)
 
 describe("SessionRunCoordinator", () => {
+  it.effect("rechecks ownership after asynchronous registration instead of starting two drains", () =>
+    Effect.gen(function* () {
+      const registering = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const registered = yield* Deferred.make<void>()
+      const started = yield* Deferred.make<void>()
+      const finish = yield* Deferred.make<void>()
+      let runs = 0
+      const coordinator = yield* SessionRunCoordinator.make({
+        drain: () =>
+          Effect.sync(() => {
+            runs++
+          }).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Deferred.await(finish))),
+      })
+      const first = yield* coordinator
+        .run("session", undefined, (transition) =>
+          Deferred.succeed(registering, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(transition),
+            Effect.tap(() => Deferred.succeed(registered, undefined)),
+          ),
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(registering)
+      const second = yield* coordinator.run("session").pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(started)
+      yield* Deferred.succeed(release, undefined)
+      yield* Deferred.await(registered)
+      yield* Effect.yieldNow
+      expect(runs).toBe(1)
+      yield* Deferred.succeed(finish, undefined)
+      yield* Effect.all([Fiber.join(first), Fiber.join(second)])
+      expect(runs).toBe(1)
+    }),
+  )
+
+  it.effect("a native attempt stopped during registration starts no execution or lifecycle effects", () =>
+    Effect.gen(function* () {
+      const registering = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const owner = NativeResources.make("stopped-registration")
+      let starts = 0
+      let runs = 0
+      const coordinator = yield* SessionRunCoordinator.make({
+        started: () =>
+          Effect.sync(() => {
+            starts++
+          }),
+        drain: () =>
+          Effect.sync(() => {
+            runs++
+          }),
+      })
+      const first = yield* coordinator
+        .run("session", undefined, (transition) =>
+          Deferred.succeed(registering, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(transition),
+          ),
+        )
+        .pipe(Effect.provideService(NativeResources.Service, owner), Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(registering)
+      owner.stop()
+      yield* Deferred.succeed(release, undefined)
+      const result = yield* Fiber.await(first)
+      expect(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)).toBe(true)
+      expect(starts).toBe(0)
+      expect(runs).toBe(0)
+      expect(yield* coordinator.active).toEqual(new Set())
+    }),
+  )
+
   it.effect("joins concurrent resumes for one key", () =>
     Effect.gen(function* () {
       const gate = yield* Deferred.make<void>()

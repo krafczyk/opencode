@@ -222,6 +222,25 @@ export function buildLocationServiceMap(
       const evictAll = (keys: readonly Key[]) =>
         Effect.forEach(keys, evict, { discard: true, concurrency: "unbounded" }).pipe(Effect.uninterruptible)
       const map: LocationServiceMap.Interface = {
+        observations: Effect.suspend(() => {
+          const state = inner.rcMap.state
+          if (state._tag !== "Open") return Effect.succeed({ contexts: [], complete: false })
+          const entries = [...MutableHashMap.values(state.map)]
+          return Effect.forEach(entries, (entry) =>
+            Effect.gen(function* () {
+              if (entry.scope.state._tag === "Closed") return undefined
+              const ready = yield* Deferred.poll(entry.deferred)
+              if (Option.isNone(ready)) return undefined
+              const result = yield* ready.value.pipe(Effect.exit)
+              return Exit.isSuccess(result) ? result.value : undefined
+            }),
+          ).pipe(
+            Effect.map((items) => ({
+              contexts: items.filter((item) => item !== undefined),
+              complete: items.every((item) => item !== undefined) && live.size <= entries.length,
+            })),
+          )
+        }),
         get: (ref) => get(at(ref)),
         contextEffect: (ref) => contextEffect(at(ref)),
         contextEffectOption: (ref) =>

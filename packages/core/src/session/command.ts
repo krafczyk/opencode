@@ -7,7 +7,10 @@ import { Effect } from "effect"
 import { Command } from "../command.js"
 import { Instance } from "../instance/service.js"
 import { Plugin } from "../plugin/service.js"
+import { Database } from "../database/database.js"
+import { MkChadAdmission } from "./mkchad-admission.js"
 
+/** Execute the named native command in its Session's instance after reserving fresh placement. Input carries prompt attachments/delivery and optional host continuation. Conflicting controls fail InProgress before activation/interpolation/callback; native command/location errors propagate. The claim ends on callback exit, not provider completion. */
 export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   session: Session.Info
   command: string
@@ -19,6 +22,7 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   submission?: Command.Invocation["submission"]
 }) {
   const instances = yield* Instance.Service
+  const database = yield* Database.Service
   yield* Effect.gen(function* () {
     yield* Plugin.awaitActivation
     const commands = yield* Command.Service
@@ -36,5 +40,7 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
         submission: input.submission,
       },
     })
-  }).pipe(instances.provide(input.session))
+  }).pipe(instances.provide(input.session), (effect) =>
+    MkChadAdmission.make(database.db).work({ sessionID: input.session.id }, effect),
+  )
 })

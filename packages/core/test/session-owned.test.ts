@@ -25,6 +25,7 @@ import { InboxConflictError, NotFoundError, PromptConflictError } from "../src/s
 import { SessionEvent } from "../src/session/event.js"
 import { SessionExecution } from "../src/session/execution.js"
 import { SessionInbox } from "../src/session/inbox.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 import { SessionMessage } from "../src/session/message.js"
 import { SessionPrompt } from "../src/session/prompt.js"
 import { SessionProjector } from "../src/session/projector.js"
@@ -890,7 +891,7 @@ describe("SessionInbox command contracts", () => {
         })
         .pipe(
           Effect.satisfiesSuccessType<SessionInbox.User>(),
-          Effect.satisfiesErrorType<SessionInbox.LifecycleConflict>(),
+          Effect.satisfiesErrorType<SessionInbox.LifecycleConflict | MkChadControls.InProgress>(),
         )
       const synthetic = yield* admission
         .admit({

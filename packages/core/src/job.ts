@@ -111,6 +111,7 @@ export type Info = {
 
 type Active = {
   info: Info
+  readonly observation: { readonly sessions: Set<SessionSchema.ID>; notificationID?: SessionMessage.ID }
   done: Deferred.Deferred<Info>
   backgrounded: Deferred.Deferred<Info>
   scope: Scope.Closeable
@@ -129,6 +130,7 @@ type Active = {
 
 type State = {
   jobs: SynchronizedRef.SynchronizedRef<Map<string, Active>>
+  resources: Set<Active>
   generations: Ref.Ref<number>
   scope: Scope.Scope
   executions: Map<string, Tracked>
@@ -202,6 +204,11 @@ export type BackgroundAllInput = {
 
 /** Native Job owner and observational history API. Opt-in retention is host-local and independent of durable notification acknowledgement. */
 export interface Interface {
+  /** Count exact unclosed native Job generations associated with this Session, including foreground/descendant ownership and failed closure. Optional background notification IDs from a caller's durable snapshot add unrecovered running rows without double-counting live generations. Returns counts only, never output/metadata; absent on hand-built owners means unknown. */
+  readonly activeCount?: (
+    sessionID: SessionSchema.ID,
+    background?: readonly SessionMessage.ID[],
+  ) => Effect.Effect<number>
   readonly get: (id: string) => Effect.Effect<Info | undefined>
   /** Starts native work or joins a running ID. Returns visible Info without waiting for completion; the registry owns run resources independently of the caller's Scope. */
   readonly start: (input: StartInput) => Effect.Effect<Info>
@@ -264,6 +271,7 @@ function recoveryTitle(job: Active, recovery: Recovery): string | null {
 }
 
 function matchesSession(job: Active, sessionID: SessionSchema.ID) {
+  if (job.observation.sessions.has(sessionID)) return true
   if (job.info.metadata?.sessionID === sessionID) return true
   if (job.blockingSessions.has(sessionID)) return true
   if (!job.recovery) return false
@@ -309,6 +317,7 @@ export const make = Effect.gen(function* () {
   const db = (yield* Database.Service).db
   const state: State = {
     jobs: yield* SynchronizedRef.make(new Map()),
+    resources: new Set(),
     generations: yield* Ref.make(0),
     scope: yield* Scope.Scope,
     executions: new Map(),
@@ -496,6 +505,7 @@ export const make = Effect.gen(function* () {
                 // Scope.close marks Closed before finalizers finish. Every observer
                 // must join this shared operation, never infer closure from that tag.
                 const result = yield* Scope.close(scope, exit).pipe(Effect.exit)
+                if (Exit.isSuccess(result)) state.resources.delete(job)
                 if (Exit.isSuccess(result) && receipt && tracking) tracking.settled = true
                 yield* Deferred.done(closed, result)
                 // Detach completed work from registry teardown without replacing its gate.
@@ -507,6 +517,7 @@ export const make = Effect.gen(function* () {
             yield* Scope.addFinalizer(scope, Deferred.interrupt(done))
             const job: Active = {
               info,
+              observation: { sessions: new Set(), notificationID },
               done,
               backgrounded,
               scope,
@@ -525,6 +536,7 @@ export const make = Effect.gen(function* () {
             // Background work becomes durable before its run is forked, so no drain can observe
             // an unmarked period.
             if (job.isBackgrounded) yield* persistBackground(job)
+            state.resources.add(job)
             if (tracking) state.executions.set(tracking.execution.generation, tracking)
             return [{ info: snapshot(job), job }, new Map(jobs).set(input.id, job)]
           }),
@@ -621,6 +633,7 @@ export const make = Effect.gen(function* () {
     const result = yield* SynchronizedRef.modify(state.jobs, (jobs): readonly [BlockStart, Map<string, Active>] => {
       const job = jobs.get(input.id)
       if (!job) return [{ type: "missing" }, jobs]
+      if (tracksSession) job.observation.sessions.add(input.sessionID)
       if (job.info.status !== "running") return [{ type: "finished", info: snapshot(job), generation: job.scope }, jobs]
       if (job.isBackgrounded) return [{ type: "backgrounded", info: snapshot(job) }, jobs]
       return [
@@ -659,6 +672,7 @@ export const make = Effect.gen(function* () {
       },
     }
     yield* persistBackground(next)
+    job.observation.notificationID = next.info.notificationID
     if (job.tracking) job.tracking.info = structuredClone(next.info)
     return next
   })
@@ -939,6 +953,14 @@ export const make = Effect.gen(function* () {
   )
 
   return Service.of({
+    activeCount: (sessionID, background = []) =>
+      Effect.sync(() => {
+        const resources = [...state.resources].filter((job) => matchesSession(job, sessionID))
+        return (
+          resources.length +
+          background.filter((id) => !resources.some((job) => job.observation.notificationID === id)).length
+        )
+      }),
     get,
     start,
     startTracked,

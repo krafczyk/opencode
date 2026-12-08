@@ -506,6 +506,8 @@ export const makeFactory = Effect.fn("PluginHost.makeFactory")(function* (plugin
           Effect.catchTags({
             "Permission.BlockedError": (error) => Effect.fail(new Tool.Error({ message: error.message, error })),
             "Permission.CorrectedError": (error) => Effect.fail(new Tool.Error({ message: error.feedback, error })),
+            "MkChadControls.InProgress": (error) =>
+              Effect.fail(new Tool.Error({ message: `${error.scope} control in progress`, error })),
             "Session.NotFoundError": (error) =>
               Effect.fail(new Tool.Error({ message: `Session not found: ${error.sessionID}`, error })),
           }),

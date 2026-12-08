@@ -34,6 +34,7 @@ import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { SessionSynthetic } from "./synthetic.js"
 import { SessionSubmission } from "./submission.js"
+import { MkChadAdmission } from "./mkchad-admission.js"
 
 type PromptRequest = SessionPrompt.Input & {
   id?: SessionMessage.ID
@@ -43,6 +44,10 @@ type PromptRequest = SessionPrompt.Input & {
 /**
  * Build once in the host Scope: `const sessions = yield* Session.make()`.
  * Use `sessions.forSession(id)` for handles that share host services and reload current state.
+ * Prompt/synthetic/skill/compaction and Shell-start admission refuse InProgress
+ * under an overlapping process-local control. Claims span preparation through
+ * registration, never model/process completion waits. Missing identity and native
+ * conflicts keep their original errors; failures/interruption release admission.
  */
 export const make = Effect.fn("Session.make")(function* () {
   const bus = yield* Bus.Service
@@ -53,6 +58,7 @@ export const make = Effect.fn("Session.make")(function* () {
   const execution = yield* SessionExecution.Service
   const admission = yield* SessionInbox.Service
   const submissions = SessionSubmission.make(database.db)
+  const controls = MkChadAdmission.make(database.db)
   const fs = yield* FSUtil.Service
   const scope = yield* Scope.Scope
 
@@ -264,28 +270,40 @@ export const make = Effect.fn("Session.make")(function* () {
     yield* requireOpen(session)
     // The server owns completion recording even if the submitting client disconnects.
     const running = yield* Effect.gen(function* () {
-      const started = yield* SessionShell.start({ session, command: input.command }).pipe(
-        Effect.provideService(Instance.Service, instances),
-        Effect.tapError((error) =>
-          synthetic(sessionID, {
-            text: `User shell command failed to start:\n${input.command}\n\n${error.message}`,
-            description: input.command,
-            metadata: { source: "shell", state: "error" },
-            resume: false,
-          }).pipe(
-            Effect.catchTag("Session.NotFoundError", () => Effect.void),
-            Effect.orDie,
-          ),
-        ),
-        Effect.mapError((error) => new ShellStartError({ sessionID, message: error.message })),
-      )
-      yield* bus.publish(
-        SessionEvent.Shell.Started,
-        {
-          sessionID,
-          shell: started.info,
-        },
-        { id: input.id ? Event.ID.make(input.id.replace(/^msg_/, "evt_")) : undefined },
+      const started = yield* controls.work(
+        { sessionID },
+        Effect.gen(function* () {
+          const started = yield* SessionShell.start({ session, command: input.command }).pipe(
+            Effect.provideService(Instance.Service, instances),
+            Effect.tapError((error) =>
+              error._tag === "MkChadControls.InProgress"
+                ? Effect.void
+                : synthetic(sessionID, {
+                    text: `User shell command failed to start:\n${input.command}\n\n${error.message}`,
+                    description: input.command,
+                    metadata: { source: "shell", state: "error" },
+                    resume: false,
+                  }).pipe(
+                    Effect.catchTag("Session.NotFoundError", () => Effect.void),
+                    Effect.orDie,
+                  ),
+            ),
+            Effect.mapError((error) =>
+              error._tag === "MkChadControls.InProgress"
+                ? error
+                : new ShellStartError({ sessionID, message: error.message }),
+            ),
+          )
+          yield* bus.publish(
+            SessionEvent.Shell.Started,
+            {
+              sessionID,
+              shell: started.info,
+            },
+            { id: input.id ? Event.ID.make(input.id.replace(/^msg_/, "evt_")) : undefined },
+          )
+          return started
+        }),
       )
       const terminal = yield* started.result
       const preview = yield* started.output
@@ -353,8 +371,7 @@ export const make = Effect.fn("Session.make")(function* () {
     yield* execution.awaitIdle(sessionID)
   })
   const resume = Effect.fn("Session.resume")(function* (sessionID: SessionSchema.ID) {
-    const session = yield* get(sessionID)
-    yield* requireOpen(session)
+    yield* controls.work({ sessionID }, get(sessionID).pipe(Effect.flatMap(requireOpen)))
     yield* execution.resume(sessionID)
   })
   const admitSynthetic = SessionSynthetic.make(store, admission, execution.wake)
@@ -410,11 +427,19 @@ export const make = Effect.fn("Session.make")(function* () {
     switchAgent,
     switchModel,
     inbox,
-    prompt,
-    synthetic,
+    prompt: (
+      sessionID: SessionSchema.ID,
+      input: PromptRequest,
+      onAccepted?: Effect.Effect<void>,
+      host?: SessionSubmission.Admission,
+    ) => controls.work({ sessionID }, prompt(sessionID, input, onAccepted, host)),
+    synthetic: (sessionID: SessionSchema.ID, input: Parameters<typeof synthetic>[1]) =>
+      controls.work({ sessionID }, synthetic(sessionID, input)),
     shell,
-    skill,
-    compact,
+    skill: (sessionID: SessionSchema.ID, input: Parameters<typeof skill>[1]) =>
+      controls.work({ sessionID }, skill(sessionID, input)),
+    compact: (sessionID: SessionSchema.ID, input: Parameters<typeof compact>[1]) =>
+      controls.work({ sessionID }, compact(sessionID, input)),
     wait,
     resume,
     interrupt,

@@ -10,6 +10,7 @@ import { SessionMessage } from "../message.js"
 import type { SessionSchema } from "../schema.js"
 import type { SessionStore } from "../store.js"
 import { SubagentCompletion } from "../subagent-completion.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 
 export type Outcome =
   | { readonly type: "succeeded" }
@@ -35,7 +36,7 @@ export type Inbox = {
     readonly id: SessionMessage.ID
     readonly sessionID: SessionSchema.ID
     readonly item: SessionInbox.Item
-  }) => Effect.Effect<unknown, SessionInbox.LifecycleConflict>
+  }) => Effect.Effect<unknown, SessionInbox.LifecycleConflict | MkChadControls.InProgress>
 }
 
 type PostCommit =
@@ -118,6 +119,9 @@ export const make = (deps: Deps) => {
       report,
     ).pipe(
       Effect.as(true),
+      // Keep the durable report for recovery rather than holding the child's
+      // settlement behind a control that may be draining that child.
+      Effect.catchTag("MkChadControls.InProgress", () => Effect.succeed(false)),
       // Retain the outbox row: the conflict proves the notification ID is already
       // owned elsewhere, so deleting it would lose the report without admitting anything.
       Effect.catchTag("SessionInbox.LifecycleConflict", (conflict) =>

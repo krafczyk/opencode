@@ -19,6 +19,11 @@ export interface Interface {
   readonly cachedContexts: (
     ref: Location.Ref,
   ) => Effect.Effect<readonly Context.Context<Instance.Services>[], never, Scope.Scope>
+  /** Nonblocking read of already-ready default/private native graphs. Complete is false for pending, failed, closing or detached retained instances. Does not boot/borrow a graph; the result is an observation, not a lease. Absent on hand-built maps means unknown activity. */
+  readonly observations?: Effect.Effect<{
+    readonly contexts: readonly Context.Context<Instance.Services>[]
+    readonly complete: boolean
+  }>
   /** Shuts down every instance cached at the Location, its private instances included. */
   readonly invalidate: (ref: Location.Ref) => Effect.Effect<void>
   /** Rebuilds every cached instance, letting all builds settle even if one fails. */
