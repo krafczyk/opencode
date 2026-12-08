@@ -91,6 +91,8 @@ import type {
   SessionEnvironmentOutput,
   SessionViewInput,
   SessionViewOutput,
+  SessionInspectInput,
+  SessionInspectOutput,
   ExperimentalSessionStatsInput,
   ExperimentalSessionStatsOutput,
   ExperimentalSessionImportInput,
@@ -826,6 +828,14 @@ const EndpointSessionView = (raw: RawClient["server.session"]) => (input: Sessio
     ),
   )
 
+const EndpointSessionInspect = (raw: RawClient["server.session"]) => (input: SessionInspectInput) =>
+  preserveEffect<SessionInspectOutput>()(
+    raw["session.inspect"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   list: EndpointSessionList(raw),
   create: EndpointSessionCreate(raw),
@@ -867,6 +877,7 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   },
   environment: EndpointSessionEnvironment(raw),
   view: EndpointSessionView(raw),
+  inspect: EndpointSessionInspect(raw),
 })
 
 const EndpointExperimentalSessionStats =

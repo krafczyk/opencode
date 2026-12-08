@@ -42,6 +42,9 @@ import { PluginHooks } from "./plugin/hooks.js"
 import { SessionEnvironment } from "./session/environment.js"
 import { NativeResources } from "./session/native-resources.js"
 import { SessionSchema } from "./session/schema.js"
+import { Database } from "./database/database.js"
+import { MkChadAdmission } from "./session/mkchad-admission.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 import { ShellCapture } from "./shell/capture.js"
 import { ShellResult } from "./shell/result.js"
 import { ShellSelect } from "./shell/select.js"
@@ -114,6 +117,7 @@ type CommandProcess = {
   readonly remove: () => Effect.Effect<void, { readonly message: string }>
 }
 type Run = {
+  readonly activity: RunActivity
   readonly resourceOwner?: NativeResources.Owner
   info: Info
   process: CommandProcess
@@ -127,6 +131,7 @@ type Run = {
   stopping?: Fiber.Fiber<void>
   wait?: Fiber.Fiber<void>
 }
+type RunActivity = { readonly sessionID?: unknown; closed: boolean; pending: number; failed: boolean }
 type RunCreateInput = {
   readonly info: Info
   readonly args: readonly string[]
@@ -157,11 +162,15 @@ type RunCreateInput = {
  * or interruption retains failed proof even when no command ID was returned.
  */
 export interface Interface {
-  /** Starts caller input after hooks and the optional before callback; callers own permissions. Local Session environment selection uses the executing caller's exact NativeResources generation for temporary scratch keys; independent executions see the unscoped baseline without mutating snapshots/leases. Returns running Info or the native spawn/callback failure, retaining inherited exact-command closure before returning independent work. Remote selection is unchanged. Does not clean scratch. */
+  /** Observe this Session's (or, when omitted, this native Location's) exact command process/output and auxiliary-fiber closure, independently of visible status/removal. Failed or ambiguous closure returns known:false; no work, cancellation or output is requested. Absent on hand-built owners means unknown, not idle. */
+  readonly observeActivity?: (
+    sessionID?: SessionSchema.ID,
+  ) => Effect.Effect<{ readonly active: boolean; readonly known: boolean }>
+  /** Starts caller input after hooks and the optional before callback; callers own permissions. Conflicting Session/exact-Location controls refuse InProgress before preparation or callbacks. Local Session environment selection uses the executing caller's exact NativeResources generation for temporary scratch keys; independent executions see the unscoped baseline without mutating snapshots/leases. Returns running Info or the native spawn/callback failure, retaining inherited exact-command closure before returning independent work. Remote selection is unchanged. Does not clean scratch. */
   readonly create: <E = never, R = never>(
     input: CreateInput,
     before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
-  ) => Effect.Effect<Shell.Info, E | AppProcess.AppProcessError, R>
+  ) => Effect.Effect<Shell.Info, E | AppProcess.AppProcessError | MkChadControls.InProgress, R>
   // Currently running commands only; exited shells are retained for get/output but excluded here.
   readonly list: () => Effect.Effect<Shell.Info[]>
   readonly get: (id: Shell.ID) => Effect.Effect<Shell.Info, NotFoundError>
@@ -258,6 +267,7 @@ const cleanupNode = makeGlobalNode({
 })
 
 interface Runs<E, Extra = {}> {
+  readonly observeActivity?: (sessionID?: SessionSchema.ID) => { readonly active: boolean; readonly known: boolean }
   readonly get: (id: Shell.ID) => Run | undefined
   readonly list: () => Run[]
   readonly create: (input: RunCreateInput & Extra) => Effect.Effect<Info, E>
@@ -295,11 +305,46 @@ const makeRunPool = <E, Extra = {}>(options: {
   readonly start: (input: RunCreateInput & Extra & { readonly metadata: Stored }) => Effect.Effect<CommandProcess, E>
 }) => {
   const runs = new Map<Shell.ID, Run>()
+  const resources = new Set<RunActivity>()
+  const releaseActivity = (activity: RunActivity) => {
+    if (activity.closed && activity.pending === 0 && !activity.failed) resources.delete(activity)
+  }
+  const observeProcess = (run: Run) =>
+    options
+      .fork(
+        run.process.closed.pipe(
+          Effect.exit,
+          Effect.flatMap((exit) =>
+            Effect.sync(() => {
+              run.activity.closed = Exit.isSuccess(exit)
+              if (Exit.isFailure(exit)) run.activity.failed = true
+              releaseActivity(run.activity)
+            }),
+          ),
+        ),
+      )
+      .pipe(Effect.asVoid)
   // Replacing timeouts and forgetting runs intentionally interrupts auxiliary fibers.
   // The separate process gate still requires actual successful closure.
   const fork = (run: Run, effect: Effect.Effect<void>) =>
-    options
-      .fork(effect)
+    Effect.sync(() => {
+      run.activity.pending++
+    })
+      .pipe(
+        Effect.andThen(
+          options.fork(
+            effect.pipe(
+              Effect.onExit((exit) =>
+                Effect.sync(() => {
+                  run.activity.pending--
+                  if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) run.activity.failed = true
+                  releaseActivity(run.activity)
+                }),
+              ),
+            ),
+          ),
+        ),
+      )
       .pipe(
         Effect.tap((fiber) =>
           Effect.sync(() =>
@@ -493,6 +538,12 @@ const makeRunPool = <E, Extra = {}>(options: {
 
   const create: Runs<E, Extra>["create"] = Effect.fnUntraced(function* (input) {
     const resourceOwner = Option.getOrUndefined(yield* Effect.serviceOption(NativeResources.Service))
+    const activity: RunActivity = {
+      sessionID: input.toolCall?.sessionID ?? input.info.metadata?.sessionID,
+      closed: false,
+      pending: 0,
+      failed: false,
+    }
     const pending = {
       info: input.info,
       toolCall: input.toolCall,
@@ -502,21 +553,24 @@ const makeRunPool = <E, Extra = {}>(options: {
     }
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        resources.add(activity)
         // A lost create reply can leave a live daemon command without a local Run.
         const closed = resourceOwner && options.persistent ? Deferred.makeUnsafe<void>() : undefined
         if (closed) resourceOwner?.retain(Deferred.await(closed))
         const created = yield* restore(
-          options.start({
-            ...input,
-            metadata: persisted(pending),
-          }).pipe(
-            // Only this pre-dispatch failure permits normal spawned fallback.
-            Effect.tapError((error) =>
-              closed && error instanceof PersistentPty.UnavailableError
-                ? Deferred.succeed(closed, undefined)
-                : Effect.void,
+          options
+            .start({
+              ...input,
+              metadata: persisted(pending),
+            })
+            .pipe(
+              // Only this pre-dispatch failure permits normal spawned fallback.
+              Effect.tapError((error) =>
+                closed && error instanceof PersistentPty.UnavailableError
+                  ? Deferred.succeed(closed, undefined)
+                  : Effect.void,
+              ),
             ),
-          ),
         ).pipe(
           Effect.onExit((exit) =>
             !closed
@@ -525,9 +579,20 @@ const makeRunPool = <E, Extra = {}>(options: {
                 ? Deferred.completeWith(closed, exit.value.closed)
                 : Deferred.die(closed, Cause.squash(exit.cause)),
           ),
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (Exit.isSuccess(exit)) return
+              if (Cause.squash(exit.cause) instanceof PersistentPty.UnavailableError) {
+                resources.delete(activity)
+                return
+              }
+              activity.failed = true
+            }),
+          ),
         )
         const run: Run = {
           ...pending,
+          activity,
           resourceOwner,
           info: produce(input.info, (draft) => {
             if (created.pid !== undefined) draft.pid = created.pid
@@ -538,6 +603,7 @@ const makeRunPool = <E, Extra = {}>(options: {
         if (!closed) resourceOwner?.retain(created.closed)
         runs.set(run.info.id, run)
         yield* attach(run, input.timeout > 0 ? input.timeout : undefined)
+        yield* observeProcess(run)
         yield* options.bus.publish(Shell.Event.Created, { info: run.info }, publishOptions)
         return run.info
       }),
@@ -563,6 +629,12 @@ const makeRunPool = <E, Extra = {}>(options: {
       const running = pipe.lifecycle.status === "running"
       const exited = pipe.lifecycle.status === "exited" ? pipe.lifecycle : undefined
       const run: Run = {
+        activity: {
+          sessionID: stored.toolCall?.sessionID ?? stored.metadata?.sessionID,
+          closed: false,
+          pending: 0,
+          failed: false,
+        },
         info: {
           id: stored.id,
           status: running ? "running" : (stored.stopReason ?? (exited ? "exited" : "killed")),
@@ -587,12 +659,18 @@ const makeRunPool = <E, Extra = {}>(options: {
         done: Deferred.makeUnsafe<Info, NotFoundError>(),
       }
       runs.set(stored.id, run)
+      resources.add(run.activity)
       if (running) {
         const deadline = stored.timeoutDeadline
         yield* attach(run, deadline === undefined ? undefined : Math.max(0, deadline - Date.now()))
+        yield* observeProcess(run)
         continue
       }
       yield* Deferred.succeed(run.done, run.info)
+      // A recovered terminal tag alone is not closure. Join the native daemon's
+      // exact wait without publishing another outcome or running a command.
+      yield* options.fork(run.process.wait().pipe(Effect.exit, Effect.asVoid))
+      yield* observeProcess(run)
       finished.push(run)
     }
     exitOrder.push(
@@ -612,6 +690,10 @@ const makeRunPool = <E, Extra = {}>(options: {
 
   return {
     runs: {
+      observeActivity: (sessionID) => {
+        const observed = [...resources].filter((item) => sessionID === undefined || item.sessionID === sessionID)
+        return { active: observed.some((item) => !item.failed), known: observed.every((item) => !item.failed) }
+      },
       get: (id) => runs.get(id),
       list: () => Array.from(runs.values()),
       create,
@@ -750,6 +832,7 @@ const layer = () =>
     Effect.gen(function* () {
       const bus = yield* Bus.Service
       const location = yield* Location.Service
+      const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
       const global = yield* Global.Service
       const fs = yield* FSUtil.Service
       const shell = yield* ShellSelect.Service
@@ -1033,7 +1116,26 @@ const layer = () =>
       })
 
       return Service.of({
-        create,
+        observeActivity: (sessionID) =>
+          Effect.sync(() => {
+            const spawnedActivity = spawned.runs.observeActivity(sessionID)
+            const daemonActivity = daemonRuns?.observeActivity?.(sessionID)
+            return {
+              active: spawnedActivity.active || daemonActivity?.active === true,
+              known: spawnedActivity.known && (!daemonRuns || daemonActivity?.known === true),
+            }
+          }),
+        create: (input, before) => {
+          const sessionID =
+            input.toolCall?.sessionID ??
+            (typeof input.metadata?.sessionID === "string" ? input.metadata.sessionID : undefined)
+          return database
+            ? MkChadAdmission.make(database.db).work(
+                { location, ...(sessionID ? { sessionID: SessionSchema.ID.make(sessionID) } : {}) },
+                create(input, before),
+              )
+            : create(input, before)
+        },
         list: Effect.fn("Shell.list")(() =>
           Effect.sync(() =>
             [...spawned.runs.list(), ...(daemonRuns?.list() ?? [])]

@@ -29,6 +29,7 @@ import { Location } from "@opencode/schema/location"
 import { Mcp } from "@opencode/schema/mcp"
 import { Model } from "@opencode/schema/model"
 import { MkchadEditor } from "@opencode/schema/mkchad-editor"
+import { MkChadControls } from "@opencode/schema/mkchad-controls"
 import { Money } from "@opencode/schema/money"
 import { Permission } from "@opencode/schema/permission"
 import { PermissionSaved } from "@opencode/schema/permission-saved"
@@ -92,6 +93,7 @@ const effectTypeReferences = [
   ...namespaceTypes("Mcp", "@opencode/schema/mcp", Mcp),
   ...namespaceTypes("Model", "@opencode/schema/model", Model),
   ...namespaceTypes("MkchadEditor", "@opencode/schema/mkchad-editor", MkchadEditor),
+  ...namespaceTypes("MkChadControls", "@opencode/schema/mkchad-controls", MkChadControls),
   ...namespaceTypes("Money", "@opencode/schema/money", Money),
   ...namespaceTypes("Permission", "@opencode/schema/permission", Permission),
   ...namespaceTypes("PermissionSaved", "@opencode/schema/permission-saved", PermissionSaved),

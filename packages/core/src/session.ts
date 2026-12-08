@@ -74,6 +74,8 @@ import { SessionCwd } from "./session/cwd.js"
 import { SessionEnvironment } from "./session/environment.js"
 import { InstructionEntry } from "./session/instruction-entry.js"
 import { SessionAdmission } from "./session/admission.js"
+import { MkChadAdmission } from "./session/mkchad-admission.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 import { SessionSubmission } from "./session/submission.js"
 import type { DeliverySnapshot } from "@opencode/plugin/effect/mkchad"
 
@@ -143,6 +145,13 @@ export { DestinationNotFoundError, DestinationNotDirectoryError, DestinationUnav
 export { TurnRangeError }
 
 export interface Interface {
+  /** Host-only short admission reservation; conflict refuses InProgress before supplied effects. Native owners must release it before execution/resource completion waits. No HTTP ownership token or authorization policy is introduced. */
+  readonly withAdmission: <A, E, R>(
+    target: MkChadAdmission.Target,
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | MkChadControls.InProgress, R>
+  /** Wait interruptibly for currently conflicting controls, granting no claim. Retry ordinary admission after every wake; release completion resource gates before waiting. */
+  readonly whenAdmissionOpen: (target: MkChadAdmission.Target) => Effect.Effect<void>
   /** Admit authenticated user input with host-owned origin. Optional strict request identity reuses the first exact result and refuses conflicting/lost retries. Children remain internal; may wake native execution. */
   readonly userPrompt: Interface["prompt"]
   /** Execute an authenticated command once per optional strict request. Its one-use prompt continuation is bound to this Session epoch and callback lifetime; children never gain direct origin. */
@@ -157,11 +166,15 @@ export interface Interface {
     },
     InvalidListCursorError
   >
-  /** Create or adopt an exact Session ID. A child inherits parent metadata/permissions and placement unless a trusted native leaf supplies childLocation; callers own directory validation/approval. Returns authoritative Session state, fails for a missing parent, and publishes creation without admitting work. */
-  readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError>
+  /** Create or adopt an exact Session ID. A child inherits parent metadata/permissions and placement unless a trusted native leaf supplies childLocation; callers own directory validation/approval. Returns authoritative state; a missing parent fails NotFoundError and conflicting controls fail InProgress before discovery/publication. Adoption starts no work. */
+  readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError | MkChadControls.InProgress>
+  /** Copy settled native history at the selected boundary into a new Session at the parent's placement. A conflicting control refuses InProgress before effects; missing parent/message and empty-history errors retain their native behavior. */
   readonly fork: (
     input: ForkInput,
-  ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError>
+  ) => Effect.Effect<
+    SessionSchema.Info,
+    NotFoundError | MessageNotFoundError | ForkEmptyError | MkChadControls.InProgress
+  >
   readonly get: (sessionID: SessionSchema.ID) => Effect.Effect<SessionSchema.Info, NotFoundError>
   /** Read or replace an existing Session's complete process-local shell snapshot; unknown Sessions fail NotFoundError. Omission reads the observational snapshot, including active/retained scratch, without mutation; an absent snapshot means ambient inheritance. Local Shell execution separately selects temporary keys by its inherited exact resource generation. Snapshot replacement grants no lease/cleanup authority, and eventual restoration preserves unrelated/newer explicit values. No execution, persistence or process.env mutation occurs. */
   readonly environment: (input: {
@@ -250,6 +263,7 @@ export interface Interface {
     cwd: Environment.Place | undefined
   }) => Effect.Effect<void, NotFoundError>
   readonly move: SessionMove.Interface["move"]
+  /** Prepare/admit native input, optionally waking execution. Fresh Session/exact-Location controls refuse InProgress before preparation; earlier claimed work drains before control entry. Native identity/reconciliation/attachment errors and onAccepted durability semantics are unchanged. Claims never span provider completion. */
   readonly prompt: (
     input: Parameters<Session.Handle["prompt"]>[0] & {
       sessionID: SessionSchema.ID
@@ -278,6 +292,7 @@ export interface Interface {
     | Command.ExecutionError
     | FileSystem.DirectoryNotFoundError
     | SessionSubmission.Conflict
+    | MkChadControls.InProgress
   >
   readonly shell: (
     input: Parameters<Session.Handle["shell"]>[0] & { sessionID: SessionSchema.ID },
@@ -287,13 +302,16 @@ export interface Interface {
   ) => ReturnType<Session.Handle["skill"]>
   readonly compact: (
     input: CompactInput,
-  ) => Effect.Effect<SessionInbox.Compaction, NotFoundError | ClosedError | CompactionConflictError>
+  ) => Effect.Effect<
+    SessionInbox.Compaction,
+    NotFoundError | ClosedError | CompactionConflictError | MkChadControls.InProgress
+  >
   readonly wait: (id: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
-  readonly background: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
+  readonly background: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError | MkChadControls.InProgress>
   readonly resume: (
     sessionID: SessionSchema.ID,
-  ) => Effect.Effect<void, NotFoundError | ClosedError | SessionRunner.RunError>
+  ) => Effect.Effect<void, NotFoundError | ClosedError | SessionRunner.RunError | MkChadControls.InProgress>
   readonly interrupt: (sessionID: SessionSchema.ID, options?: { readonly resume?: boolean }) => Effect.Effect<boolean>
   readonly synthetic: (
     input: Parameters<Session.Handle["synthetic"]>[0] & { sessionID: SessionSchema.ID },
@@ -335,6 +353,7 @@ const layer = Layer.effect(
     const locations = yield* LocationServiceMap.Service
     const sessions = yield* Session.make()
     const submissions = SessionSubmission.make(db)
+    const controls = MkChadAdmission.make(db)
     const prompt = (
       input: Parameters<Interface["prompt"]>[0],
       entry: "server" | "internal",
@@ -404,6 +423,7 @@ const layer = Layer.effect(
               : undefined
           return yield* SessionCommand.execute({ ...payload, session, submission }).pipe(
             Effect.provideService(Instance.Service, instances),
+            Effect.provideService(Database.Service, database),
             Effect.ensuring(
               Effect.sync(() => {
                 active = false
@@ -418,6 +438,8 @@ const layer = Layer.effect(
       Object.hasOwn(SessionEvent.Durable.cases, item.type)
 
     const result = Service.of({
+      withAdmission: controls.work,
+      whenAdmissionOpen: controls.whenOpen,
       userPrompt: (input, onAccepted) => prompt(input, "server", onAccepted),
       userCommand: (input) => command(input, "server"),
       delivery: (sessionID) =>
@@ -432,131 +454,144 @@ const layer = Layer.effect(
         const sessionID = input.id ?? SessionSchema.ID.create()
         const recorded = yield* store.get(sessionID)
         if (recorded) return recorded
-        const parent = input.parentID ? yield* store.get(input.parentID) : undefined
-        if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
-        const location = input.childLocation
-          ? LocationServiceMap.canonical(input.childLocation)
-          : (parent?.location ?? (input.location && LocationServiceMap.canonical(input.location)))
-        if (location === undefined)
-          return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
-        const project = yield* projects.resolve(location.directory)
-        let notification = Effect.void
-        const created = yield* SessionAdmission.serialized(
-          sessionID,
+        return yield* controls.work(
+          input.parentID !== undefined ? { sessionID: input.parentID } : { sessionID, location: input.location },
           Effect.gen(function* () {
-            const current = yield* store.get(sessionID)
-            if (current) return current
-            const projected = yield* bus
-              .publish(
-                SessionEvent.Created,
-                {
-                  sessionID,
-                  slug: Slug.create(),
-                  version: app.version,
-                  projectID: project.id,
-                  parentID: input.parentID,
-                  location,
-                  subpath: RelativePath.make(
-                    path.relative(project.directory, location.directory).replaceAll("\\", "/"),
-                  ),
-                  title: input.title,
-                  agent: input.agent,
-                  // Children inherit metadata and permissions the way they inherit
-                  // location, so host policies that read them treat the family uniformly.
-                  metadata: input.metadata ?? parent?.metadata,
-                  permissions: input.permissions ?? parent?.permissions,
-                  model: input.model,
-                },
-                {
-                  location,
-                  deferNotification: (effect) => {
-                    notification = effect
-                  },
-                },
-              )
-              .pipe(
-                Effect.as({ type: "created" } as const),
-                Effect.catchDefect((defect) => {
-                  if (!(defect instanceof SessionProjector.SessionAlreadyProjected)) {
-                    return Effect.die(defect)
-                  }
-                  // Concurrent creation lost the projection race. The existing Session identity wins.
-                  return store
-                    .get(sessionID)
-                    .pipe(
-                      Effect.flatMap((session) =>
-                        session ? Effect.succeed({ type: "existing", session } as const) : Effect.die(defect),
-                      ),
+            const parent = input.parentID ? yield* store.get(input.parentID) : undefined
+            if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
+            const location = input.childLocation
+              ? LocationServiceMap.canonical(input.childLocation)
+              : (parent?.location ?? (input.location && LocationServiceMap.canonical(input.location)))
+            if (location === undefined)
+              return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
+            const create = Effect.gen(function* () {
+              const project = yield* projects.resolve(location.directory)
+              let notification = Effect.void
+              const created = yield* SessionAdmission.serialized(
+                sessionID,
+                Effect.gen(function* () {
+                  const current = yield* store.get(sessionID)
+                  if (current) return current
+                  const projected = yield* bus
+                    .publish(
+                      SessionEvent.Created,
+                      {
+                        sessionID,
+                        slug: Slug.create(),
+                        version: app.version,
+                        projectID: project.id,
+                        parentID: input.parentID,
+                        location,
+                        subpath: RelativePath.make(
+                          path.relative(project.directory, location.directory).replaceAll("\\", "/"),
+                        ),
+                        title: input.title,
+                        agent: input.agent,
+                        // Children inherit metadata and permissions the way they inherit
+                        // location, so host policies that read them treat the family uniformly.
+                        metadata: input.metadata ?? parent?.metadata,
+                        permissions: input.permissions ?? parent?.permissions,
+                        model: input.model,
+                      },
+                      {
+                        location,
+                        deferNotification: (effect) => {
+                          notification = effect
+                        },
+                      },
                     )
-                }),
+                    .pipe(
+                      Effect.as({ type: "created" } as const),
+                      Effect.catchDefect((defect) => {
+                        if (!(defect instanceof SessionProjector.SessionAlreadyProjected)) {
+                          return Effect.die(defect)
+                        }
+                        // Concurrent creation lost the projection race. The existing Session identity wins.
+                        return store
+                          .get(sessionID)
+                          .pipe(
+                            Effect.flatMap((session) =>
+                              session ? Effect.succeed({ type: "existing", session } as const) : Effect.die(defect),
+                            ),
+                          )
+                      }),
+                    )
+                  if (projected.type === "existing") return projected.session
+                  const inherited =
+                    input.cwd === undefined && input.parentID && input.childLocation === undefined
+                      ? yield* SessionCwd.read(db, input.parentID)
+                      : undefined
+                  const cwd = input.cwd ?? inherited
+                  if (cwd) yield* SessionCwd.write(db, sessionID, cwd)
+                  // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
+                  return yield* result.get(sessionID).pipe(Effect.orDie)
+                }).pipe(Effect.uninterruptible),
               )
-            if (projected.type === "existing") return projected.session
-            const inherited =
-              input.cwd === undefined && input.parentID && input.childLocation === undefined
-                ? yield* SessionCwd.read(db, input.parentID)
-                : undefined
-            const cwd = input.cwd ?? inherited
-            if (cwd) yield* SessionCwd.write(db, sessionID, cwd)
-            // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
-            return yield* result.get(sessionID).pipe(Effect.orDie)
-          }).pipe(Effect.uninterruptible),
+              yield* notification
+              return created
+            })
+            return yield* controls.work({ sessionID, location }, create)
+          }),
         )
-        yield* notification
-        return created
       }),
       fork: Effect.fn("Session.fork")(function* (input) {
-        const parent = yield* result.get(input.sessionID)
-        const boundary = yield* db
-          .select({ id: SessionMessageTable.id })
-          .from(SessionMessageTable)
-          .where(
-            and(
-              eq(SessionMessageTable.session_id, input.sessionID),
-              input.before ? eq(SessionMessageTable.id, input.before) : undefined,
-            ),
-          )
-          .orderBy(desc(SessionMessageTable.seq))
-          .limit(1)
-          .get()
-          .pipe(Effect.orDie)
-        if (!boundary && input.before)
-          return yield* new MessageNotFoundError({
-            sessionID: input.sessionID,
-            messageID: input.before,
-          })
-        if (!boundary) return yield* new ForkEmptyError({ sessionID: input.sessionID })
-        const sessionID = SessionSchema.ID.create()
-        const inherited = yield* db
-          .transaction(() =>
-            Effect.all({
-              instructions: InstructionState.current(db, parent.id),
-              instructionEntries: InstructionEntry.snapshot(db, parent.id),
-            }),
-          )
-          .pipe(Effect.orDie)
-        // The fork adopts the parent's newest instruction values rather than the
-        // values in effect at the boundary; copied history may contain frozen
-        // instruction-update text the initial baseline already reflects.
-        // The parent's location, not the caller's, decides whether the copy's media is stored as blobs.
-        const media = yield* mediaBlob(parent)
-        yield* bus
-          .publish(SessionEvent.Forked, {
-            sessionID,
-            parentID: parent.id,
-            boundary: { type: input.before ? "before" : "through", messageID: boundary.id },
-            ...inherited,
-          })
-          .pipe(Effect.provideService(SessionBlob.ForkMedia, media))
-        const forked = yield* result.get(sessionID).pipe(Effect.orDie)
-        yield* Effect.gen(function* () {
-          yield* Plugin.awaitActivation
-          const hooks = yield* PluginHooks.Service
-          yield* hooks.trigger("session", "fork", { sessionID })
-        }).pipe(
-          instances.provide(forked),
-          Effect.catchCause((cause) => Effect.logWarning("fork hook failed", { sessionID, cause })),
+        return yield* controls.work(
+          { sessionID: input.sessionID },
+          Effect.gen(function* () {
+            const parent = yield* result.get(input.sessionID)
+            const boundary = yield* db
+              .select({ id: SessionMessageTable.id })
+              .from(SessionMessageTable)
+              .where(
+                and(
+                  eq(SessionMessageTable.session_id, input.sessionID),
+                  input.before ? eq(SessionMessageTable.id, input.before) : undefined,
+                ),
+              )
+              .orderBy(desc(SessionMessageTable.seq))
+              .limit(1)
+              .get()
+              .pipe(Effect.orDie)
+            if (!boundary && input.before)
+              return yield* new MessageNotFoundError({
+                sessionID: input.sessionID,
+                messageID: input.before,
+              })
+            if (!boundary) return yield* new ForkEmptyError({ sessionID: input.sessionID })
+            const sessionID = SessionSchema.ID.create()
+            const inherited = yield* db
+              .transaction(() =>
+                Effect.all({
+                  instructions: InstructionState.current(db, parent.id),
+                  instructionEntries: InstructionEntry.snapshot(db, parent.id),
+                }),
+              )
+              .pipe(Effect.orDie)
+            // The fork adopts the parent's newest instruction values rather than the
+            // values in effect at the boundary; copied history may contain frozen
+            // instruction-update text the initial baseline already reflects.
+            // The parent's location, not the caller's, decides whether the copy's media is stored as blobs.
+            const media = yield* mediaBlob(parent)
+            yield* bus
+              .publish(SessionEvent.Forked, {
+                sessionID,
+                parentID: parent.id,
+                boundary: { type: input.before ? "before" : "through", messageID: boundary.id },
+                ...inherited,
+              })
+              .pipe(Effect.provideService(SessionBlob.ForkMedia, media))
+            const forked = yield* result.get(sessionID).pipe(Effect.orDie)
+            yield* Effect.gen(function* () {
+              yield* Plugin.awaitActivation
+              const hooks = yield* PluginHooks.Service
+              yield* hooks.trigger("session", "fork", { sessionID })
+            }).pipe(
+              instances.provide(forked),
+              Effect.catchCause((cause) => Effect.logWarning("fork hook failed", { sessionID, cause })),
+            )
+            return forked
+          }),
         )
-        return forked
       }),
       get: (sessionID) => sessions.forSession(sessionID).get(),
       environment: Effect.fn("Session.environment")(function* (input) {
@@ -713,22 +748,29 @@ const layer = Layer.effect(
       wait: (sessionID) => sessions.forSession(sessionID).wait(),
       active: execution.active,
       background: Effect.fn("Session.background")(function* (sessionID) {
-        yield* result.get(sessionID)
-        const backgrounded = yield* jobs.backgroundAll({ sessionID })
-        if (backgrounded.length === 0) return
-        yield* result
-          .synthetic({
-            sessionID,
-            text: [
-              "User requested that active blocking work be moved to the background.",
-              "",
-              "Backgrounded work:",
-              ...backgrounded.map((job) => `- ${job.type}: ${job.title && job.title.length > 0 ? job.title : job.id}`),
-              "",
-              "The backgrounded work is still unfinished. Move on to other work if you can. If there is nothing else useful to do, finish your response. Do not wait, sleep, poll, or report the backgrounded work as complete until a later completion notification is added to the conversation.",
-            ].join("\n"),
-          })
-          .pipe(Effect.catchTag("Session.SyntheticConflictError", Effect.die))
+        return yield* controls.work(
+          { sessionID },
+          Effect.gen(function* () {
+            yield* result.get(sessionID)
+            const backgrounded = yield* jobs.backgroundAll({ sessionID })
+            if (backgrounded.length === 0) return
+            yield* result
+              .synthetic({
+                sessionID,
+                text: [
+                  "User requested that active blocking work be moved to the background.",
+                  "",
+                  "Backgrounded work:",
+                  ...backgrounded.map(
+                    (job) => `- ${job.type}: ${job.title && job.title.length > 0 ? job.title : job.id}`,
+                  ),
+                  "",
+                  "The backgrounded work is still unfinished. Move on to other work if you can. If there is nothing else useful to do, finish your response. Do not wait, sleep, poll, or report the backgrounded work as complete until a later completion notification is added to the conversation.",
+                ].join("\n"),
+              })
+              .pipe(Effect.catchTag("Session.SyntheticConflictError", Effect.die))
+          }),
+        )
       }),
       resume: (sessionID) => sessions.forSession(sessionID).resume(),
       synthetic: (input) => sessions.forSession(input.sessionID).synthetic(input),

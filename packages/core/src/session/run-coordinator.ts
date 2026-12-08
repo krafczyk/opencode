@@ -31,8 +31,14 @@ export interface Coordinator<Key, E, Reason = never> {
    * `continued` starts it inside an interrupted turn instead of at fresh work.
    * An inherited native attempt joins a stopping execution's exact Exit without
    * starting a successor; stopped attempts are interrupted before work.
+   * Optional register reserves only the new synchronous start and may fail with
+   * AdmissionError before effects. Waiting for completion never holds that reservation.
    */
-  readonly run: (key: Key, options?: { readonly continued?: boolean }) => Effect.Effect<void, E>
+  readonly run: <AdmissionError = never>(
+    key: Key,
+    options?: { readonly continued?: boolean },
+    register?: <A>(transition: Effect.Effect<A>) => Effect.Effect<A, AdmissionError>,
+  ) => Effect.Effect<void, E | AdmissionError>
   /** Start an exclusive busy period or refuse active ownership with undefined. The caller's drain decorator runs under its own resource Scope. */
   readonly startOwned: (
     key: Key,
@@ -215,7 +221,11 @@ export const make = <Key, E, Reason = never>(options: {
 
     const isActive = (key: Key) => Effect.sync(() => executions.has(key))
 
-    const run = (key: Key, runOptions?: { readonly continued?: boolean }): Effect.Effect<void, E> =>
+    const run = <AdmissionError = never>(
+      key: Key,
+      runOptions?: { readonly continued?: boolean },
+      register?: <A>(transition: Effect.Effect<A>) => Effect.Effect<A, AdmissionError>,
+    ): Effect.Effect<void, E | AdmissionError> =>
       Effect.gen(function* () {
         const owner = yield* Effect.serviceOption(NativeResources.Service)
         if (owner._tag === "Some" && owner.value.stopped()) return yield* Effect.interrupt
@@ -230,13 +240,42 @@ export const make = <Key, E, Reason = never>(options: {
           // Ordinary run requests wait out a stopping execution and run fresh;
           // inherited attempts must not turn that interruption into another drain.
           if (execution.stopping && owner._tag === "None")
-            return yield* Deferred.await(execution.done).pipe(Effect.ignoreCause, Effect.andThen(run(key, runOptions)))
+            return yield* Deferred.await(execution.done).pipe(
+              Effect.ignoreCause,
+              Effect.andThen(run(key, runOptions, register)),
+            )
           return yield* Deferred.await(execution.done)
         }
-        return yield* Deferred.await(
-          start(key, true, "input", undefined, owner._tag === "Some" ? owner.value : undefined, runOptions?.continued)
-            .done,
+        // Registration may yield to placement/claims. Recheck inside its reserved
+        // synchronous transition so another resume or a stopped owner cannot win
+        // that gap and then be overwritten by a second start.
+        const transition = Effect.suspend(() => {
+          if (owner._tag === "Some" && owner.value.stopped()) return Effect.interrupt
+          return Effect.succeed(
+            executions.get(key) ??
+              start(
+                key,
+                true,
+                "input",
+                undefined,
+                owner._tag === "Some" ? owner.value : undefined,
+                runOptions?.continued,
+              ),
+          )
+        })
+        const admitted = yield* register ? register(transition) : transition
+        if (
+          owner._tag === "Some" &&
+          owner.value.generation !== admitted.generation &&
+          owner.value !== admitted.nativeOwner
         )
+          owner.value.retain(Effect.die("Native execution ownership could not be established"))
+        if (admitted.stopping && owner._tag === "None")
+          return yield* Deferred.await(admitted.done).pipe(
+            Effect.ignoreCause,
+            Effect.andThen(run(key, runOptions, register)),
+          )
+        return yield* Deferred.await(admitted.done)
       })
 
     const wake = (key: Key, scope: Promotable = "input") =>

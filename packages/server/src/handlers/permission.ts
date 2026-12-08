@@ -9,6 +9,7 @@ import { Api } from "../api"
 import { ConflictError, PermissionNotFoundError, PermissionSavedNotFoundError } from "@opencode/protocol/errors"
 import { locationErrors, response, sessionInfo } from "../location"
 import { missingSession } from "./session-error"
+import { controlInProgress } from "./mkchad-controls"
 
 function missingRequest(id: Permission.ID) {
   return new PermissionNotFoundError({ requestID: id, message: `Permission request not found: ${id}` })
@@ -54,6 +55,7 @@ export const PermissionHandler = HttpApiBuilder.group(Api, "server.permission", 
               })
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("MkChadControls.InProgress", controlInProgress),
                 Effect.catchTag(
                   "Permission.AlreadyExistsError",
                   (error) =>

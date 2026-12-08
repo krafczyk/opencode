@@ -452,6 +452,37 @@ command receipts are indexed in the task-local `u9-command-index-final.json`.
 No public HTTP change or regeneration was needed. Installed/compiled TUI behavior
 and broader controls remain unqualified pending later units.
 
+### Scoped admission and aggregate inspection
+
+U10 restores stable authenticated `session.inspect` with browser-safe generated
+clients. Durable placement, message/inbox counts and background identities share
+one transaction; native Job/Shell/interaction/Location observations are separate,
+nonblocking and privacy-safe. Unknown or unclosed work cannot establish idle.
+Most-specific known roots determine directory classification. See
+[scoped-control contracts](scoped-controls.md).
+
+Native admission owners now share short per-database process-local claims and
+exact Session/Location fences, including inbound placement. Earlier claimed nested
+work may finish; new overlapping prompt/command/child/Form/permission/Shell/move/
+create/fork/import work refuses before its effects. Claims never span model or
+resource-completion waits. All exits restore admission. Native report outboxes
+survive refusal; this is cooperative ordering, not a new authorization policy or
+clustered ownership. No U11–U13 mutation endpoint is exposed prematurely.
+
+The native baseline passed 202 cases before changes. Real overlap and HTTP reds
+are `fresh-ce-u10-overlap-red` and `fresh-ce-u10-inspect-red`; the earlier missing
+interface assertion is not behavior proof. Expanded coverage exposed duplicate/
+stopped-owner registration and premature independent Shell idleness before fixes.
+Coordinator `ce-u10-authoritative-core` passes 663 cases with six existing skips
+across 27 files; `ce-u10-authoritative-http` passes 33 cases across ten files and
+`ce-u10-authoritative-ce` passes 120 exact-consumer/lifetime/placement cases.
+All 15 scoped cases pass ten repetitions; the two registration regressions also
+pass ten repetitions. Affected package typechecks and exact-path lint pass.
+Generated client content is stable and the final staged check passes
+(`ce-u10-authoritative-generated`). Task-local `u10-handoff.json` and `u10-command-index-final.json`
+retain the bounded scope and all 71 worker receipts, including setup failures.
+Full-root and installed candidate qualification remain reserved for closeout.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through

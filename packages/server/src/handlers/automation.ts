@@ -5,6 +5,7 @@ import type { CreatePayload, ListQuery } from "@opencode/protocol/groups/automat
 import { Effect } from "effect"
 import { HttpApiSchema } from "effect/http-api"
 import { missingSession } from "./session-error"
+import { controlInProgress } from "./mkchad-controls"
 
 /** `automation.*` in the `server.experimental` group. Every route requires automations to be enabled where it runs. */
 export const makeAutomation = Effect.gen(function* () {
@@ -22,6 +23,7 @@ export const makeAutomation = Effect.gen(function* () {
           "Automation.DisabledError": () => Effect.fail(disabled()),
           "Permission.BlockedError": (error) => Effect.fail(new ForbiddenError({ message: error.message })),
           "Permission.CorrectedError": (error) => Effect.fail(new ForbiddenError({ message: error.feedback })),
+          "MkChadControls.InProgress": controlInProgress,
           "Session.NotFoundError": (error) => Effect.fail(missingSession(error)),
         }),
       ),

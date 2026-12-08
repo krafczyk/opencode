@@ -17,6 +17,7 @@ import { SessionSchema } from "./schema.js"
 import { NativeResources } from "./native-resources.js"
 import { AssistantObservation } from "./assistant-observation.js"
 import { SessionEnvironment } from "./environment.js"
+import { MkChadAdmission } from "./mkchad-admission.js"
 import { PromptInput } from "@opencode/schema/prompt-input"
 import path from "node:path"
 import type { SessionRunCoordinator } from "./run-coordinator.js"
@@ -322,6 +323,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const optional = yield* Effect.serviceOption(Claim)
         const inherited = yield* Effect.serviceOption(NativeResources.Service)
+        const inheritAdmission = yield* MkChadAdmission.inherit
         const scratchGeneration = yield* environments.scratchGeneration(recovery.childSessionID)
         if (
           scratchGeneration &&
@@ -477,7 +479,7 @@ const make = Effect.gen(function* () {
                       Effect.mapError(() => failure()),
                     )
                   }),
-                )
+                ).pipe(inheritAdmission)
                 yield* (claim.binding.child?.scratch ? admission.pipe(Scope.provide(childScope)) : admission).pipe(
                   Effect.onExit((exit) => Deferred.done(accepted, exit)),
                 )

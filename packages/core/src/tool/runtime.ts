@@ -102,12 +102,12 @@ export const settleError = (error: unknown): Tool.Error => {
 
 // Built-ins attach their permission failure to a curated Tool.Error. Find the typed settlement through those wrappers
 // so the leaf's generic message cannot replace the policy reason or the user's correction.
-const findSettlement = (error: unknown): Permission.Error | undefined => {
+const findSettlement = (error: unknown): Permission.BlockedError | Permission.CorrectedError | undefined => {
   if (error instanceof Permission.BlockedError || error instanceof Permission.CorrectedError) return error
   if (error instanceof Tool.Error) return findSettlement(error.error)
 }
 
-const settlementMessage = (error: Permission.Error) => {
+const settlementMessage = (error: Permission.BlockedError | Permission.CorrectedError) => {
   switch (error._tag) {
     case "Permission.BlockedError":
       return error.message

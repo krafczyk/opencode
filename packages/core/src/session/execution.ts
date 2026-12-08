@@ -1,6 +1,8 @@
 export * as SessionExecution from "./execution.js"
 
 import { Cause, Context, Effect, Exit, Layer, Scope } from "effect"
+import { MkChadAdmission } from "./mkchad-admission.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 import { Bus } from "../bus.js"
 import { CodeModeJob } from "../codemode/job.js"
 import { Database } from "../database/database.js"
@@ -25,11 +27,13 @@ export interface Interface {
   /**
    * Starts execution while idle or joins the active execution. `continued` picks up a turn a
    * restart interrupted, so queued prompts keep waiting until that turn ends.
+   * A conflicting local control refuses InProgress before new registration;
+   * joining an existing execution retains its native completion semantics.
    */
   readonly resume: (
     sessionID: SessionSchema.ID,
     options?: { readonly continued?: boolean },
-  ) => Effect.Effect<void, SessionRunner.RunError>
+  ) => Effect.Effect<void, SessionRunner.RunError | MkChadControls.InProgress>
   /** Native opt-in exclusive drain. Refuses an active Session with undefined, before draining. The decorator receives the actual UUID drain in its resource Scope; the returned handle observes exact completion/closure and never cancels a successor. Optional for durable-only embedders, which cannot issue tracked receipts. */
   readonly startOwned?: (
     sessionID: SessionSchema.ID,
@@ -38,7 +42,7 @@ export interface Interface {
       generation: string,
     ) => Effect.Effect<void, SessionRunner.RunError, Scope.Scope>,
   ) => Effect.Effect<SessionRunCoordinator.Owned<SessionRunner.RunError> | undefined>
-  /** Registers newly recorded work. Repeated wakeups may coalesce. */
+  /** Registers newly recorded work. Repeated wakeups may coalesce. A conflicting control may ignore this advisory doorbell; durable inbox/recovery ownership is unchanged. */
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /**
    * Interrupt active work owned by this process. Idle interruption is a no-op. Resolves once
@@ -78,6 +82,7 @@ export const layer = Layer.effect(
     const inbox = yield* SessionInbox.Service
     const scope = yield* Effect.scope
     const db = (yield* Database.Service).db
+    const controls = MkChadAdmission.make(db)
     const reportLifecycle = <A>(sessionID: SessionSchema.ID, effect: Effect.Effect<A>) =>
       effect.pipe(
         Effect.tapCause((cause) =>
@@ -103,7 +108,13 @@ export const layer = Layer.effect(
       coordinator?: SessionRunCoordinator.Coordinator<SessionSchema.ID, SessionRunner.RunError, InterruptReason>
     } = {}
     const wake = (sessionID: SessionSchema.ID) =>
-      Effect.suspend(() => (holder.coordinator ? holder.coordinator.wake(sessionID) : Effect.void))
+      Effect.suspend(() =>
+        holder.coordinator
+          ? controls
+              .work({ sessionID }, holder.coordinator.wake(sessionID))
+              .pipe(Effect.catchTag("MkChadControls.InProgress", () => Effect.void))
+          : Effect.void,
+      )
     const background = CodeModeJob.make(jobs, SessionSynthetic.make(store, inbox, wake), scope)
     const subagentReport = SubagentReport.make({
       store,
@@ -221,12 +232,19 @@ export const layer = Layer.effect(
           // rows inside uninterruptible publications, so a steer row is either still
           // promotable here or was fully delivered and needs no resumption.
           const next = yield* SessionInbox.boundary(db, sessionID, "control")
-          if (next._tag === "Control" || next._tag === "Promote") yield* coordinator.wake(sessionID, "steer")
+          if (next._tag === "Control" || next._tag === "Promote")
+            yield* controls
+              .work({ sessionID }, coordinator.wake(sessionID, "steer"))
+              .pipe(Effect.catchTag("MkChadControls.InProgress", () => Effect.void))
           return interrupted
         }),
-      resume: coordinator.run,
-      startOwned: coordinator.startOwned,
-      wake: coordinator.wake,
+      resume: (sessionID, options) =>
+        coordinator.run(sessionID, options, (transition) => controls.work({ sessionID }, transition)),
+      startOwned: (sessionID, decorate) =>
+        controls
+          .work({ sessionID }, coordinator.startOwned(sessionID, decorate))
+          .pipe(Effect.catchTag("MkChadControls.InProgress", () => Effect.succeed(undefined))),
+      wake,
       awaitIdle: coordinator.awaitIdle,
     })
   }),

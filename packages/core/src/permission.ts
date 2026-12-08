@@ -21,6 +21,9 @@ import { SessionStore } from "./session/store.js"
 import { PermissionPolicy } from "./permission/policy.js"
 import { PermissionSaved } from "./permission/saved.js"
 import { PluginHooks } from "./plugin/hooks.js"
+import { Database } from "./database/database.js"
+import { MkChadAdmission } from "./session/mkchad-admission.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 
 export * as Policy from "./permission/policy.js"
 const PermissionEffect = Permission.Effect
@@ -106,7 +109,8 @@ export class AlreadyExistsError extends Schema.TaggedError<AlreadyExistsError>()
   }
 }
 
-export type Error = BlockedError | CorrectedError
+/** Native policy failures and cooperative registration refusal; InProgress does not change authorization rules. */
+export type Error = BlockedError | CorrectedError | MkChadControls.InProgress
 
 export { type EvaluateOptions, ignoresCase, pathActions } from "./permission/policy.js"
 
@@ -158,8 +162,14 @@ export function isActionDenied(action: string, ...rulesets: Permission.Ruleset[]
 }
 
 export interface Interface {
+  /** Count pending requests for one Session without resources, metadata or prompts. Absent only on hand-built embedders; inspection must treat that as unknown. */
+  readonly pendingCount?: (sessionID: SessionSchema.ID) => Effect.Effect<number>
   readonly close: Effect.Effect<void>
-  readonly ask: (input: AssertInput) => Effect.Effect<AskResult, SessionErrors.NotFoundError | AlreadyExistsError>
+  /** Evaluate native policy and optionally register a pending request. A conflicting control refuses InProgress before registration; no rule or authorization behavior changes. */
+  readonly ask: (
+    input: AssertInput,
+  ) => Effect.Effect<AskResult, SessionErrors.NotFoundError | AlreadyExistsError | MkChadControls.InProgress>
+  /** Apply native policy, registering/waiting for human approval when needed. Conflicting controls refuse InProgress before pending registration; approval waits never hold admission claims. Native decline/correction semantics remain unchanged. */
   readonly assert: (input: AssertInput) => Effect.Effect<void, Error | SessionErrors.NotFoundError>
   /** Fails only when the rules deny the request; never asks the user. */
   readonly assertNotDenied: (input: AssertInput) => Effect.Effect<void, BlockedError | SessionErrors.NotFoundError>
@@ -196,6 +206,7 @@ const layer = Layer.effect(
     const hooks = yield* PluginHooks.Service
     const options = yield* evaluateOptions
     const pending = new Map<ID, Pending>()
+    const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
     const parents = new Map<string, Tool.CallID>()
     let closed = false
 
@@ -322,8 +333,8 @@ const layer = Layer.effect(
       }
     }
 
-    const create = (request: Request, agent?: Agent.ID) =>
-      Effect.uninterruptible(
+    const create = (request: Request, agent?: Agent.ID) => {
+      const registration = Effect.uninterruptible(
         Effect.gen(function* () {
           const deferred = yield* Deferred.make<void, DeclinedError | CorrectedError>()
           const item = { request, agent, deferred }
@@ -339,6 +350,10 @@ const layer = Layer.effect(
           return item
         }),
       )
+      return database
+        ? MkChadAdmission.make(database.db).work({ sessionID: request.sessionID, location }, registration)
+        : registration
+    }
 
     const ask = Effect.fn("Permission.ask")(function* (input: AssertInput) {
       if (closed) return { id: input.id ?? ID.create(), effect: "deny" as const }
@@ -473,7 +488,20 @@ const layer = Layer.effect(
       Effect.forkScoped({ startImmediately: true }),
     )
 
-    return Service.of({ ask, assert, assertNotDenied, allows, reply, get, forSession, list, nested, close })
+    return Service.of({
+      ask,
+      assert,
+      assertNotDenied,
+      allows,
+      reply,
+      get,
+      forSession,
+      list,
+      nested,
+      close,
+      pendingCount: (sessionID) =>
+        Effect.sync(() => [...pending.values()].filter((entry) => entry.request.sessionID === sessionID).length),
+    })
   }),
 )
 

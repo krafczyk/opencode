@@ -8,6 +8,7 @@ import { Shell } from "../shell.js"
 import { ShellResult } from "../shell/result.js"
 import { SessionCwd } from "./cwd.js"
 
+/** Register one independent native Shell for the supplied Session/command in its selected instance. Returns original-command Info and result/output Effects without waiting for completion, preserving that command across moves. Location, startup and InProgress control failures propagate; native Shell owns process/output resources. */
 export const start = Effect.fn("SessionShell.start")(function* (input: { session: Session.Info; command: string }) {
   const instances = yield* Instance.Service
   const context = yield* Effect.gen(function* () {

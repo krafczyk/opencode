@@ -6,6 +6,11 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Bus } from "./bus.js"
 import { SessionEvent } from "./session/event.js"
 import { InteractionSettlement } from "./session/interaction-settlement.js"
+import { Database } from "./database/database.js"
+import { Location } from "./location.js"
+import { MkChadAdmission } from "./session/mkchad-admission.js"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
+import { SessionID } from "@opencode/schema/session-id"
 
 const RETENTION = Duration.minutes(10)
 
@@ -86,8 +91,16 @@ export interface ListInput {
 
 export interface Interface {
   readonly close: Effect.Effect<void>
-  readonly create: (input: CreateInput) => Effect.Effect<Info, AlreadyExistsError | InvalidFormError>
-  readonly ask: (input: CreateInput) => Effect.Effect<TerminalState, AlreadyExistsError | InvalidFormError>
+  /** Register/publish a Form; Session-scoped registration refuses InProgress before insertion under a conflicting control. Global Forms retain native independent behavior. Duplicate/field failures leave no entry. */
+  readonly create: (
+    input: CreateInput,
+  ) => Effect.Effect<Info, AlreadyExistsError | InvalidFormError | MkChadControls.InProgress>
+  /** Register as create, then wait outside the admission claim for reply/cancellation. Interruption cancels the Form. */
+  readonly ask: (
+    input: CreateInput,
+  ) => Effect.Effect<TerminalState, AlreadyExistsError | InvalidFormError | MkChadControls.InProgress>
+  /** Count pending Forms for one Session (or the whole native instance), without fields/answers or mutation. Absent on hand-built owners means unknown activity, not zero. */
+  readonly pendingCount?: (sessionID?: NonNullable<Form.Info["sessionID"]>) => Effect.Effect<number>
   readonly get: (id: ID) => Effect.Effect<Info, NotFoundError>
   readonly list: (input?: ListInput) => Effect.Effect<ReadonlyArray<Info>>
   readonly state: (id: ID) => Effect.Effect<State, NotFoundError>
@@ -107,6 +120,8 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
+    const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
+    const location = Option.getOrUndefined(yield* Effect.serviceOption(Location.Service))
     let closed = false
     const forms = yield* Cache.makeWith<ID, Entry>(
       () => Effect.die(new Error("Form cache must be used via set/getSuccess, never get")),
@@ -123,8 +138,8 @@ export const layer = Layer.effect(
       ),
     )
 
-    const create = Effect.fn("Form.create")((input: CreateInput) =>
-      Effect.uninterruptible(
+    const create = Effect.fn("Form.create")((input: CreateInput) => {
+      const registration = Effect.uninterruptible(
         Effect.gen(function* () {
           const id = input.id ?? ID.create()
           const existing = yield* Cache.getSuccess(forms, id)
@@ -148,8 +163,11 @@ export const layer = Layer.effect(
           if (closed) yield* cancel(id).pipe(Effect.orDie)
           return form
         }),
-      ),
-    )
+      )
+      return database && location && input.sessionID && input.sessionID !== "global"
+        ? MkChadAdmission.make(database.db).work({ sessionID: SessionID.make(input.sessionID), location }, registration)
+        : registration
+    })
 
     const ask = Effect.fn("Form.ask")((input: CreateInput) =>
       Effect.uninterruptibleMask((restore) =>
@@ -235,7 +253,26 @@ export const layer = Layer.effect(
       Effect.forkScoped({ startImmediately: true }),
     )
 
-    return Service.of({ create, ask, get, list, state, reply, cancel, close })
+    return Service.of({
+      create,
+      ask,
+      get,
+      list,
+      state,
+      reply,
+      cancel,
+      close,
+      pendingCount: (sessionID) =>
+        Cache.values(forms).pipe(
+          Effect.map(
+            (entries) =>
+              Array.from(entries).filter(
+                (entry) =>
+                  entry.state.status === "pending" && (sessionID === undefined || entry.form.sessionID === sessionID),
+              ).length,
+          ),
+        ),
+    })
   }),
 )
 

@@ -292,6 +292,7 @@ export const layer = (options?: Options) =>
           })
           .pipe(
             Effect.as(true),
+            Effect.catchTag("MkChadControls.InProgress", () => Effect.succeed(false)),
             // The owner may be deleted after the pending row was read; the notice is owed
             // to nobody, so acknowledge the row instead of failing the whole sweep.
             Effect.catchTag("Session.NotFoundError", () => Effect.succeed(true)),
@@ -670,6 +671,7 @@ export const layer = (options?: Options) =>
             // Another item owns the ID. This boot cannot tell the session, so the part is settled to stop it
             // repeating on the next one.
             Effect.catchTag("Session.SyntheticConflictError", () => Effect.succeed(true)),
+            Effect.catchTag("MkChadControls.InProgress", () => Effect.succeed(false)),
             Effect.catchCause((cause) =>
               Cause.hasInterruptsOnly(cause)
                 ? Effect.failCause(cause)
@@ -1178,6 +1180,7 @@ export const layer = (options?: Options) =>
         }).pipe(
           // A deleted parent owes nothing to the report; clear its row.
           Effect.catchTag("Session.NotFoundError", () => jobs.completeBackground(notificationID)),
+          Effect.catchTag("MkChadControls.InProgress", () => Effect.void),
           // Retain the outbox row for the next boot: the notification ID is
           // already owned by another item, so deleting it would lose the report.
           Effect.catchTag("Session.SyntheticConflictError", (error) =>

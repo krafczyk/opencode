@@ -1066,6 +1066,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Create a session at the requested location. A parentID creates a linked child session at its parent's location.",
@@ -1809,6 +1819,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Create a child session with this session's history before a message. Omit before to copy the full history.",
@@ -2025,6 +2045,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
                 }
               }
             }
@@ -4246,6 +4276,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Move active foreground backgroundable tools for this session into background observation. Idle requests are a no-op.",
@@ -4923,6 +4963,74 @@
           },
           "required": true
         }
+      }
+    },
+    "/api/session/{sessionID}/inspect": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "session.inspect",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MkChadControls.Inspection"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read authoritative placement and privacy-safe aggregate counts/activity without transcript bodies, registration, execution or provider requests. Local activity is observational, not a mutation lease.",
+        "summary": "Inspect selected session"
       }
     },
     "/api/session/{sessionID}/message": {
@@ -13263,6 +13371,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
                 }
               }
             }
@@ -25618,6 +25736,151 @@
           }
         },
         "required": ["_tag", "sessionID", "messageID", "message"],
+        "additionalProperties": false
+      },
+      "MkChadControls.Classification": {
+        "type": "string",
+        "enum": ["primary_worktree", "recognized_worktree", "registered_directory", "unregistered"]
+      },
+      "MkChadControls.Control": {
+        "type": "object",
+        "properties": {
+          "activity": {
+            "type": "string",
+            "enum": ["idle", "active", "unknown"]
+          },
+          "control": {
+            "type": "string",
+            "enum": ["none", "session", "location"]
+          },
+          "claims": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "jobs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "pendingInputs": {
+            "type": "object",
+            "properties": {
+              "queue": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "steer": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["queue", "steer"],
+            "additionalProperties": false
+          },
+          "pendingInteractions": {
+            "type": "object",
+            "properties": {
+              "permission": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "form": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["permission", "form"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["activity", "control", "claims", "jobs", "pendingInputs", "pendingInteractions"],
+        "additionalProperties": false
+      },
+      "MkChadControls.Inspection": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "location": {
+                "$ref": "#/components/schemas/Location.Ref"
+              }
+            },
+            "required": ["id", "location"],
+            "additionalProperties": false
+          },
+          "project": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/Project.ID"
+              },
+              "primaryDirectory": {
+                "$ref": "#/components/schemas/AbsolutePath"
+              }
+            },
+            "required": ["id", "primaryDirectory"],
+            "additionalProperties": false
+          },
+          "location": {
+            "type": "object",
+            "properties": {
+              "classification": {
+                "$ref": "#/components/schemas/MkChadControls.Classification"
+              },
+              "root": {
+                "$ref": "#/components/schemas/AbsolutePath"
+              }
+            },
+            "required": ["classification"],
+            "additionalProperties": false
+          },
+          "directories": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "$ref": "#/components/schemas/AbsolutePath"
+                },
+                "classification": {
+                  "$ref": "#/components/schemas/MkChadControls.Classification"
+                }
+              },
+              "required": ["directory", "classification"],
+              "additionalProperties": false
+            }
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "userPrompts": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "completedAssistantResponses": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["userPrompts", "completedAssistantResponses"],
+            "additionalProperties": false
+          },
+          "control": {
+            "$ref": "#/components/schemas/MkChadControls.Control"
+          }
+        },
+        "required": ["session", "project", "location", "directories", "counts", "control"],
         "additionalProperties": false
       },
       "MkchadEditor.Acknowledgment": {

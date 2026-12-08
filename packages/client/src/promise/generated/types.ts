@@ -142,6 +142,23 @@ export type FormExternalField = { key: string; type: "external"; url: string; ti
 
 export type FormValue = string | number | "Infinity" | "-Infinity" | "NaN" | boolean | Array<string>
 
+export type WorkspaceID = string
+
+export type MkChadControlsClassification =
+  | "primary_worktree"
+  | "recognized_worktree"
+  | "registered_directory"
+  | "unregistered"
+
+export type MkChadControlsControl = {
+  activity: "idle" | "active" | "unknown"
+  control: "none" | "session" | "location"
+  claims: number
+  jobs: number
+  pendingInputs: { queue: number; steer: number }
+  pendingInteractions: { permission: number; form: number }
+}
+
 export type SessionStatsToolTotals = { calls: number; succeeded: number; failed: number; unfinished: number }
 
 export type SessionStatsToolUsage = {
@@ -160,8 +177,6 @@ export type InstructionEntryKey = string
 export type EventID = string
 
 export type EventSeq = number
-
-export type WorkspaceID = string
 
 export type InstructionKey = string
 
@@ -751,6 +766,8 @@ export type FormMultiselectField = {
 
 export type FormAnswer = { [x: string]: FormValue }
 
+export type LocationRef = { directory: AbsolutePath; workspaceID?: WorkspaceID }
+
 export type SessionStatsTools =
   | { mode: "none" }
   | { mode: "summary"; totals: SessionStatsToolTotals }
@@ -761,8 +778,6 @@ export type InstructionEntryInfo = { key: InstructionEntryKey; value: JsonValue 
 export type InstructionEntrySnapshot = Array<{ key: InstructionEntryKey; value: JsonValue; removed: boolean }>
 
 export type EventLogSynced = { type: "log.synced"; aggregateID: string; seq?: EventSeq }
-
-export type LocationRef = { directory: AbsolutePath; workspaceID?: WorkspaceID }
 
 export type SessionMessageAssistantText1 = { type: "text"; text: string; native?: SessionMessageNative1 }
 
@@ -1383,6 +1398,15 @@ export type FormState =
   | { status: "answered"; answer: FormAnswer }
   | { status: "cancelled"; message?: string }
 
+export type MkChadControlsInspection = {
+  session: { id: SessionID; location: LocationRef }
+  project: { id: ProjectID; primaryDirectory: AbsolutePath }
+  location: { classification: MkChadControlsClassification; root?: AbsolutePath }
+  directories: Array<{ directory: AbsolutePath; classification: MkChadControlsClassification }>
+  counts: { userPrompts: number; completedAssistantResponses: number }
+  control: MkChadControlsControl
+}
+
 export type SessionAgentSelected = {
   id: EventID
   created: number
@@ -1471,22 +1495,6 @@ export type SessionDeleted = {
   durable: { aggregateID: string; seq: EventSeq; version: 2 }
   location?: LocationRef
   data: { sessionID: SessionID }
-}
-
-export type SessionForked = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.forked"
-  durable: { aggregateID: string; seq: EventSeq; version: 2 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    parentID: SessionID
-    boundary: SessionForkBoundary
-    instructions?: { [x: InstructionKey]: InstructionHash }
-    instructionEntries?: InstructionEntrySnapshot
-  }
 }
 
 export type SessionInboxDelivered = {
@@ -2393,6 +2401,22 @@ export type ExperimentalSpaceDeleted = {
   type: "experimental.space.deleted"
   location?: LocationRef
   data: { space: SpaceName; key: SpaceKey; revision: SpaceRevision }
+}
+
+export type SessionForked = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.forked"
+  durable: { aggregateID: string; seq: EventSeq; version: 2 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    parentID: SessionID
+    boundary: SessionForkBoundary
+    instructions?: { [x: InstructionKey]: InstructionHash }
+    instructionEntries?: InstructionEntrySnapshot
+  }
 }
 
 export type SessionToolSuccess = {
@@ -3403,6 +3427,14 @@ export type SessionNotFoundError = {
 export const isSessionNotFoundError = (value: unknown): value is SessionNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "SessionNotFoundError"
 
+export type ConflictError = {
+  readonly _tag: "ConflictError"
+  readonly message: string
+  readonly resource?: string | undefined
+}
+export const isConflictError = (value: unknown): value is ConflictError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ConflictError"
+
 export type MessageNotFoundError = {
   readonly _tag: "MessageNotFoundError"
   readonly sessionID: string
@@ -3411,14 +3443,6 @@ export type MessageNotFoundError = {
 }
 export const isMessageNotFoundError = (value: unknown): value is MessageNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "MessageNotFoundError"
-
-export type ConflictError = {
-  readonly _tag: "ConflictError"
-  readonly message: string
-  readonly resource?: string | undefined
-}
-export const isConflictError = (value: unknown): value is ConflictError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ConflictError"
 
 export type SkillLoadError = { readonly _tag: "SkillLoadError"; readonly skill: string; readonly message: string }
 export const isSkillLoadError = (value: unknown): value is SkillLoadError =>
@@ -4225,6 +4249,10 @@ export type SessionEnvironmentOutput = void
 export type SessionViewInput = { readonly sessionID: string; readonly idle: number }
 
 export type SessionViewOutput = void
+
+export type SessionInspectInput = { readonly sessionID: string }
+
+export type SessionInspectOutput = { data: MkChadControlsInspection }["data"]
 
 export type ExperimentalSessionStatsInput = {
   readonly from?: number | undefined
