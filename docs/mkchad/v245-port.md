@@ -384,7 +384,11 @@ ten repetitions, and `ce-review-daemon-authoritative` passes 226 affected cases
 with six existing skips across eight files. Core typecheck and exact-path lint
 pass (`fresh-ce-review-daemon-types-final`, `fresh-ce-review-daemon-lint`). This
 does not claim recovery or installed-daemon qualification for ambiguous commands.
-The documentation and validation-boundary review findings remain pending.
+Finding #3 is corrected in the scratch and child-permission guides: optional U7
+public operations and truthful flags are documented without implying compiled
+installed-distribution qualification. Exact implementation/link review and
+whitespace checks pass; this documentation-only correction needs no runtime test.
+Only validation-boundary finding #4 remains pending.
 
 ### Additional 2.0 patch input
 

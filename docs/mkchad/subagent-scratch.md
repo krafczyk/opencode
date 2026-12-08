@@ -1,14 +1,19 @@
 # Native child scratch lifetime
 
-This is a Core-local contract with synthetic native-owner verification, not
-installed-runtime qualification. U7 public forwarding/capabilities are not enabled.
+Core owns this contract. U7 provides optional public Effect/Promise forwarding
+through the [plugin host](plugin-host.md). Synthetic native-owner verification
+and local isolated source-host consumer qualification do not qualify a compiled
+installed distribution or establish a full-port claim.
 
 Core's trusted `SubagentJob.Binding.child.scratch` accepts an absolute
 `directory` string. It is not a model tool argument or metadata authority.
 The consumer owns directory allocation and deletion. Native code does neither.
-Public Effect/Promise child input types share this field, but public tracking
-forwarding and capability advertisement remain U7 work; these types alone are
-not a supported plugin capability.
+Public Effect/Promise child input types share this field. With the real native
+tracking owner present, both APIs expose `trackSubagent`, `observeSubagent`,
+`reconcileSubagent` and `retireSubagent`, with `subagentPermissions: true` and
+`subagentScratch: true`. The optional hook owner separately exposes `projectText`.
+Missing owners leave their methods/flags absent; types alone do not advertise
+support. See the [forwarding and qualification contracts](plugin-host.md).
 
 After native authorization and continuation-rule checks, the exact exclusive
 child Scope acquires `TMPDIR`, `TMP` and `TEMP` before progress or prompt
