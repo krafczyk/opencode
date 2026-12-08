@@ -742,6 +742,14 @@ Physical Android and touch-selection qualification remain open. Task-local
 receipts supersede its failing-source status only for the operator-approved scope.
 No public API changed; strobe remains waived and U18–U20 remain unfinished.
 
+The U15–U17 simplification pass found no reuse issue and applied one efficiency
+guard: ordinary subagent cards and CE cards without child identity no longer scan
+the Session list for unused outcome presentation. The quality suggestion to
+extract the small status-precedence expression was not applied; it did not justify
+additional helper/type churn. Two owning component cases, session-ui typecheck
+and scoped GUI lint pass (`ce-u15-u17-simplify-components`, `-types`, `-lint`).
+Validation, native status precedence, focus and navigation semantics are unchanged.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
