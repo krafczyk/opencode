@@ -106,6 +106,10 @@ Call any endpoint below from Code Mode with `fetch("opencode:///api/...")`. Each
 
 - GET /api/session/{sessionID}/diff: Diff session turns
 
+## api/session/directory.md
+
+- POST /api/session/{sessionID}/directory: Change selected session directory
+
 ## api/session/fork.md
 
 - POST /api/session/{sessionID}/fork: Fork session

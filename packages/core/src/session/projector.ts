@@ -1,3 +1,4 @@
+/** Native replayable Session folds. Confirmed directory facts commit registration, placement and selected baseline reset in the publication transaction. */
 export * as SessionProjector from "./projector.js"
 
 import { castDraft, produce, type WritableDraft } from "immer"
@@ -38,6 +39,7 @@ import { AbsolutePath, RelativePath } from "../schema.js"
 import type { SessionSchema } from "./schema.js"
 import { SessionHistory } from "./history.js"
 import { ProjectTable } from "../project/sql.js"
+import { WorktreeTable } from "../worktree/sql.js"
 
 type DatabaseService = Database.Interface["db"]
 type MessageEvent = Exclude<
@@ -1030,6 +1032,24 @@ function projectSession(db: DatabaseService, event: SessionEvent.DurableEvent): 
     case SessionEvent.Moved.type:
       return Effect.gen(function* () {
         yield* run(db, event)
+        if (event.data.directoryControl) {
+          if (!event.data.projectID) return yield* Effect.die("Directory control requires a Project")
+          yield* db
+            .insert(WorktreeTable)
+            .values({
+              project_id: event.data.projectID,
+              directory: event.data.directoryControl.root,
+              time_created: event.created,
+            })
+            .onConflictDoNothing()
+            .run()
+            .pipe(Effect.orDie)
+          yield* db
+            .delete(InstructionStateTable)
+            .where(eq(InstructionStateTable.session_id, event.data.sessionID))
+            .run()
+            .pipe(Effect.orDie)
+        }
         yield* setSession(db, event.data.sessionID, {
           directory: event.data.location.directory,
           path: event.data.subpath,

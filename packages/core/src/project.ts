@@ -18,6 +18,7 @@ import { ProjectSchema } from "./project/schema.js"
 import { ProjectTable, upsertProject } from "./project/sql.js"
 import { ProjectIcon } from "./project/icon.js"
 import { WorktreeTable } from "./worktree/sql.js"
+import { MkChadDirectoryState } from "./session/mkchad-directory-state.js"
 
 export const ID = ProjectSchema.ID
 export type ID = ProjectSchema.ID
@@ -96,13 +97,27 @@ export interface Interface {
   readonly update: (input: UpdateInput) => Effect.Effect<Info, NotFoundError>
   /** Records Project activity for recency ordering, at most once per minute per Project. */
   readonly activate: (projectID: ID, options?: ActivateOptions) => Effect.Effect<void>
-  /** Resolves the owning Project, persisting it unless `persist` is false. */
+  /** Discover native marked ownership, persisting it unless persist is false. A markerless registered root reuses its existing Project without writes; marked identity always takes precedence. Returns the most-specific same-Project registered root where available. Discovery may read Git metadata but never creates a worktree or contacts a remote. */
   readonly resolve: (input: AbsolutePath, options?: ResolveOptions) => Effect.Effect<Resolved>
   /** Archives Projects whose known directories are all gone; resolving a Project unarchives it. */
   readonly sweep: () => Effect.Effect<void>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Project") {}
+
+/** Pure remote identity comparison shared by discovery and confirmed directory controls. SSH/SCP and HTTPS normalize to host/path; local/file/empty origins have no identity. Does not authorize access or contact the remote. */
+export function normalizeOrigin(input: string) {
+  const value = input.trim()
+  if (!value) return undefined
+  const parts = (host: string, name: string) => {
+    const pathname = name.replace(/^\/+/, "").replace(/\.git\/?$/, "").replace(/\/+$/, "")
+    return host && pathname ? `${host.toLowerCase()}/${pathname}` : undefined
+  }
+  const parsed = URL.parse(value)
+  if (parsed) return parsed.protocol === "file:" ? undefined : parts(parsed.hostname, parsed.pathname)
+  const scp = value.match(/^([^@/:]+@)?([^/:]+):(.+)$/)
+  return scp ? parts(scp[2], scp[3]) : undefined
+}
 
 function fromRow(row: typeof ProjectTable.$inferSelect): Info {
   const icon =
@@ -330,33 +345,10 @@ const layer = Layer.effect(
     const remote = Effect.fnUntraced(function* (repo: Git.Repository) {
       const origin = yield* git.remote.get(repo)
       if (!origin) return undefined
-      const normalized = url(origin)
+      const normalized = normalizeOrigin(origin)
       if (!normalized) return undefined
       return ID.make(Hash.fast(`git-remote:${normalized}`))
     })
-
-    function url(input: string) {
-      const value = input.trim()
-      if (!value) return undefined
-
-      const parsed = URL.parse(value)
-      if (parsed) {
-        if (parsed.protocol === "file:") return undefined
-        return parts(parsed.hostname, parsed.pathname)
-      }
-      const scp = value.match(/^([^@/:]+@)?([^/:]+):(.+)$/)
-      if (scp) return parts(scp[2], scp[3])
-      return undefined
-    }
-
-    function parts(host: string, name: string) {
-      const pathname = name
-        .replace(/^\/+/, "")
-        .replace(/\.git\/?$/, "")
-        .replace(/\/+$/, "")
-      if (!host || !pathname) return undefined
-      return `${host.toLowerCase()}/${pathname}`
-    }
 
     const rootCommit = Effect.fnUntraced(function* (repo: Git.Repository) {
       const root = (yield* git.history.rootCommits(repo))[0]
@@ -462,7 +454,15 @@ const layer = Layer.effect(
               Effect.tap((entry) => (entry.cacheable ? Effect.void : Cache.invalidate(gitCache, key))),
             )
           : yield* gitDiscover(dotGit)
-        if (discovered.resolved) return yield* save(discovered.resolved)
+        if (discovered.resolved) {
+          const registered = yield* MkChadDirectoryState.registered(db, directory)
+          const resolved =
+            registered?.id === discovered.resolved.id &&
+            FSUtil.contains(discovered.resolved.directory, registered.directory)
+              ? { ...discovered.resolved, directory: registered.directory }
+              : discovered.resolved
+          return yield* save(resolved)
+        }
       }
 
       const hg = native && path.basename(native) === ".hg" ? yield* hgDiscover(AbsolutePath.make(native)) : undefined
@@ -472,6 +472,11 @@ const layer = Layer.effect(
           canonical: hg.directory,
         })
       }
+
+      // Explicit registered markerless roots already have a durable owner. Reuse it
+      // without persisting a directory-hash Project or clearing the owner's VCS.
+      const registered = !native ? yield* MkChadDirectoryState.registered(db, directory) : undefined
+      if (registered) return registered
 
       return yield* save({
         id: directoryID(directory),

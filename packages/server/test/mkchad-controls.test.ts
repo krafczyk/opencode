@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { Context, Deferred, Effect, Fiber, Layer, Schema } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { NodeHttpServer } from "@effect/platform-node"
 import { createServer } from "node:http"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http"
@@ -19,6 +19,46 @@ import { tempGlobalLayer } from "../../core/test/fixture/global"
 import { it } from "../../core/test/lib/effect"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { startServer } from "./fixture/server"
+import { mkdir } from "node:fs/promises"
+import { initRepo, git } from "../../core/test/fixture/git"
+
+it.live("directory control commits existing same-project placement and refuses a stale delayed source", () =>
+  Effect.gen(function* () {
+    const dir = yield* tmpdirScoped()
+    const destination = AbsolutePath.make(`${dir.path}/nested`)
+    yield* Effect.promise(async () => {
+      await initRepo(dir.path)
+      await git(dir.path, "remote", "add", "origin", "https://example.test/u12/project.git")
+      await mkdir(destination)
+    })
+    const server = yield* startServer(dir.path)
+    const request = (route: string, body?: unknown) =>
+      Effect.promise(() => fetch(`${server.base}${route}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { ...server.headers, "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }))
+    const created = yield* request("/api/session", { location: { directory: dir.path } })
+    const session = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.toEncoded(Session.Info) }))(
+      yield* Effect.promise(() => created.json()),
+    ).data
+    const input = { expectedSource: dir.path, destination }
+    for (const invalid of [{ destination }, { ...input, destination: 1 }])
+      expect((yield* request(`/api/session/${session.id}/directory`, invalid)).status).toBe(400)
+    const response = yield* request(`/api/session/${session.id}/directory`, input)
+    expect(response.status).toBe(200)
+    expect(yield* Effect.promise(() => response.json())).toMatchObject({
+      data: { type: "completed", session: { id: session.id, projectID: session.projectID, location: { directory: destination } } },
+    })
+    expect(yield* request(`/api/session/${session.id}/directory`, input).pipe(
+      Effect.flatMap((response) => Effect.promise(() => response.json())),
+    )).toEqual({ data: { type: "refused", reason: "stale_source" } })
+    const observed = yield* request(`/api/session/${session.id}/inspect`)
+    expect(yield* Effect.promise(() => observed.json())).toMatchObject({
+      data: { session: { id: session.id, location: { directory: destination } }, control: { control: "none", claims: 0 } },
+    })
+  }),
+)
 
 it.live("authenticated inspection reads selected placement and aggregate counts, never prompt bodies", () =>
   Effect.gen(function* () {
@@ -79,6 +119,9 @@ test("control contracts expose canonical browser-safe schemas and omit absent ro
       MkChadControls.Inspection,
       MkChadControls.ReloadContextInput,
       MkChadControls.ReloadContextResult,
+      MkChadControls.ChangeDirectoryInput,
+      MkChadControls.DirectoryRefusal,
+      MkChadControls.ChangeDirectoryResult,
     ].map((item) => item.ast.annotations?.identifier),
   ).toEqual([
     "MkChadControls.Classification",
@@ -86,6 +129,9 @@ test("control contracts expose canonical browser-safe schemas and omit absent ro
     "MkChadControls.Inspection",
     "MkChadControls.ReloadContextInput",
     "MkChadControls.ReloadContextResult",
+    "MkChadControls.ChangeDirectoryInput",
+    "MkChadControls.DirectoryRefusal",
+    "MkChadControls.ChangeDirectoryResult",
   ])
   const location = MkChadControls.Inspection.fields.location
   expect(Schema.encodeSync(location)({ classification: "unregistered", root: undefined })).toEqual({
@@ -219,5 +265,60 @@ it.live(
       expect(yield* InstructionState.current(database.db, other.id)).toEqual({})
       expect((yield* client.session.inspect({ sessionID: selected.id })).control.control).toBe("none")
       yield* client.session.prompt({ sessionID: selected.id, text: "after confirmed reload", resume: false })
+
+      const destination = AbsolutePath.make(`${dir.path}/directory-target`)
+      yield* Effect.promise(async () => {
+        await initRepo(dir.path)
+        await git(dir.path, "remote", "add", "origin", "https://example.test/u12/http.git")
+        await mkdir(destination)
+      })
+      const target = yield* client.session.create({ location: { directory: AbsolutePath.make(dir.path) } })
+      const input = { sessionID: target.id, expectedSource: target.location.directory, destination }
+      const destinationEntered = yield* Deferred.make<void>()
+      const held = yield* controls.withLocation({ directory: destination }, Deferred.succeed(destinationEntered, undefined).pipe(Effect.andThen(Effect.never)))
+        .pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* Deferred.await(destinationEntered)
+      expect(yield* client.session.changeDirectory(input)).toEqual({ type: "refused", reason: "blocked" })
+      yield* Fiber.interrupt(held)
+      yield* database.db.run("CREATE TRIGGER u12_http_fail BEFORE INSERT ON worktree BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END").pipe(Effect.orDie)
+      expect(yield* client.session.changeDirectory(input)).toEqual({ type: "precommit_failed" })
+      expect(yield* client.session.get({ sessionID: target.id })).toMatchObject({ location: target.location })
+      expect((yield* client.session.inspect({ sessionID: target.id })).control.control).toBe("none")
+      yield* database.db.run("DROP TRIGGER u12_http_fail").pipe(Effect.orDie)
+      const completed = yield* Effect.promise(() => api.session.changeDirectory(input))
+      expect(completed).toMatchObject({ type: "completed", session: { id: target.id, projectID: target.projectID, location: { directory: destination } } })
+      expect(yield* client.session.changeDirectory({ ...input, expectedSource: destination })).toMatchObject({ type: "noop" })
+      expect((yield* client.session.inspect({ sessionID: target.id })).control.control).toBe("none")
+      expect((yield* Effect.promise(() => fetch(`${baseUrl}/api/session/${target.id}/directory`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+      }))).status).toBe(401)
+      expect((yield* Effect.promise(() => fetch(`${baseUrl}/api/session/ses_missing/directory`, {
+        method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(input),
+      }))).status).toBe(404)
+
+      // Hold native postcommit notification while the actual HTTP caller disconnects.
+      // Exact reads reconcile the original target, without sending another mutation.
+      const lost = yield* client.session.create({ location: { directory: AbsolutePath.make(dir.path) } })
+      const notifying = yield* Deferred.make<void>()
+      const finish = yield* Deferred.make<void>()
+      yield* Effect.addFinalizer(() => Deferred.succeed(finish, undefined))
+      let moves = 0
+      const unsubscribe = yield* bus.listen((event) => !Schema.is(SessionEvent.Moved)(event) || event.data.sessionID !== lost.id ? Effect.void : Effect.sync(() => { moves++ }).pipe(
+        Effect.andThen(Deferred.succeed(notifying, undefined)), Effect.andThen(Deferred.await(finish)),
+      ))
+      const abort = new AbortController()
+      const lostResponse = yield* Effect.tryPromise(() => fetch(`${baseUrl}/api/session/${lost.id}/directory`, {
+        method: "POST", headers: { ...headers, "content-type": "application/json" }, signal: abort.signal,
+        body: JSON.stringify({ expectedSource: lost.location.directory, destination }),
+      })).pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }))
+      yield* Deferred.await(notifying)
+      abort.abort()
+      expect(Exit.isFailure(yield* Fiber.join(lostResponse))).toBe(true)
+      const reconciled = yield* client.session.get({ sessionID: lost.id })
+      expect(reconciled).toMatchObject({ id: lost.id, projectID: lost.projectID, location: { directory: destination } })
+      expect((yield* client.session.inspect({ sessionID: lost.id })).control.control).toBe("none")
+      expect(moves).toBe(1)
+      yield* Deferred.succeed(finish, undefined)
+      yield* unsubscribe
     }),
 )

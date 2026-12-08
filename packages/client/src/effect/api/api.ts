@@ -4,8 +4,8 @@ import type { Location } from "@opencode/schema/location"
 import type { Agent } from "@opencode/schema/agent"
 import type { Plugin } from "@opencode/schema/plugin"
 import type { Session } from "@opencode/schema/session"
-import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 import type { AbsolutePath } from "@opencode/schema/schema"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 import type { Project } from "@opencode/schema/project"
 import type { RelativePath } from "@opencode/schema/schema"
 import type { Model } from "@opencode/schema/model"
@@ -133,6 +133,16 @@ export interface PluginApi<E = never> {
   readonly check: PluginCheckOperation<E>
   readonly update: PluginUpdateOperation<E>
 }
+
+export type SessionChangeDirectoryInput = {
+  readonly sessionID: Session.ID
+  readonly expectedSource: AbsolutePath
+  readonly destination: AbsolutePath
+}
+export type SessionChangeDirectoryOutput = MkChadControls.ChangeDirectoryResult
+export type SessionChangeDirectoryOperation<E = never> = (
+  input: SessionChangeDirectoryInput,
+) => Effect.Effect<SessionChangeDirectoryOutput, E>
 
 export type SessionReloadContextInput = { readonly sessionID: Session.ID }
 export type SessionReloadContextOutput = MkChadControls.ReloadContextResult
@@ -426,6 +436,7 @@ export type SessionInspectOutput = MkChadControls.Inspection
 export type SessionInspectOperation<E = never> = (input: SessionInspectInput) => Effect.Effect<SessionInspectOutput, E>
 
 export interface SessionApi<E = never> {
+  readonly changeDirectory: SessionChangeDirectoryOperation<E>
   readonly reloadContext: SessionReloadContextOperation<E>
   readonly list: SessionListOperation<E>
   readonly create: SessionCreateOperation<E>
@@ -705,6 +716,7 @@ export type ExperimentalSessionLogOutput =
             readonly location: { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
             readonly projectID: Project.ID
             readonly subpath?: RelativePath | undefined
+            readonly directoryControl?: { readonly root: AbsolutePath } | undefined
           }
         }
       | {

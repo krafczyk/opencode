@@ -1,4 +1,4 @@
-# Scoped admission, inspection and context reload
+# Scoped admission, inspection and Session controls
 
 U10 restores the released stable `GET /api/session/:sessionID/inspect` route.
 It uses the server's existing authentication. `sessionID` is the exact native
@@ -105,6 +105,57 @@ the **original explicit Session**, never the newly selected UI target; do not
 automatically retry the mutation. There is no durable operation deduplication or
 operation receipt. Client/UI target-and-attempt reconciliation remains U14 work.
 
-This is isolated source behavior only, not compiled/installed qualification.
-U12 directory mutation and U13 Location reload remain separate units. This does
-not authorize deployment or migration of private history.
+## Confirmed directory change
+
+The retained stable `POST /api/session/:sessionID/directory` accepts
+`{ expectedSource, destination }`, both absolute directory paths. Both generated
+clients expose `client.session.changeDirectory({ sessionID, expectedSource, destination })`.
+The path Session is the only target. Native authentication is unchanged; missing
+identity returns HTTP 404. Results are wrapped in `{ data }` over HTTP:
+
+- `completed` / `noop`, with the authoritative `session` read after admission reopens.
+- `refused`, with `stale_source`, `blocked`, `missing_directory`, `not_directory`,
+  `not_git`, `origin_missing` or `origin_mismatch`.
+- `precommit_failed`: native publication failed before commit; placement,
+  registration, instruction baseline and event storage roll back together.
+
+Expected source is checked before discovery; equivalent canonical destination is
+a write-free noop even when the old directory is missing or work is pending.
+Otherwise the control fences the selected Session and exact source/destination
+Locations, including inbound native movement. Earlier short admissions may finish
+within five seconds; unresolved activity or incomplete owner observations blocks
+the mutation. This idle-only operation **never cancels running work**. Inspect
+counts alone are not a quiescence receipt or permission to mutate without fences.
+
+An existing known same-Project root is eligible. For an unregistered Git checkout,
+both primary and destination must have matching normalized origin identity
+(SSH/SCP and HTTPS host/path forms compare equally; local/file origins do not).
+The destination must already be a directory. Most-specific registered roots retain
+their classification and subpath. Native marked repository identity takes precedence
+over a markerless registration; a mismatched native owner refuses. Nonlocal or
+explicit-workspace mutation cannot confirm this host-local operation.
+
+One native `session.moved` fact atomically registers the eligible root, changes
+placement and clears only the selected instruction baseline. Replay reconstructs
+the same placement/registration/reset. Markerless runtime ownership comes from the
+existing native registration table, not another binding store. An empty incompatible
+cached markerless graph may be detached after commit, without booting a replacement;
+resident Sessions or pending interactions/resources prevent that detachment. Siblings,
+history, metadata and policy are preserved. The next explicit execution discovers
+destination instructions; old operative instruction notices remain in the visible
+transcript but are not reused as current policy.
+
+No directories/worktrees, branches, indexes, Projects, prompts or provider requests
+are created. After commit, the native warm model connection closes so the next
+explicit request reconnects with destination configuration; refusal/precommit failure
+leaves it alone. Ordinary native queued/steered `session.move` remains separate, including
+its child-placement behavior and instruction-history semantics.
+
+If a response or event is lost after commit, read the **original exact Session**
+to reconcile placement; stay uncertain until that read succeeds. Never automatically
+retry the mutation or reconcile against a newly selected UI Session. There is no
+durable mutation receipt or deduplication API. UI reconciliation remains U14 work.
+
+These are isolated source contracts, not compiled/installed qualification. U13
+Location reload remains separate. Nothing here authorizes deployment or migration
+of private history.

@@ -76,6 +76,7 @@ const SHOWN = [
   "POST /api/experimental/session/{sessionID}/wait",
   "GET /api/session/{sessionID}/context",
   "POST /api/session/{sessionID}/context/reload",
+  "POST /api/session/{sessionID}/directory",
   "GET /api/session/{sessionID}/diff",
   "* /api/session/{sessionID}/inbox*",
   "GET /api/session/{sessionID}/message*",

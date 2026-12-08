@@ -7,8 +7,8 @@ Create a child session with this session's history before a message. Omit before
 Body:
 - `before?: string`
 
-Returns: `{ data: Session.Info }`
+Returns: `{ data: Session.Info_1 }`
 
 ## Types
 
-- `Session.Info`: `{ id, parentID, fork, projectID, agent, model, cost, tokens, outcome, time, title, subpath, metadata, permissions, revert, location }`
+- `Session.Info_1`: `{ id, parentID, fork, projectID, agent, model, cost, tokens, outcome, time, title, subpath, metadata, permissions, revert, location }`
