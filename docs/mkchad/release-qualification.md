@@ -1,8 +1,9 @@
 # MkChad candidate release qualification
 
 U19 integrates the retained release workflow with the current CLI build layout.
-It does **not** qualify an installed OpenCode candidate, select a release suffix,
-or authorize a tag push, workflow run, publication or deployment. See the
+U19 alone does **not** qualify an installed OpenCode candidate. The bounded U20
+x64 evidence below does not select a release suffix or authorize a tag push,
+workflow run, publication or deployment. See the
 [port evidence ledger](v245-port.md) for integrated qualification status.
 `2.4.5-mkchad.0` is only a local, nonpublished fixture identity.
 
@@ -140,8 +141,95 @@ than duplicate, the existing tracked question/permission waits, Client snapshot
 races and web/TUI descendant hydration. Receipts and bounded source-group
 dispositions are indexed in the task-local `u20-source-handoff.md`.
 
-These source checks do not complete U20. No real candidate was built or installed;
-installed capability/embedded-web evidence, ARM64 runtime execution, physical
+These source checks do not complete U20 or establish installed behavior. Subsequent
+x64 candidate evidence is recorded below; ARM64 runtime execution, physical
 Android/touch selection and coordinator-owned final integrated checks/review remain
 open. Strobe/provisioning/calibration/benchmarking is explicitly waived for strobe;
-no performance claim or missing-prerequisite download is implied.
+no performance claim is implied.
+
+## Bounded U20 compiled and installed Linux x64 evidence
+
+The operator separately approved retrieval of required, already-pinned x64 builder
+payloads. The only newly retrieved payload was ripgrep 16.0.0
+`x86_64-unknown-linux-musl`, from the exact release URL in the existing resolver.
+Its archive matches the source-pinned SHA-256
+`54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0`.
+No dependency/lock/pin change, system installation, ARM64 helper retrieval or
+strobe provisioning occurred.
+
+The real managed CLI was built once, with web and ripgrep enabled, from clean fork
+commit `afbe09f5d2e38445b1b9654245f2be61124ec7f2`, tree
+`c6f4e5ef87a5f4c9d52d673796511d741c4a5cea`, using Bun 1.4.4 revision
+`38afee6c84fcf48c0edb2466aa4b27d287a59c30`. Later edits affect only this guide and
+the installed test's task-root selection; the artifact is not described as built
+from a later final commit. Its source descriptor still advertises source provenance
+only, not blanket runtime capability certification.
+
+| Local artifact                            | SHA-256                                                            |
+| ----------------------------------------- | ------------------------------------------------------------------ |
+| Compiled and offline-installed executable | `011a36ad1544913d7ca62c0e01728473f4562c84226988a4ea4f13efdd5d43bf` |
+| Web archive validation sidecar            | `f2f50482219254ccad620ddb5a00fd99a992584d70f3a6c513cbe3260012d4ef` |
+| Direct-install x64 tarball                | `1dfcc51181296ab5feaa3bfc44804b0bb3b8891a7f000c0b50bea52ac2d4ce87` |
+
+The actual `package-mkchad-release.ts` packaged this candidate; npm installed only
+that tarball offline into a synthetic prefix. The existing installed opt-in passes
+one case (25 assertions): managed version, authenticated explicit `serve`, actual
+embedded HTML/JavaScript, native plugin activation, deterministic model response,
+explicit-server PTY TUI and four nonzero managed-upgrade refusals with unchanged
+executable bytes. Source updater tests remain the ordering proof for refusal before
+network/install callbacks; the installed check does not instrument all outbound I/O.
+The opt-in now honors the existing `MKCHAD_FIXTURE_TEST_ROOT` convention rather than
+requiring the historical `/tmp` task path. Set that variable to the approved fixture
+root alongside `MKCHAD_PACKAGE_TARBALL`, `MKCHAD_PACKAGE_NODE`,
+`MKCHAD_PACKAGE_NPM`, `MKCHAD_FIXTURE_COMMIT` and `MKCHAD_FIXTURE_TREE` when using it.
+
+Additional task-only journeys exercise the installed executable, not source-host
+substitutes:
+
+- Authenticated `/api/info` matches the owned child PID and synthetic temporary
+  root; anonymous requests refuse. Served HTML and its referenced JavaScript/CSS
+  bytes match decompression of the actual build's web archive, not just its sidecar
+  checksum. This proves matching embedded serving, not a mounted web-control test.
+- The exact approved CE consumer 3.20.0 (main SHA-256
+  `289aca4d0a69552882ed33bffc90a44c1fc829ffcf74140a684eaaae4a83b5c1`)
+  loads read-only in the compiled host. Real delivered input drives prepare,
+  dispatch, native child reference materialization and a native child Shell call.
+  An observational wrapper forwards all operations to the real host: it records
+  exact native settlement, serving facts, released scratch environment and deleted
+  owned scratch before retirement, followed by an unknown retired reference.
+  Physical-provider identity remains unverified; no external provider is contacted.
+- Generated clients exercise inspection, idle context reload, same-directory noop,
+  actual same-Project Git-worktree directory change, stale-source refusal and exact
+  Location reload. The paired installed PTY TUI consumes an append action without
+  submitting, reports completion, and rejects a closed original target. Existing
+  transcript entries survive; directory change adds its native location-switch
+  record. This does not requalify every source fence/uncertainty failure matrix or
+  the mounted web controls.
+- Both existing synthetic legacy and released-schema fixtures migrate through the
+  installed Bun importer, retain attachment/answer/completed-compaction history,
+  complete native manual compaction, reopen in a new owned fixture process and
+  continue using the new checkpoint. These are migration-registry cutoff fixtures,
+  not byte-identical historical databases. A separate installed journey completes
+  automatic compaction with configured ceiling 50000, model context 200000 and
+  synthetic previous prompt usage 60000. This is deterministic ceiling/continuation
+  evidence, not provider capacity measurement or the full lower-native-limit matrix.
+
+All executable commands use the approved isolated supervisor. The upstream builder
+has fixed in-tree `packages/app/dist`, `packages/cli/.cache/bun-app-archive.bin` and
+ripgrep-cache paths; these were absent before this build. Their outputs remain
+ignored beneath the approved task root, with only the exact missing x64 ripgrep
+cache entry symlinked to a task-owned payload directory. No unrelated cache was
+deleted. Build warnings (native-config import extensions, CSS optimization and
+chunk size) remain recorded, not treated as a clean lint result.
+
+Exact commands, intermediate harness failures, helper hashes, per-asset hashes,
+consumer identities, runtime/teardown evidence and remaining gates are indexed in
+`/data1/matthew/mkchad-v1-v2/v245/u20-installed-handoff.md`. No production runtime
+fix or test-only production seam was needed. Process-death recovery, transitional
+starting/stopping/failed lifecycle forcing, real-provider capacity, ARM64 execution,
+Windows/macOS and physical Android/touch selection were not qualified by this slice.
+Controlled fixture close/reopen is not crash recovery. Root check, GUI lint,
+generated stability and independent final review remain coordinator-owned gates.
+Default database/channel policy issue 1 is unchanged: all databases here were
+explicit and synthetic. U20 remains incomplete; no deployment, publication,
+architecture parity, performance or full-port completion claim follows.

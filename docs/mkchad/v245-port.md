@@ -846,6 +846,38 @@ the eight-group release-delta correspondence. No further missing retained runtim
 source group was identified by that bounded correspondence; it is not independent
 final review or installed qualification. U20 remains incomplete.
 
+### Compiled x64 qualification and final review checkpoint
+
+With explicit operator approval the builder retrieved its pinned x64 ripgrep
+payload into task-local storage. One real compiled-Bun candidate was built from
+clean `afbe09f5d2e38445b1b9654245f2be61124ec7f2`, tree
+`c6f4e5ef87a5f4c9d52d673796511d741c4a5cea`, then packaged and installed offline.
+Binary SHA-256 is `66512504c751d2b3d1993e60816533b59719fdff64702cffdf6804ce4c55ff5ec`;
+tarball SHA-256 is `0f507d6cafb3dd77d16da9a6c9d7d10ff0fe713883b96e130697ad057d8672a7`.
+The local fixture version is not a selected release. Artifact/helper/web details
+and capability limits are in [release qualification](release-qualification.md).
+
+Coordinator `ce-u20-authoritative-installed`, `-integrated`, `-history` and
+`-compaction` rerun actual installed updater refusal, authenticated serving and
+matching embedded bytes, exact installed CE lifecycle/scratch cleanup/retirement,
+paired TUI/editor, scoped controls, Bun synthetic import/reopen and offline
+compaction. All pass with task child teardown. These are bounded journeys, not
+every lifecycle/failure matrix. Abrupt process death was not exercised.
+The root check, full-port changed GUI lint and generated stability also pass
+(`ce-u20-root-check`, `ce-u20-gui-lint`, `ce-u20-generated-stability`).
+
+Twelve final review lenses completed without tests or project writes; cross-model
+adversarial review could not start because host attestation was unknown, so its
+local fallback ran. The separate validator confirmed ten P2 findings: nested
+scratch baseline precedence, released admission error/placement contracts, Code
+Mode input provenance, five stale-read/original-cache repair cases and portable
+CLI fixture roots. No P0/P1 was reported. Full hydrated findings and the single
+validator batch are task-local in `ce-code-review/final-afbe09/review.json`.
+These findings are **not fixed at this checkpoint**. The caller will address them
+with focused regressions; subsequent runtime edits require a new candidate, not
+relabeling this artifact as final. U20 and full parity remain incomplete; ARM64,
+physical Android/touch selection and owned process-death recovery remain open.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
