@@ -336,6 +336,7 @@ export const make = Effect.gen(function* () {
     executions: new Map(),
   }
   const pruneAncestry = () => {
+    if (ancestry.size === 0) return
     const retained = new Set<SessionSchema.ID>([...controlSessions.values()].flatMap((ids) => [...ids]))
     for (const job of state.resources) {
       for (const id of job.observation.sessions) retained.add(id)
