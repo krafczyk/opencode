@@ -588,6 +588,33 @@ cases, Core typecheck and focused lint pass (`ce-u11-u13-simplify-tests`,
 `ce-u11-u13-simplify-types`, `ce-u11-u13-simplify-lint`). No authorization,
 validation, failure-retention or exact closure check was removed.
 
+### Shared Client control reconciliation
+
+U14 adds exact observational Client repair for original Session metadata, activity,
+inbox, interactions and native adjoining transcript history. Live changes cannot
+be overwritten by older repair reads; deletion/reuse, API replacement and disposal
+revoke stale publication. Loaded adjoining pages, cursors, visible message identity
+and siblings are retained. A TUI lifetime adapter shares these outcomes and refreshes
+the captured/authoritative Location without a second cache protocol. Successful
+reads do not reconstruct lost mutation receipts; mounted controls remain later work.
+
+The additional 2.0 `1241eb8bf2` pending-interaction race fix is adapted at the newer
+Client owner: read-scoped journals retain live permission/Form admissions and
+settlements, including canonical-location global Forms and successful local replies.
+The initial snapshot race assertions failed before production edits; later red
+cases exposed lost live transcript input and stale deletion/404 publication. The
+32 added Client cases and 12 TUI adapter cases drive actual generated APIs/events
+and Solid stores; setup/typing failures are separately recorded in task-local
+`u14-handoff.md` with all 31 receipts.
+
+Coordinator `ce-u14-authoritative-client` passes 152 cases across nine files;
+`ce-u14-authoritative-tui` passes 53 cases across five files. All 84 data cases and
+53 TUI/neighbor cases pass ten repetitions, with final adapter repetitions and
+Client/TUI typechecks, focused lint and whitespace also passing. No public HTTP or
+generated contract changed. Parent-only descendant hydration, mounted web/TUI
+controls, separate inactivity-retention cases and installed qualification remain
+pending, not implied by these read-race fixes.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
@@ -599,7 +626,7 @@ stance or permission for deployment. Exact release-scoped comparison found:
 |---|---|---|
 | `039f9671e6` | Empty legacy revert diff and literal retired-tool denial preservation | Carry into U18 Bun migration/history verification; not yet ported or qualified. |
 | `424542f7c7` | Newer ChatGPT models retain catalog context/input capacity | Upstream 2.4.5's OpenAI model transform no longer applies the blanket capacity override; preserve that newer implementation and eligibility policy. Targeted capacity regression verification remains pending. |
-| `1241eb8bf2` | Live pending interactions survive older read snapshots; parent-only clients hydrate descendant requests | Current Client still replaces permission/Form lists from snapshots. Adapt missing race protection in U14 and qualify descendant hydration in U15/U16 without replacing newer request-tree logic. |
+| `1241eb8bf2` | Live pending interactions survive older read snapshots; parent-only clients hydrate descendant requests | U14 adapts snapshot-race protection, including global Forms, with native history retained. Descendant hydration still needs U15/U16 qualification without replacing newer request-tree logic. |
 | `470a74c535` | Human-input waits survive inactivity sweeps, including cross-Location ancestor retention | Upstream 2.4.5 retains active execution and running background-Job Locations. U3 proves tracked question/permission waits; global Forms and cross-Location ancestor cases still need explicit disposition and verification. |
 
 `f3446f99bd` merges the stop-recovery change and documents the combined release;

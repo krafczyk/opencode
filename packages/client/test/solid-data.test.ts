@@ -4,6 +4,8 @@ import { createRoot, createSignal } from "solid-js"
 import { createData, type CreateDataInput } from "../src/solid"
 import {
   OpenCode,
+  type FormInfo,
+  type PermissionRequest,
   type ModelInfo,
   type OpenCodeEvent,
   type Project,
@@ -20,6 +22,265 @@ const session = (viewed: number): SessionInfo => ({
   time: { created: 0, updated: 0, idle: 2, viewed },
   location: { directory: "/project" },
 })
+
+for (const kind of ["question", "global question", "permission"] as const) {
+  test.each(kind === "permission" ? (["created", "replied"] as const) : (["created", "replied", "cancelled"] as const))(
+    `${kind} snapshot retains a newer %s interaction event`,
+    async (change) => {
+      const requested = Promise.withResolvers<void>()
+      const response = Promise.withResolvers<Response>()
+      const streamStarted = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>()
+      const abort = new AbortController()
+      const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+      const location = { directory: "/project" }
+      const form: FormInfo = {
+        id: "form_pending",
+        sessionID: kind === "global question" ? "global" : "ses_refresh",
+        title: "Questions",
+        fields: [{ key: "q0", type: "string", title: "Continue?" }],
+      }
+      const permission: PermissionRequest = {
+        id: "per_pending",
+        sessionID: "ses_refresh",
+        action: "shell",
+        resources: ["echo hello"],
+      }
+      const item = kind === "permission" ? permission : form
+      const api = OpenCode.make({
+        baseUrl: "http://opencode.local",
+        fetch: (input, init) => {
+          const url = new URL((input instanceof Request ? input : new Request(input, init)).url)
+          if (url.pathname === "/api/event")
+            return Promise.resolve(
+              new Response(
+                new ReadableStream<Uint8Array>({
+                  start(controller) {
+                    streamStarted.resolve(controller)
+                  },
+                }),
+                { headers: { "content-type": "text/event-stream" } },
+              ),
+            )
+          requested.resolve()
+          return response.promise
+        },
+      })
+      const setup = createRoot((dispose) => ({
+        data: createData({
+          api: () => api,
+          directory: location.directory,
+          event: {
+            on: () => () => {},
+            listen(handler) {
+              listeners.add(handler)
+              return () => listeners.delete(handler)
+            },
+          },
+        }),
+        dispose,
+      }))
+      try {
+        const read =
+          kind === "permission"
+            ? setup.data.session.permission.sync(item.sessionID)
+            : setup.data.session.form.sync(item.sessionID, location)
+        await requested.promise
+        const event: OpenCodeEvent = {
+          id: "evt_interaction_snapshot",
+          created: 1,
+          ...(kind === "permission"
+            ? change === "created"
+              ? { type: "permission.asked", data: permission }
+              : { type: "permission.replied", data: { sessionID: item.sessionID, requestID: item.id, reply: "once" } }
+            : change === "created"
+              ? { type: "form.created", location, data: { form } }
+              : change === "replied"
+                ? {
+                    type: "form.replied",
+                    location,
+                    data: { sessionID: item.sessionID, id: item.id, answer: { q0: "yes" } },
+                  }
+                : { type: "form.cancelled", location, data: { sessionID: item.sessionID, id: item.id } }),
+        }
+        const events = api.event.subscribe({ signal: abort.signal })[Symbol.asyncIterator]()
+        const next = events.next()
+        const stream = await streamStarted.promise
+        stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+        const decoded = await next
+        if (decoded.done) throw new Error("Event stream ended before interaction")
+        listeners.forEach((listener) => listener({ name: decoded.value.type, details: decoded.value }))
+        stream.close()
+        await events.return?.()
+        response.resolve(Response.json({ location, data: change === "created" ? [] : [item] }))
+        await read
+        const items =
+          kind === "permission"
+            ? setup.data.session.permission.list(item.sessionID)
+            : setup.data.session.form.list(item.sessionID, location)
+        expect(items?.map((entry) => entry.id) ?? []).toEqual(change === "created" ? [item.id] : [])
+      } finally {
+        abort.abort()
+        response.resolve(Response.json({ location, data: [] }))
+        setup.dispose()
+      }
+    },
+  )
+}
+
+test.each(["created", "cancelled"] as const)(
+  "global Form %s during alias hydration is scoped to the canonical Location",
+  async (change) => {
+    const response = Promise.withResolvers<Response>()
+    const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+    const canonical = { directory: "/canonical" }
+    const other = { directory: "/other" }
+    const form: FormInfo = { id: "form_same", sessionID: "global", title: "Question", fields: [] }
+    const api = OpenCode.make({ baseUrl: "http://opencode.local", fetch: () => response.promise })
+    const setup = createRoot((dispose) => ({
+      data: createData({
+        api: () => api,
+        directory: "/default",
+        event: {
+          on: () => () => {},
+          listen(handler) {
+            listeners.add(handler)
+            return () => listeners.delete(handler)
+          },
+        },
+      }),
+      dispose,
+    }))
+    const emit = (details: OpenCodeEvent) => listeners.forEach((listener) => listener({ name: details.type, details }))
+    try {
+      emit({ id: "evt_other_form", created: 1, type: "form.created", location: other, data: { form } })
+      const read = setup.data.session.form.sync("global", { directory: "/alias" })
+      if (change === "created")
+        emit({ id: "evt_canonical_form", created: 2, type: "form.created", location: canonical, data: { form } })
+      if (change === "cancelled")
+        emit({
+          id: "evt_canonical_cancel",
+          created: 2,
+          type: "form.cancelled",
+          location: canonical,
+          data: { sessionID: "global", id: form.id },
+        })
+      response.resolve(Response.json({ location: canonical, data: change === "created" ? [] : [form] }))
+      await read
+      expect(setup.data.session.form.list("global", canonical)?.map((item) => item.id)).toEqual(
+        change === "created" ? [form.id] : [],
+      )
+      expect(setup.data.session.form.list("global", other)?.map((item) => item.id)).toEqual([form.id])
+      expect(setup.data.session.form.list("global", { directory: "/default" })).toEqual([])
+    } finally {
+      setup.dispose()
+    }
+  },
+)
+
+for (const kind of ["question", "global question", "permission"] as const) {
+  test.each(
+    kind === "permission"
+      ? (["reply", "deleted-reused", "deleted-missing", "api", "disposed", "failure"] as const)
+      : kind === "global question"
+        ? (["reply", "cancel", "default-reply", "api", "disposed", "failure"] as const)
+        : (["reply", "cancel", "deleted-reused", "deleted-missing", "api", "disposed", "failure"] as const),
+  )(`${kind} pending read respects %s settlement and owner lifetime`, async (mode) => {
+    const response = Promise.withResolvers<Response>()
+    const requested = Promise.withResolvers<void>()
+    const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+    const location = { directory: "/project" }
+    const sessionID = kind === "global question" ? "global" : "ses_refresh"
+    const form: FormInfo = { id: "form_pending", sessionID, title: "Question", fields: [] }
+    const permission: PermissionRequest = { id: "per_pending", sessionID, action: "shell", resources: [] }
+    const item = kind === "permission" ? permission : form
+    let reads = 0
+    const api = OpenCode.make({
+      baseUrl: "http://opencode.local",
+      fetch: async (input, init) => {
+        const request = input instanceof Request ? input : new Request(input, init)
+        if (request.method !== "GET") return new Response(null, { status: 204 })
+        if (++reads === 2) {
+          requested.resolve()
+          return response.promise
+        }
+        return Response.json({ location, data: reads === 1 ? [item] : [] })
+      },
+    })
+    const successor = OpenCode.make({
+      baseUrl: "http://successor.invalid",
+      fetch: async () => {
+        throw new Error("unexpected successor read")
+      },
+    })
+    const setup = createRoot((dispose) => {
+      const [client, setClient] = createSignal(api)
+      const data = createData({
+        api: client,
+        directory: location.directory,
+        event: {
+          on: () => () => {},
+          listen(handler) {
+            listeners.add(handler)
+            return () => listeners.delete(handler)
+          },
+        },
+      })
+      return { data, dispose, setClient }
+    })
+    const resource = kind === "permission" ? setup.data.session.permission : setup.data.session.form
+    try {
+      await resource.sync(sessionID, location)
+      resource.invalidate(sessionID, location)
+      const read = resource.sync(sessionID, location)
+      await requested.promise
+      if (mode === "reply") {
+        if (kind === "permission")
+          await setup.data.session.permission.reply({ sessionID, requestID: item.id, decision: "once" })
+        if (kind !== "permission")
+          await setup.data.session.form.reply({ sessionID, formID: item.id, answer: {} }, location)
+      }
+      if (mode === "cancel") await setup.data.session.form.cancel({ sessionID, formID: item.id }, location)
+      if (mode === "default-reply") await setup.data.session.form.reply({ sessionID, formID: item.id, answer: {} })
+      if (mode === "deleted-reused" || mode === "deleted-missing") {
+        const event: OpenCodeEvent = {
+          id: "evt_delete_interaction",
+          created: 2,
+          type: "session.deleted",
+          durable: { aggregateID: sessionID, seq: 1, version: 2 },
+          data: { sessionID },
+        }
+        listeners.forEach((listener) => listener({ name: event.type, details: event }))
+        setup.data.session.remember({ ...session(0), title: "Replacement", time: { created: 3, updated: 3 } })
+      }
+      if (mode === "api") setup.setClient(successor)
+      if (mode === "disposed") setup.dispose()
+      if (mode === "failure") {
+        response.reject(new Error("offline"))
+        await expect(read).rejects.toThrow("Transport")
+        expect(resource.list(sessionID, location)?.map((entry) => entry.id)).toEqual([item.id])
+        await resource.sync(sessionID, location)
+        expect(resource.list(sessionID, location)).toEqual([])
+        return
+      }
+      if (mode === "deleted-missing") {
+        response.resolve(
+          Response.json({ _tag: "SessionNotFoundError", sessionID, message: "Old snapshot" }, { status: 404 }),
+        )
+        await expect(read).rejects.toMatchObject({ _tag: "SessionNotFoundError" })
+        expect(setup.data.session.get(sessionID)?.title).toBe("Replacement")
+        return
+      }
+      response.resolve(Response.json({ location, data: [item] }))
+      await read
+      if (mode === "reply" || mode === "cancel" || mode === "default-reply") await resource.sync(sessionID, location)
+      const retained = mode === "api" || mode === "disposed"
+      expect(resource.list(sessionID, location)?.map((entry) => entry.id) ?? []).toEqual(retained ? [item.id] : [])
+    } finally {
+      response.resolve(Response.json({ location, data: [] }))
+      setup.dispose()
+    }
+  })
+}
 
 test("uses the configured initial window and retains normal cursor page sizes", async () => {
   const requests: { limit: string | null; cursor: string | null }[] = []
@@ -55,6 +316,127 @@ test("uses the configured initial window and retains normal cursor page sizes", 
     ])
     expect(setup.data.session.message.list("ses_refresh").map((message) => message.id)).toEqual(["msg_1", "msg_2"])
   } finally {
+    setup.dispose()
+  }
+})
+
+test("exact reconciliation refreshes selected status without evicting loaded history or siblings", async () => {
+  const setup = transcript(notes(1, 45))
+  try {
+    setup.data.session.remember(session(0))
+    setup.data.session.remember({ ...session(0), id: "ses_other", title: "Sibling" })
+    setup.data.session.setStatus("ses_refresh", "running")
+    setup.data.session.setStatus("ses_other", "running")
+    await setup.data.session.message.sync("ses_refresh")
+    await setup.data.session.message.loadMore("ses_refresh")
+    const oldest = setup.data.session.message.get("ses_refresh", "msg_006")
+    setup.server.messages = notes(1, 50)
+    const repaired = await setup.data.session.reconcile("ses_refresh", { after: {} })
+    expect(repaired.id).toBe("ses_refresh")
+    expect(setup.ids()).toEqual(notes(6, 50).map((item) => item.id))
+    expect(setup.data.session.message.get("ses_refresh", "msg_006")).toBe(oldest)
+    expect(setup.data.session.status("ses_refresh")).toBe("idle")
+    expect(setup.data.session.status("ses_other")).toBe("running")
+    expect(setup.data.session.get("ses_other")?.title).toBe("Sibling")
+    await setup.data.session.message.loadMore("ses_refresh")
+    expect(setup.ids()).toEqual(notes(1, 50).map((item) => item.id))
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("exact reconciliation waits for older fills and gives a later control attempt a fresh read", async () => {
+  const reads = Array.from({ length: 3 }, () => ({
+    started: Promise.withResolvers<void>(),
+    response: Promise.withResolvers<Response>(),
+  }))
+  let metadataReads = 0
+  const api = OpenCode.make({
+    baseUrl: "http://opencode.local",
+    fetch: async (input, init) => {
+      const path = new URL((input instanceof Request ? input : new Request(input, init)).url).pathname
+      if (path === "/api/session/ses_refresh") {
+        const read = reads[metadataReads++]
+        if (!read) throw new Error("Unexpected metadata read")
+        read.started.resolve()
+        return read.response.promise
+      }
+      return Response.json({ data: path.endsWith("/active") ? {} : [], cursor: {} })
+    },
+  })
+  const setup = createRoot((dispose) => ({
+    data: createData({ api: () => api, directory: "/project", event: { on: () => () => {}, listen: () => () => {} } }),
+    dispose,
+  }))
+  try {
+    const fill = setup.data.session.sync("ses_refresh")
+    await reads[0].started.promise
+    const after = {}
+    const first = setup.data.session.reconcile("ses_refresh", { after })
+    expect(setup.data.session.reconcile("ses_refresh", { after })).toBe(first)
+    const second = setup.data.session.reconcile("ses_refresh", { after: {} })
+    expect(metadataReads).toBe(1)
+    reads[0].response.resolve(Response.json({ data: session(1) }))
+    await fill
+    await reads[1].started.promise
+    reads[1].response.resolve(Response.json({ data: session(2) }))
+    expect((await first).time.viewed).toBe(2)
+    await reads[2].started.promise
+    reads[2].response.resolve(Response.json({ data: session(3) }))
+    expect((await second).time.viewed).toBe(3)
+    expect(metadataReads).toBe(3)
+  } finally {
+    reads.forEach((read) => read.response.resolve(Response.json({ data: session(0) })))
+    setup.dispose()
+  }
+})
+
+test("exact reconciliation retains a live transcript admission over an older page", async () => {
+  const requested = Promise.withResolvers<void>()
+  const response = Promise.withResolvers<Response>()
+  const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+  const api = OpenCode.make({
+    baseUrl: "http://opencode.local",
+    fetch: async (input, init) => {
+      const path = new URL((input instanceof Request ? input : new Request(input, init)).url).pathname
+      if (path === "/api/session/ses_refresh") return Response.json({ data: session(0) })
+      if (path.endsWith("/message")) {
+        requested.resolve()
+        return response.promise
+      }
+      return Response.json({ data: path.endsWith("/active") ? {} : [] })
+    },
+  })
+  const setup = createRoot((dispose) => ({
+    data: createData({
+      api: () => api,
+      directory: "/project",
+      event: {
+        on: () => () => {},
+        listen(handler) {
+          listeners.add(handler)
+          return () => listeners.delete(handler)
+        },
+      },
+    }),
+    dispose,
+  }))
+  try {
+    const repair = setup.data.session.reconcile("ses_refresh")
+    await requested.promise
+    const event: OpenCodeEvent = {
+      id: "evt_live_repair",
+      type: "session.synthetic",
+      created: 2,
+      durable: { aggregateID: "ses_refresh", seq: 1, version: 1 },
+      data: { sessionID: "ses_refresh", text: "Live" },
+    }
+    listeners.forEach((listener) => listener({ name: event.type, details: event }))
+    response.resolve(Response.json({ data: [], cursor: {} }))
+    await repair
+    expect(setup.data.session.message.list("ses_refresh")).toMatchObject([{ id: "msg_live_repair", text: "Live" }])
+  } finally {
+    response.resolve(Response.json({ data: [], cursor: {} }))
     setup.dispose()
   }
 })
@@ -2146,6 +2528,8 @@ function transcript(messages: SessionMessageInfo[]) {
       const url = new URL((input instanceof Request ? input : new Request(input, init)).url)
       const path = url.pathname.replace(/^\/api\/session(\/ses_refresh)?\/?/, "")
       if (path === "") return Response.json({ data: session(0) })
+      if (url.pathname === "/api/session/active") return Response.json({ data: {} })
+      if (path === "form" || path === "permission") return Response.json({ data: [] })
       if (path === "inbox") return Response.json({ data: [] })
       const request = path + decodeURIComponent(url.search)
       server.requests.push(request)
