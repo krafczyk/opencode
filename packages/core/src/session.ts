@@ -152,9 +152,9 @@ export interface Interface {
   ) => Effect.Effect<A, E | MkChadControls.InProgress, R>
   /** Wait interruptibly for currently conflicting controls, granting no claim. Retry ordinary admission after every wake; release completion resource gates before waiting. */
   readonly whenAdmissionOpen: (target: MkChadAdmission.Target) => Effect.Effect<void>
-  /** Admit authenticated user input with host-owned origin. Optional strict request identity reuses the first exact result and refuses conflicting/lost retries. Children remain internal; may wake native execution. */
+  /** Admit external authenticated user input with host-owned origin and prompt placement/error semantics. Model-authored internal router calls use prompt instead. Optional strict request identity reuses the first exact result and refuses conflicting/lost retries. Children remain internal; may wake native execution. */
   readonly userPrompt: Interface["prompt"]
-  /** Execute an authenticated command once per optional strict request. Its one-use prompt continuation is bound to this Session epoch and callback lifetime; children never gain direct origin. */
+  /** Execute an external authenticated command once per optional strict request, with command placement/error semantics. Internal router calls use command instead. Its one-use prompt continuation is bound to this Session epoch and callback lifetime; children never gain direct origin. */
   readonly userCommand: Interface["command"]
   /** Read detached process-local delivery batches for an existing Session without waking or reconstructing authority. Unknown Sessions fail NotFoundError. */
   readonly delivery: (sessionID: SessionSchema.ID) => Effect.Effect<DeliverySnapshot, NotFoundError>
@@ -263,7 +263,7 @@ export interface Interface {
     cwd: Environment.Place | undefined
   }) => Effect.Effect<void, NotFoundError>
   readonly move: SessionMove.Interface["move"]
-  /** Prepare/admit native input, optionally waking execution. Fresh Session/exact-Location controls refuse InProgress before preparation; earlier claimed work drains before control entry. Native identity/reconciliation/attachment errors and onAccepted durability semantics are unchanged. Claims never span provider completion. */
+  /** Prepare/admit native input, optionally waking execution. Optional expectedPlacement compares fresh implicit-local project/directory before preparation and final admission, failing SubmissionConflict for stale new input; durable-ID retries retain first admission. Controls refuse InProgress before preparation. Native identity/attachment and onAccepted durability semantics remain unchanged; claims never span provider completion. */
   readonly prompt: (
     input: Parameters<Session.Handle["prompt"]>[0] & {
       sessionID: SessionSchema.ID
@@ -276,6 +276,12 @@ export interface Interface {
   readonly generate: (
     input: Omit<SessionGenerate.Input, "session"> & { sessionID: SessionSchema.ID },
   ) => Effect.Effect<SessionGenerate.Result, NotFoundError | SessionGenerate.Error>
+  /** Execute a native command with attachments and delivery. Optional expectedPlacement
+   * checks fresh implicit-local project/directory before preparation and callback dispatch,
+   * and follows direct expansion through final prompt admission. Mismatch fails
+   * SubmissionConflict before dispatch; omission follows Session identity. Callback side effects
+   * and optional strict-request replay remain native-owned; returns void or native errors.
+   */
   readonly command: (input: {
     sessionID: SessionSchema.ID
     command: string
@@ -285,6 +291,7 @@ export interface Interface {
     skills?: PromptInput.Prompt["skills"]
     delivery?: SessionInbox.Delivery
     request?: SessionSubmission.Request
+    expectedPlacement?: SessionSchema.ExpectedPlacement
   }) => Effect.Effect<
     void,
     | NotFoundError
@@ -294,6 +301,12 @@ export interface Interface {
     | SessionSubmission.Conflict
     | MkChadControls.InProgress
   >
+  /** Dispatch one server-owned Shell and observe its completion. Optional expectedPlacement
+   * checks fresh implicit-local placement before preparation and after Shell hooks before
+   * dispatch, failing SubmissionConflict without spawning. Omission follows Session identity;
+   * dispatched work retains its original owner across moves. Startup failures map to
+   * ShellStartError; native completion records an internal synthetic notification.
+   */
   readonly shell: (
     input: Parameters<Session.Handle["shell"]>[0] & { sessionID: SessionSchema.ID },
   ) => ReturnType<Session.Handle["shell"]>
@@ -313,6 +326,11 @@ export interface Interface {
     sessionID: SessionSchema.ID,
   ) => Effect.Effect<void, NotFoundError | ClosedError | SessionRunner.RunError | MkChadControls.InProgress>
   readonly interrupt: (sessionID: SessionSchema.ID, options?: { readonly resume?: boolean }) => Effect.Effect<boolean>
+  /** Admit internal notification text/metadata, optionally waking execution unless reverted.
+   * Optional expectedPlacement checks fresh implicit-local placement at serialized admission;
+   * stale new work or identity reuse conflicts fail SyntheticConflictError. Durable-ID replay
+   * returns the first admission, even after delivery/move; omission follows Session identity.
+   */
   readonly synthetic: (
     input: Parameters<Session.Handle["synthetic"]>[0] & { sessionID: SessionSchema.ID },
   ) => ReturnType<Session.Handle["synthetic"]>
@@ -387,6 +405,7 @@ const layer = Layer.effect(
             payload.sessionID,
             Effect.gen(function* () {
               const session = yield* result.get(payload.sessionID)
+              yield* SessionSubmission.checkPlacement(session, payload.expectedPlacement)
               return { session, epoch: submissions.read(payload.sessionID).epoch }
             }),
           )
@@ -409,19 +428,35 @@ const layer = Layer.effect(
                       used = true
                       return sessions
                         .forSession(payload.sessionID)
-                        .prompt({ ...expanded, delivery: payload.delivery }, undefined, {
-                          origin: "direct",
-                          original,
-                          requestID: request?.id,
-                          strict: !!request,
-                          epoch,
-                          active: () => active,
-                        })
+                        .prompt(
+                          { ...expanded, delivery: payload.delivery, expectedPlacement: payload.expectedPlacement },
+                          undefined,
+                          {
+                            origin: "direct",
+                            original,
+                            requestID: request?.id,
+                            strict: !!request,
+                            epoch,
+                            active: () => active,
+                          },
+                        )
                         .pipe(Effect.asVoid)
                     }),
                 }
               : undefined
-          return yield* SessionCommand.execute({ ...payload, session, submission }).pipe(
+          const validate = SessionAdmission.serialized(
+            payload.sessionID,
+            result.get(payload.sessionID).pipe(
+              Effect.tap((session) => SessionSubmission.checkPlacement(session, payload.expectedPlacement)),
+              Effect.asVoid,
+            ),
+          )
+          return yield* SessionCommand.execute({
+            ...payload,
+            session,
+            submission,
+            validate: payload.expectedPlacement ? validate : undefined,
+          }).pipe(
             Effect.provideService(Instance.Service, instances),
             Effect.provideService(Database.Service, database),
             Effect.ensuring(

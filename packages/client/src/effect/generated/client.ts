@@ -652,6 +652,7 @@ const EndpointSessionPrompt = (raw: RawClient["server.session"]) => (input: Sess
         files: input["files"],
         agents: input["agents"],
         skills: input["skills"],
+        expectedPlacement: input["expectedPlacement"],
         metadata: input["metadata"],
         delivery: input["delivery"],
         resume: input["resume"],
@@ -673,6 +674,7 @@ const EndpointSessionCommand = (raw: RawClient["server.session"]) => (input: Ses
         files: input["files"],
         agents: input["agents"],
         skills: input["skills"],
+        expectedPlacement: input["expectedPlacement"],
         delivery: input["delivery"],
         request: input["request"],
       },
@@ -687,6 +689,7 @@ const EndpointSessionSynthetic = (raw: RawClient["server.session"]) => (input: S
         id: input["id"],
         text: input["text"],
         description: input["description"],
+        expectedPlacement: input["expectedPlacement"],
         metadata: input["metadata"],
         delivery: input["delivery"],
         resume: input["resume"],
@@ -701,7 +704,7 @@ const EndpointSessionShell = (raw: RawClient["server.session"]) => (input: Sessi
   preserveEffect<SessionShellOutput>()(
     raw["session.shell"]({
       params: { sessionID: input["sessionID"] },
-      payload: { id: input["id"], command: input["command"] },
+      payload: { id: input["id"], command: input["command"], expectedPlacement: input["expectedPlacement"] },
     }).pipe(Effect.mapError(mapClientError)),
   )
 

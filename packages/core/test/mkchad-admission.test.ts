@@ -87,6 +87,78 @@ const refused = <A, E, R>(effect: Effect.Effect<A, E, R>, scope: "session" | "lo
     }),
   )
 
+it.live("captured native placement rechecks after delayed prompt preparation without admitting or waking", () =>
+  Effect.gen(function* () {
+    const f = yield* setup
+    const entered = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined))
+    yield* Context.get(f.context, PluginHooks.Service).register("session", "prompt", () =>
+      Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    )
+    const pending = yield* f.sessions
+      .prompt({
+        sessionID: f.selected.id,
+        text: "captured",
+        resume: false,
+        expectedPlacement: { projectID: f.selected.projectID, directory: f.selected.location.directory },
+      })
+      .pipe(Effect.forkScoped({ startImmediately: true }))
+    yield* Deferred.await(entered)
+    const destination = yield* tmpdirScoped()
+    const bus = yield* Bus.Service
+    yield* bus.publish(SessionEvent.Moved, {
+      sessionID: f.selected.id,
+      projectID: f.selected.projectID,
+      location: { directory: AbsolutePath.make(destination.path) },
+      subpath: f.selected.subpath,
+    })
+    yield* Deferred.succeed(release, undefined)
+    const result = yield* Fiber.await(pending)
+    expect(Exit.isFailure(result)).toBe(true)
+    if (Exit.isFailure(result)) expect(Cause.squash(result.cause)).toMatchObject({ _tag: "Session.SubmissionConflict" })
+    expect(yield* f.sessions.inbox(f.selected.id)).toEqual([])
+    expect(yield* f.sessions.active).toEqual(new Set())
+  }),
+)
+
+it.live("captured native placement rechecks after Shell hooks before process dispatch", () =>
+  Effect.gen(function* () {
+    const f = yield* setup
+    const entered = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined))
+    yield* Context.get(f.context, PluginHooks.Service).register("shell", "create.before", () =>
+      Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    )
+    const pending = yield* f.sessions
+      .shell({
+        sessionID: f.selected.id,
+        command: process.platform === "win32" ? "Write-Output stale" : ":",
+        expectedPlacement: { projectID: f.selected.projectID, directory: f.selected.location.directory },
+      })
+      .pipe(Effect.forkScoped({ startImmediately: true }))
+    yield* Deferred.await(entered)
+    const destination = yield* tmpdirScoped()
+    const bus = yield* Bus.Service
+    yield* bus.publish(SessionEvent.Moved, {
+      sessionID: f.selected.id,
+      projectID: f.selected.projectID,
+      location: { directory: AbsolutePath.make(destination.path) },
+      subpath: f.selected.subpath,
+    })
+    yield* Deferred.succeed(release, undefined)
+    const result = yield* Fiber.await(pending)
+    expect(Exit.isFailure(result)).toBe(true)
+    if (Exit.isFailure(result)) expect(Cause.squash(result.cause)).toMatchObject({ _tag: "Session.SubmissionConflict" })
+    expect(yield* Context.get(f.context, Shell.Service).list()).toEqual([])
+    expect(yield* f.sessions.inbox(f.selected.id)).toEqual([])
+    expect((yield* f.sessions.messages({ sessionID: f.selected.id })).map((message) => message.type)).toEqual([
+      "location-switched",
+    ])
+  }),
+)
+
 it.live(
   "an exact Session control refuses overlapping prompt admission before preparation while unrelated Sessions proceed",
   () =>

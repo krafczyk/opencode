@@ -1,3 +1,4 @@
+/** Browser-safe native Session contracts. Optional captured placement targets input, never grants authority. */
 export * as Session from "./session.js"
 
 import { Effect, Result, Schema, SchemaGetter, SchemaParser } from "effect"
@@ -18,6 +19,21 @@ import { SessionFork } from "./session-fork.js"
 
 export const ID = SessionID
 export type ID = SessionID
+
+/** Optional captured projectID/directory for native input admission. Fresh implicit-local
+ * placement must match before preparation and final admission/dispatch; mismatch
+ * refuses with conflict without admitting new work. Omission follows the Session ID.
+ * Durable-ID retries retain the original admission. No authentication or authorization is granted.
+ */
+export interface ExpectedPlacement extends Schema.Schema.Type<typeof ExpectedPlacement> {}
+export const ExpectedPlacement = Schema.Struct({
+  projectID: Project.ID,
+  directory: AbsolutePath,
+}).annotate({
+  identifier: "Session.ExpectedPlacement",
+  description:
+    "Optional captured editor project/directory precondition, checked against fresh implicit-local Session placement before preparation and final admission/dispatch. Mismatch refuses with conflict; omission follows the Session ID and durable-ID retries retain first admission. Targeting only, not authentication or authorization.",
+})
 
 export const Metadata = SessionMetadata
 export type Metadata = SessionMetadata

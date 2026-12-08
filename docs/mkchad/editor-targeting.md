@@ -86,6 +86,26 @@ only. Delayed selection/admission rechecks the mounted target and deadline. Lost
 register/claim/ack responses stop that generation, display recovery guidance, and
 never replay mutation. Already admitted work is not cancelled by UI disposal.
 
+### Native input placement precondition
+
+Prompt, command, synthetic and Shell inputs accept optional
+`expectedPlacement: { projectID, directory }`, where `projectID` is the captured
+Project ID and `directory` is the captured absolute Location directory. The native
+owner checks fresh **implicit-local** Session placement before preparation and
+again at final admission/dispatch: prompt after attachment/hooks, command after
+activation before its callback (and through direct prompt expansion), Shell after
+its hooks immediately before process dispatch. Synthetic admission has one serialized
+boundary. A different project/directory or explicit workspace refuses with HTTP 409
+before admitting new input or dispatching work. This is targeting, not authorization.
+
+Editor-origin composer submissions carry the captured relay target's placement
+through prompt, command, editor-context synthetic and Shell calls. Local target
+and deadline checks alone cannot detect a server move whose event is delayed.
+Omitting the precondition preserves normal Session-ID-following behavior. Replaying
+an already-admitted user/synthetic durable ID retains its first admission, including
+after delivery or a move; optional strict request identities retain their existing
+exact-payload replay/conflict contract. Rejection never automatically resends work.
+
 ## Trusted child placement
 
 Host-selected `SubagentChild.directory`, `environment`, `files`, `agents` and

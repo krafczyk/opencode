@@ -1,10 +1,15 @@
 /** Exact-target relay consumer. Native UI callbacks own effects; transport loss never replays a mutation. */
 import type { OpenCodeClient } from "@opencode/client"
 import { MkchadEditor } from "@opencode/schema/mkchad-editor"
+import type { Session } from "@opencode/schema/session"
 import { Schema } from "effect"
 
-/** Private native dispatch context. valid fences lifetime/deadline at delayed action boundaries; wait bounds observation without cancelling or repeating admitted work. */
+/** Private native dispatch context. expectedPlacement carries the captured target's
+ * project/directory to server admission even if move events are delayed. valid fences
+ * local lifetime/deadline; wait bounds observation without cancelling/repeating admitted work.
+ */
 export type EditorInvocation = {
+  readonly expectedPlacement: Session.ExpectedPlacement
   readonly valid: () => boolean
   readonly wait: <A>(work: Promise<A>) => Promise<A>
 }
@@ -53,6 +58,7 @@ export function createEditorExecutor(input: Actions) {
           if (!same(delivery.target)) return "stale"
           const signal = AbortSignal.timeout(Math.max(1, delivery.expiresAt - Date.now()))
           const invocation: EditorInvocation = {
+            expectedPlacement: { projectID: delivery.target.projectID, directory: delivery.target.location.directory },
             valid: () => !signal.aborted && Date.now() < delivery.expiresAt && same(delivery.target),
             wait: (work) => wait(work, signal),
           }

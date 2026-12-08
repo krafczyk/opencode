@@ -245,6 +245,7 @@ export type SessionPromptInput = {
   readonly files?: ReadonlyArray<PromptInput.FileAttachment> | undefined
   readonly agents?: ReadonlyArray<AgentAttachment> | undefined
   readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
+  readonly expectedPlacement?: Session.ExpectedPlacement | undefined
   readonly metadata?: { readonly [x: string]: unknown } | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
   readonly resume?: boolean | undefined
@@ -260,6 +261,7 @@ export type SessionCommandInput = {
   readonly files?: ReadonlyArray<PromptInput.FileAttachment> | undefined
   readonly agents?: ReadonlyArray<AgentAttachment> | undefined
   readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
+  readonly expectedPlacement?: Session.ExpectedPlacement | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
   readonly request?: { readonly id: string; readonly retry?: boolean | undefined } | undefined
 }
@@ -271,6 +273,7 @@ export type SessionSyntheticInput = {
   readonly id?: SessionMessage.ID | undefined
   readonly text: string
   readonly description?: string | undefined
+  readonly expectedPlacement?: Session.ExpectedPlacement | undefined
   readonly metadata?: { readonly [x: string]: unknown } | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
   readonly resume?: boolean | undefined
@@ -284,6 +287,7 @@ export type SessionShellInput = {
   readonly sessionID: Session.ID
   readonly id?: SessionMessage.ID | undefined
   readonly command: string
+  readonly expectedPlacement?: Session.ExpectedPlacement | undefined
 }
 export type SessionShellOutput = void
 export type SessionShellOperation<E = never> = (input: SessionShellInput) => Effect.Effect<SessionShellOutput, E>

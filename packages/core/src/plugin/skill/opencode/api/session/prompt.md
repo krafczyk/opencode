@@ -2,7 +2,7 @@
 
 ## POST /api/session/{sessionID}/prompt
 
-Send authenticated user input and start the agent unless resume is false. Returns once queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or session.execution.* events, then read GET /api/session/:sessionID/message. Optional request binds a bounded strict identity to the exact original session/payload/delivery; identical retries reuse admission, conflicts or unknown retry=true return 409. Ownership is host-local, not JSON origin metadata; restart refuses retained identities.
+Send authenticated user input and start the agent unless resume is false. Returns once queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or session.execution.* events, then read GET /api/session/:sessionID/message. Optional request binds a bounded strict identity to the exact original session/payload/delivery; identical retries reuse admission, conflicts or unknown retry=true return 409. Optional expectedPlacement checks fresh implicit-local project/directory before preparation and final admission; stale new input returns 409, omission follows the Session ID and durable-ID retries retain first admission. Overlapping scoped controls return 400 InvalidRequestError with kind=control_in_progress. Origin is host-owned: model-authored Code Mode router input remains internal regardless of JSON or headers. Restart refuses retained identities.
 
 Body:
 - `id?: string` Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409.
@@ -10,6 +10,7 @@ Body:
 - `files?: PromptInput.FileAttachment[]`
 - `agents?: Prompt.AgentAttachment[]`
 - `skills?: PromptInput.SkillAttachment[]`
+- `expectedPlacement?: Session.ExpectedPlacement`
 - `metadata?: Record<string, unknown>` Stored on the message. The model doesn't see it.
 - `delivery?: "steer" | "queue"` steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.
 - `resume?: boolean` false adds the message to the inbox without starting the agent; it is delivered the next time the session runs.
@@ -26,5 +27,6 @@ Returns: `{ data: Session.Inbox.User }`
 - `Prompt.SkillAttachment`: `{ id: string; name: string; text?: string; mention?: Prompt.Mention }`
 - `PromptInput.FileAttachment`: `{ uri: string; source?: Prompt.FileSource; name?: string; description?: string; mention?: Prompt.Mention }`
 - `PromptInput.SkillAttachment`: `{ id: string; mention?: Prompt.Mention }`
+- `Session.ExpectedPlacement`: `{ projectID: string; directory: string }` Optional captured editor project/directory precondition, checked against fresh implicit-local Session placement before preparation and final admission/dispatch. Mismatch refuses with conflict; omission follows the Session ID and durable-ID retries retain first admission. Targeting only, not authentication or authorization.
 - `Session.Inbox.User`: `{ id: string; sessionID: string; time: { created }; type: "user"; payload: Session.Inbox.UserPayload; delivery: "steer" | "queue" }`
 - `Session.Inbox.UserPayload`: `{ text: string; files?: Prompt.FileAttachment[]; agents?: Prompt.AgentAttachment[]; skills?: Prompt.SkillAttachment[]; metadata?: Record<string, unknown> }`

@@ -3959,6 +3959,7 @@ export type SessionPromptInput = {
         readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
       }>
     | undefined
+  readonly expectedPlacement?: { readonly projectID: string; readonly directory: string } | undefined
   readonly metadata?: { readonly [x: string]: JsonValue } | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
   readonly resume?: boolean | null | undefined
@@ -3992,6 +3993,7 @@ export type SessionCommandInput = {
         readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
       }>
     | undefined
+  readonly expectedPlacement?: { readonly projectID: string; readonly directory: string } | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
   readonly request?: { readonly id: string; readonly retry?: boolean | null } | null | undefined
 }
@@ -4003,6 +4005,7 @@ export type SessionSyntheticInput = {
   readonly id?: string | null | undefined
   readonly text: string
   readonly description?: string | null | undefined
+  readonly expectedPlacement?: { readonly projectID: string; readonly directory: string } | undefined
   readonly metadata?: { readonly [x: string]: JsonValue } | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
   readonly resume?: boolean | null | undefined
@@ -4012,8 +4015,9 @@ export type SessionSyntheticOutput = { data: SessionInboxSynthetic }["data"]
 
 export type SessionShellInput = {
   readonly sessionID: string
-  readonly id?: string | undefined
+  readonly id?: string | null | undefined
   readonly command: string
+  readonly expectedPlacement?: { readonly projectID: string; readonly directory: string } | undefined
 }
 
 export type SessionShellOutput = void

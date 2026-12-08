@@ -8,12 +8,12 @@ import { HttpServerRequest } from "effect/http"
 import { requestRef } from "../location"
 import type { Session } from "@opencode/schema/session"
 import { missingSession } from "./session-error"
-import { ConflictError } from "@opencode/protocol/errors"
+import { InvalidRequestError } from "@opencode/protocol/errors"
 import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 
-/** Map cooperative admission refusal to the existing HTTP conflict contract; reveal scope only, never a local ownership token. */
+/** Map cooperative admission refusal to released HTTP 400/control_in_progress; reveal scope only, never a local ownership token. Genuine identity/submission conflicts remain HTTP 409. */
 export const controlInProgress = (error: MkChadControls.InProgress) =>
-  new ConflictError({ message: `${error.scope} control in progress` })
+  new InvalidRequestError({ kind: "control_in_progress", message: `MkChad ${error.scope} control in progress` })
 
 /** Forward decoded exact Session targets once. Inspection observes; context reload settles owned activity; idle directory change atomically commits placement/registration/baseline. Map missing identity to HTTP not-found and propagate postcommit uncertainty; never retry, boot a replacement Location, request a provider or serialize ownership. */
 export const mkchadControls = Effect.gen(function* () {

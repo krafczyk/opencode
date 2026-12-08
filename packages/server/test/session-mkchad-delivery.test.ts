@@ -8,19 +8,124 @@ import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Plugin } from "@opencode/core/plugin"
 import { SessionInbox } from "@opencode/core/session/inbox"
+import { Bus } from "@opencode/core/bus"
+import { SessionEvent } from "@opencode/core/session/event"
 import { fromPromise } from "@opencode/plugin/promise/adapter"
 import type { MkChadDomain } from "@opencode/plugin/promise/mkchad"
 import type { SessionDomain } from "@opencode/plugin/promise/session"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { Global } from "@opencode/util/global"
-import { AbsolutePath } from "@opencode/schema/schema"
+import { AbsolutePath, RelativePath } from "@opencode/schema/schema"
 import { Context, Effect, Exit, Fiber, Layer, Schema, Stream } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
 import { tempGlobalLayer } from "../../core/test/fixture/global"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { createRoutes } from "../src/routes"
+
+it.live(
+  "retained HTTP expectedPlacement refuses already-moved native input while omitted placement follows the Session",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const destination = yield* tmpdirScoped()
+      const context = yield* Layer.build(
+        createRoutes(
+          {
+            password: "placement-fixture",
+            database: { path: ":memory:" },
+            models: { fetch: false },
+            fs: { filewatcher: false },
+          },
+          () => [],
+          [Global.node.replace(tempGlobalLayer)],
+        ).pipe(Layer.provide(HttpServer.layerServices)),
+      )
+      const sessions = Context.get(context, Session.Service)
+      const selected = yield* sessions.create({ location: { directory: AbsolutePath.make(dir.path) } })
+      const handler = Context.get(context, HttpRouter.HttpRouter)
+        .asHttpEffect()
+        .pipe(HttpEffect.toWebHandlerWith(context))
+      const request = (route: string, body: unknown) =>
+        Effect.promise(() =>
+          handler(
+            new Request(`http://opencode.local/api/session/${selected.id}/${route}`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Basic ${btoa("opencode:placement-fixture")}`,
+              },
+              body: JSON.stringify(body),
+            }),
+          ),
+        )
+      const expectedPlacement = { projectID: selected.projectID, directory: selected.location.directory }
+      const first = yield* sessions.prompt({
+        sessionID: selected.id,
+        text: "first admission",
+        resume: false,
+        expectedPlacement,
+      })
+      const synthetic = yield* sessions.synthetic({
+        sessionID: selected.id,
+        text: "first notification",
+        resume: false,
+        expectedPlacement,
+      })
+      yield* Context.get(context, Bus.Service).publish(SessionEvent.Moved, {
+        sessionID: selected.id,
+        projectID: selected.projectID,
+        location: { directory: AbsolutePath.make(destination.path) },
+        subpath: RelativePath.make(""),
+      })
+      const responses = yield* Effect.forEach(
+        [
+          [
+            "prompt",
+            { text: "stale", resume: false, files: [{ uri: new URL(`file://${dir.path}/must-not-prepare`).href }] },
+          ],
+          ["command", { name: "must-not-dispatch", text: "stale" }],
+          ["synthetic", { text: "stale", resume: false }],
+          ["shell", { command: process.platform === "win32" ? "Write-Output stale" : ":" }],
+        ] as const,
+        ([route, body]) => request(route, { ...body, expectedPlacement }),
+      )
+      expect(responses.map((response) => response.status)).toEqual([409, 409, 409, 409])
+      expect((yield* sessions.inbox(selected.id)).map((item) => item.id)).toEqual([first.id, synthetic.id])
+      // Durable-ID replay retains the first admission even when its captured placement is now stale.
+      expect(
+        (yield* request("prompt", { id: first.id, text: "ignored retry", resume: false, expectedPlacement })).status,
+      ).toBe(200)
+      expect(
+        (yield* request("synthetic", {
+          id: synthetic.id,
+          text: "ignored notification retry",
+          resume: false,
+          expectedPlacement,
+        })).status,
+      ).toBe(200)
+      expect((yield* request("synthetic", { id: first.id, text: "wrong kind", resume: false })).status).toBe(409)
+      const inbox = yield* SessionInbox.make().pipe(Effect.provideContext(context))
+      yield* inbox.promote(selected.id, "steer")
+      expect(
+        (yield* request("prompt", { id: first.id, text: "ignored delivered retry", resume: false, expectedPlacement }))
+          .status,
+      ).toBe(200)
+      expect(
+        (yield* request("synthetic", {
+          id: synthetic.id,
+          text: "ignored delivered notification retry",
+          resume: false,
+          expectedPlacement,
+        })).status,
+      ).toBe(200)
+      expect((yield* request("prompt", { text: "follow Session", resume: false })).status).toBe(200)
+      expect((yield* sessions.inbox(selected.id)).map((item) => item.payload)).toMatchObject([
+        { text: "follow Session" },
+      ])
+    }),
+)
 
 it.live("Server owns origin before actual provider/tool calls", () =>
   Effect.gen(function* () {
