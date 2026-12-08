@@ -74,7 +74,7 @@ test("refuses unsupported targets and malformed managed labels", () => {
     expect(() => createManifest({ target: "linux-x64", version: invalid })).toThrow("MkChad version")
 })
 
-test.each(["name", "version", "cpu", "libc", "family", "source", "binary", "web"])(
+test.each(["name", "version", "cpu", "libc", "family", "source", "identity", "binary", "web", "web-checksum"])(
   "refuses wrong inner %s without producing a package",
   async (field) => {
     const data = await fixture()
@@ -85,8 +85,14 @@ test.each(["name", "version", "cpu", "libc", "family", "source", "binary", "web"
     if (field === "libc") wrong.libc = ["musl"]
     if (field === "family") wrong.mkchad.family = "upstream-v2"
     if (field === "source") wrong.mkchad.upstreamCommit = "0".repeat(40)
+    if (field === "identity") wrong.mkchad.upstreamCommit = "891bb1b"
     if (field === "binary") await Bun.write(path.join(data.root, "bin/opencode"), "changed")
     if (field === "web") await fs.rm(path.join(data.root, "app-archive.bin"))
+    if (field === "web-checksum")
+      await Bun.write(
+        path.join(data.root, "app-archive.bin"),
+        AppArchive.encode([["index.html", brotliCompressSync(Buffer.from("<html>changed</html>"))]]),
+      )
     await Bun.write(path.join(data.root, "package.json"), JSON.stringify(wrong))
     await expect(packageMkchadRelease(data.input)).rejects.toThrow()
     expect(await Bun.file(path.join(data.input.outputDir, `opencode-ai-${version}-linux-x64.tgz`)).exists()).toBe(false)

@@ -787,6 +787,39 @@ qualification. Offline compaction runs the native service, not a real-provider/f
 runner journey. Compiled/installed migration, architecture/platform qualification,
 physical Android/touch selection and U19–U20 remain open; no live data was accessed.
 
+### Release packaging integration
+
+The operator explicitly approved adapting and locally committing the pre-existing
+untracked release workflow for U19. Its original bytes were backed up task-locally
+at `u19/original/mkchad-release.yml` (SHA-256
+`e6614f0e7dd6da36b6699a22758f61a3ca60de84e60c9c61b7624ae2d0e638ba`).
+Validation and publication policy remain byte-identical: protected branch/tag
+binding, rehearsal exclusion, approval, immutable-release and no-overwrite gates
+were not relaxed. No remote workflow or release operation was performed.
+
+Build/package steps now use `packages/cli`, explicit matrix targets and dedicated
+runner-local build/startup roots. Pack consumes `cli-*` outputs, offline smoke
+expects `opencode v<version>`, and expected nonzero managed upgrade refusal no
+longer aborts the shell before its diagnostic check. Existing build/packager owners
+already supply target/web/provenance/no-overwrite contracts and remain unchanged.
+See [packaging and qualification boundaries](release-qualification.md).
+
+Coordinator `ce-u19-authoritative-package` passes 49 focused package/provenance/
+updater/archive cases, with one installed-candidate opt-in explicitly skipped.
+`ce-u19-authoritative-workflow` parses actual YAML and passes nine local dry result
+checks, including actual pack/offline-install/smoke shell with a tiny compiled
+fixture, expected failure branches and argument routing for both targets. This is
+not an OpenCode executable or embedded-web qualification. CLI typecheck, scoped
+lint and formatting pass (`ce-u19-authoritative-types`, `-lint`, `-format`). The
+original hash and unchanged policy bytes were independently checked. Task-local
+`u19-handoff.md` indexes earlier path/version/refusal-shell failures and 17 receipts.
+
+No real application compile/install ran: pinned ripgrep payloads are absent for
+both targets and ARM64 PTY is unavailable locally. No prerequisite download or
+skip-helper bypass was attempted. U20 must distinguish these build prerequisites
+and unrun installed/device/architecture gates from passing source/dry evidence;
+no release suffix, deployment policy or full-parity claim is selected here.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
