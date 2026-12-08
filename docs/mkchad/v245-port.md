@@ -483,6 +483,17 @@ Generated client content is stable and the final staged check passes
 retain the bounded scope and all 71 worker receipts, including setup failures.
 Full-root and installed candidate qualification remain reserved for closeout.
 
+The U8–U10 simplification pass applied three behavior-preserving changes: one
+reuse correction (resolve inbound move paths once), one quality correction
+(explicit classification precedence) and one efficiency correction (Set-based
+background notification reconciliation). Five suggestions were not applied:
+exact-target comparison and sequential discovery retain their current ordering,
+while registry indexing, coordinator join and composer recovery rewrites were
+not worth their larger state/lifetime churn. All 90 affected cases, Core
+typecheck and focused lint pass (`ce-u8-u10-simplify-tests`,
+`ce-u8-u10-simplify-types`, `ce-u8-u10-simplify-lint`). Full-root verification
+remains reserved for integrated closeout.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through

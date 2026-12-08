@@ -132,15 +132,10 @@ const layer = Layer.effect(
           const root = known
             .filter((root) => FSUtil.contains(root, directory))
             .toSorted((a, b) => b.length - a.length)[0]
-          const classification: MkChadControls.Classification =
-            root === durable.project.directory
-              ? "primary_worktree"
-              : root && recognized.includes(root)
-                ? "recognized_worktree"
-                : root
-                  ? "registered_directory"
-                  : "unregistered"
-          return { classification, ...(root ? { root } : {}) }
+          if (!root) return { classification: "unregistered" as const }
+          if (root === durable.project.directory) return { classification: "primary_worktree" as const, root }
+          if (recognized.includes(root)) return { classification: "recognized_worktree" as const, root }
+          return { classification: "registered_directory" as const, root }
         }
         const available = yield* Effect.filter(known, (directory) => fs.isDir(directory))
         const location = Location.Ref.make({
