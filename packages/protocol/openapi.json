@@ -239,6 +239,108 @@
         "summary": "Get location"
       }
     },
+    "/api/location/reload-selected": {
+      "post": {
+        "tags": ["location"],
+        "operationId": "location.reloadSelected",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MkChadControls.ReloadLocationResult"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Derive the selected Session's durable exact Location and refuse stale request-selected context, resident work or unknown default/private owners before disposal. Join old native Scope closure and construct replacement graphs; asynchronous plugin loading stays lazy. Preserve history, baseline, placement, other Locations and the server. Confirmed completed/recovery_failed outcomes follow admission restoration. The released ten-second total observation deadline, including admission, or response loss is uncertain: never automatically retry; reconcile only the original exact target. The service retains admission/routing while cleanup or construction is unresolved. No prompt or provider request is created. Uses native authentication and request context, not object authorization. No durable operation receipt is supplied.",
+        "summary": "Guarded selected Location reload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sessionID": {
+                    "$ref": "#/components/schemas/Session.ID"
+                  }
+                },
+                "required": ["sessionID"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/location/reload": {
       "post": {
         "tags": ["location"],
@@ -27270,6 +27372,58 @@
               }
             },
             "required": ["type", "interrupted", "reason"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "MkChadControls.ReloadLocationResult": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["completed"]
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["refused"]
+              },
+              "reason": {
+                "type": "string",
+                "enum": ["stale_context", "blocked", "control_in_progress"]
+              }
+            },
+            "required": ["type", "reason"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["recovery_failed"]
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["uncertain"]
+              }
+            },
+            "required": ["type"],
             "additionalProperties": false
           }
         ]

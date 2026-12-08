@@ -91,7 +91,7 @@ export interface ListInput {
 
 export interface Interface {
   readonly close: Effect.Effect<void>
-  /** Register/publish a Form; Session-scoped registration refuses InProgress before insertion under a conflicting control. Global Forms retain native independent behavior. Duplicate/field failures leave no entry. */
+  /** Register/publish a Form; Session-scoped registration refuses InProgress before insertion under a conflicting control. Independent global registration conflicts only with exact Location reload, not Session/directory controls; answer waits stay outside claims. Duplicate/field failures leave no entry. */
   readonly create: (
     input: CreateInput,
   ) => Effect.Effect<Info, AlreadyExistsError | InvalidFormError | MkChadControls.InProgress>
@@ -164,9 +164,11 @@ export const layer = Layer.effect(
           return form
         }),
       )
-      return database && location && input.sessionID && input.sessionID !== "global"
-        ? MkChadAdmission.make(database.db).work({ sessionID: SessionID.make(input.sessionID), location }, registration)
-        : registration
+      if (!database || !location) return registration
+      const admission = MkChadAdmission.make(database.db)
+      return input.sessionID && input.sessionID !== "global"
+        ? admission.work({ sessionID: SessionID.make(input.sessionID), location }, registration)
+        : admission.globalForm(location, registration)
     })
 
     const ask = Effect.fn("Form.ask")((input: CreateInput) =>
@@ -277,6 +279,13 @@ export const layer = Layer.effect(
 )
 
 export const node = makeLocationNode({ service: Service, layer, deps: [Bus.node] })
+
+/** Native Instance owner captures actual Location and shared Database for reload-only independent-Form registration claims. Standalone unlocated layer/node consumers retain their existing behavior. */
+export const locationNode = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [Bus.node, Database.node, Location.node],
+})
 
 export function validateAnswer(form: ReadonlyArray<Form.Field>, answer: Answer) {
   const fields = new Map(form.map((field) => [field.key, field] as const))

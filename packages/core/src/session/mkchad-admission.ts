@@ -11,11 +11,16 @@ import type { Database } from "../database/database.js"
 import { LocationServiceMap } from "../location-service-map.js"
 import { SessionTable } from "./sql.js"
 
-/** Native admission target. Explicit location/destination also reserves inbound placement before discovery/persistence. */
+/** Native admission target. Explicit location/destination also reserves inbound placement before discovery/persistence. reloadOnly identifies independent-Form publication that conflicts only with an exact Location-reload fence; it grants no ownership or authorization. */
 export type Target =
   | { readonly sessionID: Session.ID; readonly destination?: Location.Ref }
-  | { readonly location: Location.Ref; readonly sessionID?: Session.ID }
-type Placement = { readonly sessionID?: Session.ID; locations: readonly string[] }
+  | { readonly location: Location.Ref; readonly sessionID?: Session.ID; readonly reloadOnly?: boolean }
+type Placement = {
+  readonly sessionID?: Session.ID
+  locations: readonly string[]
+  readonly reloadOnly?: boolean
+  readonly reload?: boolean
+}
 type Claim = Placement & { readonly done: Deferred.Deferred<void> }
 type Fence = Claim & { readonly scope: "session" | "location" }
 class Ownership extends Context.Service<
@@ -48,6 +53,7 @@ function key(location: Location.Ref) {
 }
 
 function overlaps(a: Placement, b: Placement) {
+  if ((a.reloadOnly && !b.reload) || (b.reloadOnly && !a.reload)) return false
   if (a.sessionID !== undefined && b.sessionID !== undefined) return a.sessionID === b.sessionID
   return a.locations.some((location) => b.locations.includes(location))
 }
@@ -67,6 +73,7 @@ function create(db: Database.Interface["db"]) {
       : undefined
     return {
       sessionID: target.sessionID,
+      reloadOnly: "reloadOnly" in target ? target.reloadOnly : undefined,
       locations: [
         ...(row
           ? [key({ directory: AbsolutePath.make(row.directory), workspaceID: row.workspaceID ?? undefined })]
@@ -113,7 +120,7 @@ function create(db: Database.Interface["db"]) {
       }),
     )
 
-  const control = <A, E, R>(target: Target, scope: Fence["scope"], effect: Effect.Effect<A, E, R>) =>
+  const control = <A, E, R>(target: Target, scope: Fence["scope"], effect: Effect.Effect<A, E, R>, reload = false) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const owned = yield* ownership
@@ -122,7 +129,7 @@ function create(db: Database.Interface["db"]) {
             const located = yield* placement(target)
             const conflict = [...fences].find((fence) => overlaps(fence, located) && !owned.fences.includes(fence))
             if (conflict) return yield* new MkChadControls.InProgress({ scope: conflict.scope })
-            const fence = { ...located, scope, done: Deferred.makeUnsafe<void>() }
+            const fence = { ...located, scope, reload, done: Deferred.makeUnsafe<void>() }
             fences.add(fence)
             return fence
           }),
@@ -175,6 +182,12 @@ function create(db: Database.Interface["db"]) {
     /** Fence only the exact canonical Location, including resident Sessions and inbound placement. Other worktrees proceed. Same timeout/error/restoration contract as withSession. */
     withLocation: <A, E, R>(location: Location.Ref, effect: Effect.Effect<A, E, R>) =>
       control({ location }, "location", effect),
+    /** Exact Location reload also fences independent global-Form registration. Other Session/directory controls retain their existing independent-Form policy. Same deadline/error/restoration contract as withLocation. */
+    withLocationReload: <A, E, R>(location: Location.Ref, effect: Effect.Effect<A, E, R>) =>
+      control({ location }, "location", effect, true),
+    /** Short native independent-Form registration claim. Only an exact Location-reload fence conflicts; never includes the answer wait or changes Session/directory-control policy. */
+    globalForm: <A, E, R>(location: Location.Ref, effect: Effect.Effect<A, E, R>) =>
+      work({ location, reloadOnly: true }, effect),
     /** Wait for current conflicting fences, granting no claim/bypass. Completion owners release their resource gate before waiting, then retry ordinary admission on every race. */
     whenOpen: (target: Target) =>
       mutex

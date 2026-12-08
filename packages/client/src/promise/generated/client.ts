@@ -5,6 +5,8 @@ import type {
   ServerConnectOutput,
   LocationGetInput,
   LocationGetOutput,
+  LocationReloadSelectedInput,
+  LocationReloadSelectedOutput,
   LocationReloadOutput,
   AgentListInput,
   AgentListOutput,
@@ -607,6 +609,19 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      reloadSelected: (input: LocationReloadSelectedInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: LocationReloadSelectedOutput }>(
+          {
+            method: "POST",
+            path: `/api/location/reload-selected`,
+            query: { location: input["location"] },
+            body: { sessionID: input["sessionID"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
       reload: (requestOptions?: RequestOptions) =>
         request<LocationReloadOutput>(
           {

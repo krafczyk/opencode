@@ -3,6 +3,9 @@ import { Effect } from "effect"
 import { MkChadInspect } from "@opencode/core/session/mkchad-inspect"
 import { MkChadContextReload } from "@opencode/core/session/mkchad-context-reload"
 import { MkChadDirectory } from "@opencode/core/session/mkchad-directory"
+import { MkChadLocationReload } from "@opencode/core/mkchad-location-reload"
+import { HttpServerRequest } from "effect/http"
+import { requestRef } from "../location"
 import type { Session } from "@opencode/schema/session"
 import { missingSession } from "./session-error"
 import { ConflictError } from "@opencode/protocol/errors"
@@ -25,4 +28,18 @@ export const mkchadControls = Effect.gen(function* () {
     changeDirectory: (input: MkChadControls.ChangeDirectoryInput) =>
       directory.change(input).pipe(Effect.catchTag("Session.NotFoundError", missingSession)),
   }
+})
+
+/** Forward the released selected-Location control once with the native request ref, without booting it. Missing identity becomes 404; native lifecycle outcomes propagate. No local ownership token, provider call or retry. */
+export const mkchadLocationReload = Effect.gen(function* () {
+  const reload = yield* MkChadLocationReload.Service
+  return (sessionID: Session.ID) =>
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      return {
+        data: yield* reload
+          .reload({ sessionID, expectedLocation: requestRef(request) })
+          .pipe(Effect.catchTag("Session.NotFoundError", missingSession)),
+      }
+    })
 })

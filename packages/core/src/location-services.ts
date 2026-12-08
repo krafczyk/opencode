@@ -117,7 +117,8 @@ export function buildLocationServiceMap(
       // Every RcMap entry scope until it closes, including ones invalidation detached while a borrower holds them.
       // Tracking RcMap's own scope (not a child) ensures shutdown also cancels held-warning timers and interrupts
       // detached in-flight builds.
-      const live = new Set<Scope.Closeable>()
+      const live = new Map<Scope.Closeable, { readonly key: Key; readonly close: Effect.Effect<void> }>()
+      const replacing = MutableHashMap.empty<Location.Ref, Deferred.Deferred<void>>()
       const listeners = new Set<(ref: Location.Ref) => void>()
       const entryScope = (key: Key) => {
         const state = inner.rcMap.state
@@ -132,7 +133,17 @@ export function buildLocationServiceMap(
           return Layer.fromBuild((memoMap, scope) =>
             Effect.gen(function* () {
               if (tracked) {
-                live.add(tracked)
+                let closing: Deferred.Deferred<void> | undefined
+                const close = Effect.suspend(() => {
+                  if (closing) return Deferred.await(closing)
+                  const done = Deferred.makeUnsafe<void>()
+                  closing = done
+                  return Scope.close(tracked, Exit.void).pipe(
+                    Effect.exit,
+                    Effect.flatMap((exit) => Deferred.done(done, exit).pipe(Effect.andThen(exit))),
+                  )
+                }).pipe(Effect.uninterruptible)
+                live.set(tracked, { key, close })
                 yield* Scope.addFinalizer(
                   tracked,
                   Effect.sync(() => live.delete(tracked)),
@@ -174,17 +185,28 @@ export function buildLocationServiceMap(
       // RcMap closes entries one at a time on shutdown, and only the ones it still holds. Close every live
       // instance concurrently first (borrowed and detached ones too); RcMap then finds them closed.
       yield* Effect.addFinalizer(() =>
-        Effect.forEach(Array.from(live), (scope) => Effect.exit(Scope.close(scope, Exit.void)), {
+        Effect.forEach(Array.from(live.values()), (lifetime) => Effect.exit(lifetime.close), {
           concurrency: "unbounded",
           discard: true,
         }),
       )
       const cached = Effect.map(RcMap.keys(inner.rcMap), (keys) => Array.from(keys))
       const at = (ref: Location.Ref): Key => ({ ref: LocationServiceMap.canonical(ref), instance: undefined })
+      const routing = (ref: Location.Ref): Effect.Effect<void> =>
+        Effect.suspend(() => {
+          const pending = Option.getOrUndefined(MutableHashMap.get(replacing, ref))
+          return pending ? Deferred.await(pending).pipe(Effect.andThen(routing(ref))) : Effect.void
+        })
       const get = (key: Key): Layer.Layer<LocationServices, Instance.Error> =>
-        Layer.suspend(() => (reentrant() ? Layer.unwrap(Effect.die(reentrantError())) : inner.get(key)))
+        Layer.unwrap(
+          routing(key.ref).pipe(
+            Effect.as(Layer.suspend(() => (reentrant() ? Layer.unwrap(Effect.die(reentrantError())) : inner.get(key)))),
+          ),
+        )
       const contextEffect = (key: Key) =>
-        Effect.suspend(() => (reentrant() ? Effect.die(reentrantError()) : inner.contextEffect(key)))
+        routing(key.ref).pipe(
+          Effect.andThen(Effect.suspend(() => (reentrant() ? Effect.die(reentrantError()) : inner.contextEffect(key)))),
+        )
       const evict = (key: Key) =>
         Effect.suspend(() => {
           const build = Option.getOrUndefined(MutableHashMap.get(builds, key))
@@ -222,6 +244,74 @@ export function buildLocationServiceMap(
       const evictAll = (keys: readonly Key[]) =>
         Effect.forEach(keys, evict, { discard: true, concurrency: "unbounded" }).pipe(Effect.uninterruptible)
       const map: LocationServiceMap.Interface = {
+        replaceForControl: (ref, before) =>
+          Effect.suspend(() => {
+            const target = LocationServiceMap.canonical(ref)
+            if (MutableHashMap.has(replacing, target)) return Effect.succeed(false)
+            const done = Deferred.makeUnsafe<void>()
+            MutableHashMap.set(replacing, target, done)
+            return Effect.scoped(
+              Effect.gen(function* () {
+                const state = inner.rcMap.state
+                if (state._tag !== "Open") return false
+                const entries = [...state.map].filter(([key]) => Equal.equals(key.ref, target))
+                if (
+                  [...live].some(
+                    ([scope, lifetime]) =>
+                      Equal.equals(lifetime.key.ref, target) && !entries.some(([, entry]) => entry.scope === scope),
+                  )
+                )
+                  return false
+                const contexts: Context.Context<Instance.Services>[] = []
+                const closures: Effect.Effect<void>[] = []
+                for (const [key, entry] of entries) {
+                  if (entry.scope.state._tag === "Closed") return false
+                  const lifetime = live.get(entry.scope)
+                  if (!lifetime) return false
+                  const ready = yield* Deferred.poll(entry.deferred)
+                  if (Option.isNone(ready)) return false
+                  const result = yield* ready.value.pipe(Effect.exit)
+                  if (Exit.isFailure(result)) return false
+                  // The pin prevents the last ordinary borrower from stealing first close
+                  // while lifecycle shutdown notifies clients to release their references.
+                  const pinned = yield* inner.contextEffectOption(key)
+                  if (Option.isNone(pinned)) return false
+                  contexts.push(pinned.value)
+                  closures.push(lifetime.close)
+                }
+                if (!(yield* before(contexts))) return false
+                if (
+                  inner.rcMap.state !== state ||
+                  entries.some(
+                    ([key, entry]) =>
+                      entry.scope.state._tag === "Closed" ||
+                      Option.getOrUndefined(MutableHashMap.get(state.map, key)) !== entry,
+                  )
+                )
+                  return false
+                const shutdowns = yield* Effect.forEach(entries, ([key]) => evict(key).pipe(Effect.exit), {
+                  concurrency: "unbounded",
+                })
+                const closed = yield* Effect.forEach(closures, (close) => close.pipe(Effect.exit), {
+                  concurrency: "unbounded",
+                })
+                const failed = [...shutdowns, ...closed].find(Exit.isFailure)
+                if (failed) return yield* Effect.failCause(failed.cause)
+                const keys = entries.map(([key]) => key)
+                yield* LocationServiceMap.settle(
+                  (keys.length > 0 ? keys : [at(target)]).map((key) => inner.contextEffect(key)),
+                )
+                return true
+              }),
+            ).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  MutableHashMap.remove(replacing, target)
+                  Deferred.doneUnsafe(done, Exit.void)
+                }),
+              ),
+            )
+          }),
         observations: Effect.suspend(() => {
           const state = inner.rcMap.state
           if (state._tag !== "Open") return Effect.succeed({ contexts: [], complete: false })
@@ -244,29 +334,42 @@ export function buildLocationServiceMap(
         get: (ref) => get(at(ref)),
         contextEffect: (ref) => contextEffect(at(ref)),
         contextEffectOption: (ref) =>
-          Effect.suspend(() => (reentrant() ? Effect.die(reentrantError()) : inner.contextEffectOption(at(ref)))),
+          routing(at(ref).ref).pipe(
+            Effect.andThen(
+              Effect.suspend(() => (reentrant() ? Effect.die(reentrantError()) : inner.contextEffectOption(at(ref)))),
+            ),
+          ),
         cachedContexts: (ref) => {
           const target = LocationServiceMap.canonical(ref)
-          return Effect.suspend(() =>
-            reentrant()
-              ? Effect.die(reentrantError())
-              : Effect.flatMap(cached, (keys) =>
-                  Effect.forEach(
-                    keys.filter((key) => Equal.equals(key.ref, target)),
-                    // Isolate failures/defects per key so one broken sibling never kills a sweep or hides a healthy one.
-                    (key) =>
-                      inner.contextEffectOption(key).pipe(Effect.catchCause(() => Effect.succeed(Option.none()))),
-                    { concurrency: "unbounded" },
-                  ).pipe(Effect.map((items) => items.flatMap(Option.toArray))),
-                ),
+          return routing(target).pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                reentrant()
+                  ? Effect.die(reentrantError())
+                  : Effect.flatMap(cached, (keys) =>
+                      Effect.forEach(
+                        keys.filter((key) => Equal.equals(key.ref, target)),
+                        // Isolate failures/defects per key so one broken sibling never kills a sweep or hides a healthy one.
+                        (key) =>
+                          inner.contextEffectOption(key).pipe(Effect.catchCause(() => Effect.succeed(Option.none()))),
+                        { concurrency: "unbounded" },
+                      ).pipe(Effect.map((items) => items.flatMap(Option.toArray))),
+                    ),
+              ),
+            ),
           )
         },
         invalidate: (ref) => {
           const target = LocationServiceMap.canonical(ref)
-          return Effect.flatMap(cached, (keys) => evictAll(keys.filter((key) => Equal.equals(key.ref, target))))
+          return routing(target).pipe(
+            Effect.andThen(
+              Effect.flatMap(cached, (keys) => evictAll(keys.filter((key) => Equal.equals(key.ref, target)))),
+            ),
+          )
         },
         reload: Effect.gen(function* () {
           const keys = yield* cached
+          yield* Effect.forEach(keys, (key) => routing(key.ref), { discard: true })
           yield* evictAll(keys)
           yield* LocationServiceMap.settle(keys.map(contextEffect))
         }),

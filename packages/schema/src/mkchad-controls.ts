@@ -91,3 +91,22 @@ export const ReloadContextResult = Schema.Union([
   }),
 ]).annotate({ identifier: "MkChadControls.ReloadContextResult" })
 export type ReloadContextResult = typeof ReloadContextResult.Type
+
+/** Exact durable target expected by the selected request context. Identity is targeting, not authorization. */
+export const ReloadLocationInput = Schema.Struct({
+  sessionID: SessionID,
+  expectedLocation: Location.Ref,
+}).annotate({ identifier: "MkChadControls.ReloadLocationInput" })
+export interface ReloadLocationInput extends Schema.Schema.Type<typeof ReloadLocationInput> {}
+
+/** Refusal precedes disposal. Completion proves old Scope closure and native replacement graph construction after admission restoration, not asynchronous plugin activation. Terminal native failure restores admission; a deadline cannot confirm closure/restoration and reports uncertainty. Response loss never automatically retries; no durable operation receipt is supplied. */
+export const ReloadLocationResult = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("completed") }),
+  Schema.Struct({
+    type: Schema.Literal("refused"),
+    reason: Schema.Literals(["stale_context", "blocked", "control_in_progress"]),
+  }),
+  Schema.Struct({ type: Schema.Literal("recovery_failed") }),
+  Schema.Struct({ type: Schema.Literal("uncertain") }),
+]).annotate({ identifier: "MkChadControls.ReloadLocationResult" })
+export type ReloadLocationResult = typeof ReloadLocationResult.Type

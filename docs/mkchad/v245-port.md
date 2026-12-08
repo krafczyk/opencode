@@ -548,6 +548,37 @@ receipts remain separate. Lost postcommit event/HTTP responses reconcile by exac
 Session read, never automatic retry. Location reload and installed qualification
 remain pending.
 
+### Guarded exact-Location reload
+
+U13 restores stable `location.reloadSelected` at the current default/private
+service-map owner. It refuses stale context, resident activity, pending inputs,
+interactions and unknown/failed resource observations before disposal. Exact
+routing is reserved and borrowed old Scopes are pinned, actually closed and joined
+before replacement construction. Other Locations, history, baselines and durable
+placement stay intact. Construction readiness does not wait for asynchronous
+plugins. Independent global Forms are fenced only for Location reload; lightweight
+unlocated Form consumers retain their native behavior.
+
+The service-owned transition retains admission/routing after caller disconnect or
+an uncertain response until terminal closure/construction. The released total
+observation bound is **ten seconds including admission**. The initial worker
+packet incorrectly requested five; coordinator source comparison corrected that
+before commit. Three strengthened held-closure/build cases first failed on early
+uncertainty (`ce-u13-released-bound-red`), then all 27 lifecycle cases passed ten
+repetitions (`ce-u13-authoritative-repeat`). The initial native closure red showed
+ordinary invalidation returned before either borrowed Scope closed; the missing
+HTTP route separately returned 404. See task-local `u13-handoff.md` for all 53
+worker receipts and honest intermediate failure dispositions.
+
+Coordinator `ce-u13-authoritative-core` passes 498 cases with six existing skips
+across 13 actual files; an unmatched guessed inspect-test path is not counted.
+`ce-u13-authoritative-http` passes 30 cases across four files. Affected package
+types, Schema/Protocol/Client contracts, focused lint and whitespace pass. Protocol,
+OpenAPI, native API references and clients were regenerated again after correcting
+the documented deadline. The staged client check passes
+(`ce-u13-authoritative-generated`). This replaces Location Scopes only, never an app/server/daemon process.
+Shared Client/UI reconciliation and compiled/installed qualification remain pending.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
