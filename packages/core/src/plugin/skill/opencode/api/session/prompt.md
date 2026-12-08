@@ -2,7 +2,7 @@
 
 ## POST /api/session/{sessionID}/prompt
 
-Send a user message and start the agent unless resume is false. Returns once the message is queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or the session.execution.* events, then read the reply with GET /api/session/:sessionID/message.
+Send authenticated user input and start the agent unless resume is false. Returns once queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or session.execution.* events, then read GET /api/session/:sessionID/message. Optional request binds a bounded strict identity to the exact original session/payload/delivery; identical retries reuse admission, conflicts or unknown retry=true return 409. Ownership is host-local, not JSON origin metadata; restart refuses retained identities.
 
 Body:
 - `id?: string` Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409.
@@ -13,6 +13,7 @@ Body:
 - `metadata?: Record<string, unknown>` Stored on the message. The model doesn't see it.
 - `delivery?: "steer" | "queue"` steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.
 - `resume?: boolean` false adds the message to the inbox without starting the agent; it is delivered the next time the session runs.
+- `request?: { id: string; retry?: boolean }`
 
 Returns: `{ data: Session.Inbox.User }`
 

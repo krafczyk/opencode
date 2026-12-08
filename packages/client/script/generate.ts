@@ -29,6 +29,7 @@ import { Job } from "@opencode/schema/job"
 import { Location } from "@opencode/schema/location"
 import { Mcp } from "@opencode/schema/mcp"
 import { Model } from "@opencode/schema/model"
+import { MkchadEditor } from "@opencode/schema/mkchad-editor"
 import { Money } from "@opencode/schema/money"
 import { Permission } from "@opencode/schema/permission"
 import { PermissionSaved } from "@opencode/schema/permission-saved"
@@ -93,6 +94,7 @@ const effectTypeReferences = [
   typeReference("Location.PublicInfo", "@opencode/schema/location", Location.PublicInfo),
   ...namespaceTypes("Mcp", "@opencode/schema/mcp", Mcp),
   ...namespaceTypes("Model", "@opencode/schema/model", Model),
+  ...namespaceTypes("MkchadEditor", "@opencode/schema/mkchad-editor", MkchadEditor),
   ...namespaceTypes("Money", "@opencode/schema/money", Money),
   ...namespaceTypes("Permission", "@opencode/schema/permission", Permission),
   ...namespaceTypes("PermissionSaved", "@opencode/schema/permission-saved", PermissionSaved),

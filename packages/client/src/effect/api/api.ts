@@ -50,6 +50,7 @@ import type { Vcs } from "@opencode/schema/vcs"
 import type { WebSearch } from "@opencode/schema/websearch"
 import type { UsageLimits } from "@opencode/schema/usage-limits"
 import type { Config } from "@opencode/schema/config"
+import type { MkchadEditor } from "@opencode/schema/mkchad-editor"
 
 export type ServerInfoOutput = {
   readonly version: string
@@ -3310,6 +3311,86 @@ export interface ExperimentalConfigApi<E = never> {
   readonly update: ExperimentalConfigUpdateOperation<E>
 }
 
+export type MkchadEditorRegisterInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly registration: MkchadEditor.Registration
+}
+export type MkchadEditorRegisterOutput = MkchadEditor.Resolution
+export type MkchadEditorRegisterOperation<E = never> = (
+  input: MkchadEditorRegisterInput,
+) => Effect.Effect<MkchadEditorRegisterOutput, E>
+
+export type MkchadEditorResolveInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly launchID?: string | undefined
+  readonly targetID?: string | undefined
+}
+export type MkchadEditorResolveOutput = MkchadEditor.Resolution
+export type MkchadEditorResolveOperation<E = never> = (
+  input?: MkchadEditorResolveInput,
+) => Effect.Effect<MkchadEditorResolveOutput, E>
+
+export type MkchadEditorActionInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly target: MkchadEditor.Target
+  readonly action: MkchadEditor.Action
+  readonly ttlMs: number
+}
+export type MkchadEditorActionOutput = MkchadEditor.Outcome
+export type MkchadEditorActionOperation<E = never> = (
+  input: MkchadEditorActionInput,
+) => Effect.Effect<MkchadEditorActionOutput, E>
+
+export type MkchadEditorClaimInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly target: MkchadEditor.Target
+}
+export type MkchadEditorClaimOutput = MkchadEditor.Claimed
+export type MkchadEditorClaimOperation<E = never> = (
+  input: MkchadEditorClaimInput,
+) => Effect.Effect<MkchadEditorClaimOutput, E>
+
+export type MkchadEditorAckInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly target: MkchadEditor.Target
+  readonly state: MkchadEditor.Completion
+}
+export type MkchadEditorAckOutput = MkchadEditor.Outcome
+export type MkchadEditorAckOperation<E = never> = (
+  input: MkchadEditorAckInput,
+) => Effect.Effect<MkchadEditorAckOutput, E>
+
+export type MkchadEditorStatusInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly target: MkchadEditor.Target
+}
+export type MkchadEditorStatusOutput = MkchadEditor.Outcome
+export type MkchadEditorStatusOperation<E = never> = (
+  input: MkchadEditorStatusInput,
+) => Effect.Effect<MkchadEditorStatusOutput, E>
+
+export type MkchadEditorCloseInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly target: MkchadEditor.Target
+}
+export type MkchadEditorCloseOutput = MkchadEditor.Outcome
+export type MkchadEditorCloseOperation<E = never> = (
+  input: MkchadEditorCloseInput,
+) => Effect.Effect<MkchadEditorCloseOutput, E>
+
+export interface MkchadEditorApi<E = never> {
+  readonly register: MkchadEditorRegisterOperation<E>
+  readonly resolve: MkchadEditorResolveOperation<E>
+  readonly action: MkchadEditorActionOperation<E>
+  readonly claim: MkchadEditorClaimOperation<E>
+  readonly ack: MkchadEditorAckOperation<E>
+  readonly status: MkchadEditorStatusOperation<E>
+  readonly close: MkchadEditorCloseOperation<E>
+}
+
 /** @deprecated Use `ExperimentalSessionStatsInput`. Removed in the next minor. */
 export type SessionStatsInput = ExperimentalSessionStatsInput
 
@@ -3581,6 +3662,7 @@ export interface AppApi<E = never> {
   readonly debug: DebugApi<E>
   readonly websearch: WebsearchApi<E>
   readonly config: ConfigApi<E>
+  readonly mkchadEditor: MkchadEditorApi<E>
 
   /** @deprecated Use `client.experimental.generate`. Removed in the next minor. */
   readonly generate: {

@@ -398,6 +398,31 @@ including the exact CE consumer. Core/Plugin typechecks and exact-path lint pass
 locally corrected; advisory test gaps and final integrated qualification remain
 separate, not silently counted as complete.
 
+### Exact-target editor relay
+
+U8 restores the released stable `/api/mkchad/editor/*` relay through current
+Schema/Protocol/Server composition and generated Effect/Promise clients. Explicit
+client/tab/generation/launch identity addresses one mounted surface; registration
+replacement, disconnect, placement changes and response loss never broadcast or
+implicitly submit. Claims consume at most one action once; receipts distinguish
+admission, execution, completion and uncertainty. The server does not implement UI
+actions. See [editor targeting contracts](editor-targeting.md); native TUI/CLI
+consumption remains U9 work.
+
+`fresh-ce-u8-characterize` passed eight native cases before changes, and
+`fresh-ce-u8-http-red` then observed 404 for the missing registration endpoint.
+Coordinator verification `ce-u8-authoritative-http` passes 20 authenticated HTTP
+cases across five files; `ce-u8-authoritative-client` passes 54 cases. All 11
+editor HTTP cases pass ten repetitions (`fresh-ce-u8-repeat`). Schema/Protocol
+contract suites pass 24/14 cases; affected package typechecks and exact-path lint
+pass. Client generation ran twice with stable content and again under coordinator
+receipt `ce-u8-authoritative-generate`; generated native command/prompt skill
+references also synchronize already-implemented request identity fields.
+The initial generated check only reported intentional uncommitted client changes;
+the canonical staged check passes (`ce-u8-authoritative-generated`). No generated
+file was hand-edited. This is source relay coverage, not mounted UI or installed
+candidate qualification.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
