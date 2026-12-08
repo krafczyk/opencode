@@ -2033,14 +2033,17 @@ ToolRegistry.register({
         : (taskAgentName(input().agent, data.store.agent) ?? i18n.t("ui.tool.agent.default")),
     )
 
-    const presentation = createMemo(() =>
-      mkchadChild({
+    const presentation = createMemo(() => {
+      if (!child().ce) return child()
+      const id = childSessionId()
+
+      return mkchadChild({
         ...props,
         toolCallID: props.id,
-        running: !!childSessionId() && (data.store.session_status[childSessionId()!]?.type ?? "idle") !== "idle",
-        outcome: data.store.session.find((session) => session.id === childSessionId())?.outcome,
-      }),
-    )
+        running: !!id && (data.store.session_status[id]?.type ?? "idle") !== "idle",
+        outcome: id ? data.store.session.find((session) => session.id === id)?.outcome : undefined,
+      })
+    })
 
     const run = createMemo((state: SubagentRunState) => {
       const id = childSessionId()
