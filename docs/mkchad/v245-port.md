@@ -712,6 +712,36 @@ corresponding `ce-u16-authoritative-*` receipts; child teardown is complete.
 No public HTTP contract changed. Strobe remains waived; U17–U20, physical Android,
 separate inactivity-retention cases and compiled/installed qualification remain open.
 
+### CE child touch navigation qualification
+
+U17's current native link plus U16 already accepts genuine emulated touch input on
+the CE role/instance label. No activation defect was reproduced and no production
+gesture or navigation rewrite was made. One case extends the existing child
+navigation keeper: native CDP cancellation and drag do not navigate; a real tap
+opens the observed child rather than a different requested continuation, adds
+exactly one history entry and Back retains the parent content. Two unchanged
+mouse/keyboard navigation neighbors retain their existing contracts.
+
+The initial strict Back-position assertion failed even through ordinary native
+subagent cards (final CE resting-release observation: 854 to 919 pixels). The
+operator explicitly chose **preserve upstream Back behavior** rather than extend
+the port with general scroll restoration. The final keeper therefore asserts
+retained exact parent content, not arbitrary pixel restoration. Earlier failed
+position probes remain recorded, not relabeled as passes. Physical touch text
+selection was not qualified by exploratory desktop long-press/selection probes.
+
+Coordinator `ce-u17-authoritative-browser` passes all three cases without retries;
+App typecheck and scoped GUI lint pass (`ce-u17-authoritative-types`,
+`ce-u17-authoritative-lint`). The environment attachment confirms Chromium
+151.0.7922.71, one touch point, coarse pointer, hover none and
+`isSecureContext=false` at the synthetic HTTP origin. This is desktop Chromium
+touch emulation, not Android Chrome. The task-isolated availability check found
+neither adb nor an emulator; no provisioning or user-device access was attempted.
+Physical Android and touch-selection qualification remain open. Task-local
+`u17-handoff.md` retains the failed probes and command index; the final coordinator
+receipts supersede its failing-source status only for the operator-approved scope.
+No public API changed; strobe remains waived and U18–U20 remain unfinished.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
