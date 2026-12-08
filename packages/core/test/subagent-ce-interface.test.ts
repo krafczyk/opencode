@@ -19,6 +19,7 @@ import { Session } from "@opencode/core/session"
 import { Database } from "@opencode/core/database/database"
 import { Bus } from "@opencode/core/bus"
 import { SessionInbox } from "@opencode/core/session/inbox"
+import { SessionMessage } from "@opencode/core/session/message"
 import { PromptReference } from "@opencode/core/session/prompt-reference"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Tool } from "@opencode/core/tool"
@@ -1046,40 +1047,92 @@ describe("CE interface over native Subagent", () => {
       }),
     )
 
-  it.live("executes the captured native leaf under an actual model ce_task invocation", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setup
-      yield* fixture.install("ce_task", { requestID: "alias", request: {}, delivery: fixture.delivery })
-      const llm = yield* TestLLM.Test
-      yield* llm.push(
-        TestLLM.tool("ce-model-call", "ce_task", {
-          agent: "reviewer",
-          description: "CE",
-          prompt: "child",
-          requestID: "model-cannot-mint",
-          parentSessionID: "ses_wrong",
-          origin: "direct",
+  for (const continuation of [false, true])
+    it.live(
+      `executes the captured native leaf under an actual model ce_task invocation (continuation=${continuation})`,
+      () =>
+        Effect.gen(function* () {
+          const fixture = yield* setup
+          const previous = continuation
+            ? yield* fixture.sessions.create({ parentID: fixture.parent.id, agent: Agent.ID.make("reviewer") })
+            : undefined
+          const native = yield* fixture.locations.contextEffect(fixture.parent.location)
+          const forms = Context.get(native, Form.Service)
+          yield* registerToolPlugin(QuestionTool.Plugin, {}, (name, callback) =>
+            fixture.hooks.register("tool", name, callback),
+          ).pipe(Effect.provide(fixture.locations.get(fixture.parent.location)))
+          const asked = yield* Deferred.make<void>()
+          const bus = yield* Bus.Service
+          yield* Effect.acquireRelease(
+            bus.listen((event) => (event.type === "form.created" ? Deferred.succeed(asked, undefined) : Effect.void)),
+            (unsubscribe) => unsubscribe,
+          )
+          yield* fixture.install("ce_task", { requestID: "alias", request: {}, delivery: fixture.delivery })
+          const llm = yield* TestLLM.Test
+          yield* llm.push(
+            TestLLM.tool("ce-model-call", "ce_task", {
+              agent: "reviewer",
+              description: "CE",
+              prompt: "child",
+              requestID: "model-cannot-mint",
+              parentSessionID: "ses_wrong",
+              origin: "direct",
+              ...(previous ? { sessionID: previous.id } : {}),
+            }),
+            TestLLM.tool("child-question", "question", {
+              questions: [
+                { question: "Continue?", header: "Continue", options: [{ label: "Yes", description: "Continue" }] },
+              ],
+            }),
+            TestLLM.text("child served", "child"),
+            TestLLM.text("parent done", "parent"),
+          )
+          const running = yield* fixture.sessions
+            .resume(fixture.parent.id)
+            .pipe(Effect.forkScoped({ startImmediately: true }))
+          yield* Deferred.await(asked)
+          const waiting = yield* Effect.promise(() => fixture.access().reconcileSubagent(fixture.calls[0]!))
+          if (waiting.state === "unknown") return yield* Effect.die("Missing waiting child")
+          const childID = Session.ID.make(waiting.reference.childSessionID)
+          // A reconnect reads this persisted message, not the live progress event.
+          const message = yield* fixture.sessions.message({
+            sessionID: fixture.parent.id,
+            messageID: SessionMessage.ID.make(fixture.calls[0]!.messageID),
+          })
+          expect(message).toMatchObject({
+            type: "assistant",
+            content: [
+              {
+                type: "tool",
+                id: "ce-model-call",
+                name: "ce_task",
+                state: { status: "running", metadata: { sessionID: childID } },
+              },
+            ],
+          })
+          const pending = yield* forms.list({ sessionID: childID })
+          expect(pending).toHaveLength(1)
+          yield* forms.reply({ id: pending[0].id, answer: { q0: "Yes" } })
+          yield* Fiber.join(running)
+          expect(fixture.calls).toHaveLength(1)
+          expect(fixture.calls[0]).toMatchObject({ parentSessionID: fixture.parent.id, toolCallID: "ce-model-call" })
+          expect(fixture.calls[0]!.messageID).not.toBe(toolIdentity.messageID)
+          const receipt = yield* fixture.receipt()
+          expect(receipt).toMatchObject({
+            state: "settled",
+            info: { status: "completed" },
+            serving: [
+              { model: { providerID: "fixture", id: "served" } },
+              { model: { providerID: "fixture", id: "served" } },
+            ],
+          })
+          if (receipt.state === "unknown") return yield* Effect.die("Missing receipt")
+          expect(yield* Effect.promise(() => fixture.access().retireSubagent(receipt.reference))).toEqual({
+            state: "retired",
+          })
+          expect(yield* llm.requests()).toHaveLength(4)
         }),
-        TestLLM.text("child served", "child"),
-        TestLLM.text("parent done", "parent"),
-      )
-      yield* fixture.sessions.resume(fixture.parent.id)
-      expect(fixture.calls).toHaveLength(1)
-      expect(fixture.calls[0]).toMatchObject({ parentSessionID: fixture.parent.id, toolCallID: "ce-model-call" })
-      expect(fixture.calls[0]!.messageID).not.toBe(toolIdentity.messageID)
-      const receipt = yield* fixture.receipt()
-      expect(receipt).toMatchObject({
-        state: "settled",
-        info: { status: "completed" },
-        serving: [{ model: { providerID: "fixture", id: "served" } }],
-      })
-      if (receipt.state === "unknown") return yield* Effect.die("Missing receipt")
-      expect(yield* Effect.promise(() => fixture.access().retireSubagent(receipt.reference))).toEqual({
-        state: "retired",
-      })
-      expect(yield* llm.requests()).toHaveLength(3)
-    }),
-  )
+    )
 
   it.live("retains direct delivery before first and later CE preparation across native synthetic input", () =>
     Effect.gen(function* () {

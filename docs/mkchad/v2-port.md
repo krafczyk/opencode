@@ -3185,6 +3185,37 @@ states can use the loaded child's native outcome/activity. Visible completion,
 migration, role labels and navigation confer no serving or cleanup authority.
 Actual serving and retirement remain with U8/U11/U12's correlated native owners.
 
+Tracked native dispatch now records an internal durable `session.tool.child.linked`
+fact at child binding, before progress and child admission. Projection adds the exact
+child `sessionID` to the running parent tool's metadata. Browser reloads and reconnects
+can therefore restore a running CE card's navigation without waiting for terminal
+completion. New children and continuations use the canonical parent assistant/tool
+correlation; neither titles nor output text select the destination. Ordinary progress
+remains ephemeral, terminal events remain self-contained, and this display fact grants
+no dispatch, serving, settlement or cleanup authority. Ordinary untracked native calls
+are unchanged.
+
+This is not a backfill: running tasks started before the updated host recorded their
+link still depend on live progress until completion supplies terminal metadata. Source
+regressions cover a real CE invocation waiting on a child question (new and continuing
+children) and replay of the navigation fact without a progress event. Source verification
+does not deploy the change or repair existing live session data.
+
+Child-link verification passes 83 affected Core tests, eight Schema manifest tests,
+all 264 Client tests, Core/Schema/Client typechecks, and real Client generation plus
+the candidate-index `check:generated` gate. The full Core run reports 6,985 passed,
+39 existing skips and one failure: the unchanged Git object-packing fixture ran out
+of `/tmp` inodes. Root lint reports zero errors and 1,596 advisory warnings; root
+typechecking stops at the previously recorded Console App `@solidjs/start` dependency
+diagnostics. Neither broad gate is counted as passing. Receipts are under
+`/tmp/mkchad-v1/opencode-v2-port/child-link-recovery/runs/`. No browser or installed
+candidate qualification was run for this source-only correction.
+
+The operator subsequently requested committing this correction and starting
+`v2.0.26-mkchad.4` publication with those local limitations disclosed. The release
+workflow's native x64/ARM64 package and installed-smoke gates remain unchanged;
+this request is not a claim that they have passed or that live state was updated.
+
 ### Evidence boundary
 
 The complete U22 handback is

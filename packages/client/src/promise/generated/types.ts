@@ -1488,6 +1488,16 @@ export type SessionInstructionsReset = {
   data: { sessionID: SessionID }
 }
 
+export type SessionToolChildLinked = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.tool.child.linked"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; id: string; childSessionID: SessionID }
+}
+
 export type MkChadControlsInspection = {
   session: { id: SessionID; location: LocationRef }
   project: { id: ProjectID; primaryDirectory: AbsolutePath }
@@ -2633,6 +2643,7 @@ export type SessionEventDurable =
   | SessionUsageRecorded
   | SessionMessageContentUpdated
   | SessionInstructionsReset
+  | SessionToolChildLinked
 
 export type IntegrationInfo = {
   id: IntegrationID

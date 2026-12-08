@@ -1,4 +1,4 @@
-/** Canonical native Session events, including the internal replayable MkChad instruction-baseline reset fact. */
+/** Canonical native Session events, including internal replayable MkChad instruction resets and tracked-child navigation links. */
 export * as SessionEvent from "./session-event.js"
 
 import { Schema } from "effect"
@@ -533,6 +533,14 @@ export namespace Tool {
   })
   export type Progress = typeof Progress.Type
 
+  /** Internal tracked-child navigation fact, projected into running tool metadata before admission. This is not a dispatch, serving or settlement receipt; ordinary progress remains ephemeral. */
+  export const ChildLinked = Event.durable({
+    type: "session.tool.child.linked",
+    ...options,
+    schema: { ...ToolBase, childSessionID: SessionID },
+  })
+  export type ChildLinked = typeof ChildLinked.Type
+
   /** Canonical terminal success: one non-empty model representation plus optional UI metadata. */
   export const Success = Event.durable({
     type: "session.tool.success",
@@ -718,6 +726,7 @@ export const DurableDefinitions = Event.inventory(
   UsageRecorded,
   MessageContentUpdated,
   InstructionsReset,
+  Tool.ChildLinked,
 )
 export const EphemeralDefinitions = Event.inventory(
   ...Definitions.filter((definition) => definition.durability === "ephemeral"),

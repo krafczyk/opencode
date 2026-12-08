@@ -14,7 +14,9 @@ import type {
 import { Node } from "@opencode/util/effect/app-node"
 import type { LayerNode } from "@opencode/util/effect/layer-node"
 import { Job } from "../job.js"
+import { Bus } from "../bus.js"
 import { Session } from "../session.js"
+import { SessionEvent } from "./event.js"
 import { SubagentCompletion } from "./subagent-completion.js"
 import { SessionExecution } from "./execution.js"
 import { SessionRunCoordinator } from "./run-coordinator.js"
@@ -49,7 +51,7 @@ export interface Interface {
   track: MkChadDomain["trackSubagent"]
   /** Consume optional canonical tracking once, refusing inflight children before native side effects. Ordinary invocations return undefined and allocate no retention. */
   prepare: (context: Tool.Context, childID?: Session.ID) => Effect.Effect<ClaimState | undefined, Tool.Error>
-  /** Bind the native-created child before publishing progress. Refuses competing tracked ownership; never admits or resumes. */
+  /** Bind the native-created or continuing child and persist its exact parent-tool navigation link before progress/admission. Refuses competing tracked ownership; never admits, resumes or persists serving/settlement authority. */
   bindChild: (claim: ClaimState, childID: Session.ID) => Effect.Effect<void, Tool.Error>
   /** Start one tracked native Job with admit-only input then one exclusive child drain. Optional child.scratch acquires temp keys in that exact Scope before admission; its restoration finalizer follows descendant/background closure but precedes successor ownership. An early owned-drain failure cannot strand admission waiting for scratch readiness. Carry only the caller's optional native resource owner into global launch, never activation Scope. Retain exact Job/drain and scratch-state facts through unload/cancellation; failed closure remains unsettled. No filesystem cleanup occurs. Errors refuse admission or preserve native Job/Cause outcomes. */
   startTracked: (
@@ -163,6 +165,7 @@ const make = Effect.gen(function* () {
   const executions = yield* SessionExecution.Service
   const kv = yield* KV.Service
   const environments = yield* SessionEnvironment.Service
+  const bus = yield* Bus.Service
   const scope = yield* Scope.Scope
   // Jobs and their completion observers outlive the plugin that launched them.
   // Fork with the global context too, rather than retaining the caller's location.
@@ -373,13 +376,19 @@ const make = Effect.gen(function* () {
         return claim
       }).pipe(claims.withPermit, Effect.uninterruptible),
     bindChild: (claim, childID) =>
-      Effect.suspend(() => {
-        if (claim.childID === childID) return Effect.void
-        if (children.has(childID)) return Effect.fail(failure())
-        children.add(childID)
-        claim.childID = childID
-        return Effect.void
-      }),
+      Effect.gen(function* () {
+        if (claim.childID !== childID) {
+          if (children.has(childID)) return yield* failure()
+          children.add(childID)
+          claim.childID = childID
+        }
+        yield* bus.publish(SessionEvent.Tool.ChildLinked, {
+          sessionID: Session.ID.make(claim.correlation.parentSessionID),
+          assistantMessageID: SessionMessage.ID.make(claim.correlation.messageID),
+          id: claim.correlation.toolCallID,
+          childSessionID: childID,
+        })
+      }).pipe(Effect.uninterruptible),
     startTracked: (recovery, claim, inputID, admit) =>
       Effect.gen(function* () {
         const owner = yield* Effect.serviceOption(NativeResources.Service)
@@ -562,5 +571,5 @@ const make = Effect.gen(function* () {
 export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.global> = Node.makeGlobalNode({
   service: Service,
   layer: Layer.effect(Service, make),
-  deps: [Session.node, Job.node, SessionExecution.node, KV.node, SessionEnvironment.node],
+  deps: [Session.node, Job.node, SessionExecution.node, KV.node, SessionEnvironment.node, Bus.node],
 })

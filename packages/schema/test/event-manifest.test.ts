@@ -138,6 +138,7 @@ describe("public event manifest", () => {
         "session.tool.input.started.1",
         "session.tool.input.ended.1",
         "session.tool.called.1",
+        "session.tool.child.linked.1",
         "session.tool.success.2",
         "session.tool.failed.2",
         "session.reasoning.started.1",
@@ -157,11 +158,13 @@ describe("public event manifest", () => {
       SessionEvent.UsageRecorded,
       SessionEvent.MessageContentUpdated,
       SessionEvent.InstructionsReset,
+      SessionEvent.Tool.ChildLinked,
     ])
     expect(SessionEvent.UsageRecorded.durability).toBe("durable")
     expect(EventManifest.Durable.get("session.usage.recorded.1")).toBe(SessionEvent.UsageRecorded)
     expect(SessionEvent.Definitions).not.toContain(SessionEvent.UsageRecorded)
     expect(SessionEvent.Definitions).not.toContain(SessionEvent.InstructionsReset)
+    expect(SessionEvent.Definitions).not.toContain(SessionEvent.Tool.ChildLinked)
     expect(EventManifest.Definitions).not.toContain(SessionEvent.UsageRecorded)
     expect(EventManifest.ServerDefinitions).not.toContain(SessionEvent.UsageRecorded)
     expect(EventManifest.Latest.has("session.usage.recorded")).toBe(false)

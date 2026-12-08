@@ -28,7 +28,7 @@ const projectTerminalSnapshot = (draft: DraftAssistant, event: SessionEvent.Step
     }
 }
 
-/** Project a durable Session event through the supplied message adapter. Returns an Effect applying message changes; adapter/schema failures propagate. Direct-directory moves derive an instruction-reset marker and recorded predecessor placement for replay, while native moves retain their ordinary history semantics. */
+/** Project a durable Session event through the supplied message adapter. Returns an Effect applying message changes; adapter/schema failures propagate. Tracked-child links populate running tool metadata for reconnects without retaining ephemeral progress. Direct-directory moves derive an instruction-reset marker and recorded predecessor placement for replay, while native moves retain their ordinary history semantics. */
 export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
   type DraftTool = WritableDraft<SessionMessage.AssistantTool>
   type DraftText = WritableDraft<SessionMessage.AssistantText>
@@ -347,6 +347,13 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               }),
             )
           }
+        })
+      },
+      "session.tool.child.linked": (event) => {
+        return updateOwnedAssistant(event.data.assistantMessageID, (draft) => {
+          const match = latestTool(draft, event.data.id)
+          if (match?.state.status === "running")
+            match.state.metadata = { ...match.state.metadata, sessionID: event.data.childSessionID }
         })
       },
       // Terminal tool events are self-contained; projection is a direct copy and
