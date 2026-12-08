@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import process from "node:process"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
+import { TestClock } from "effect/testing"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -17,13 +18,91 @@ import { Global } from "@opencode/util/global"
 import { Shell } from "@opencode/core/shell"
 import { trackedFixture, trackedLayer, trackedSettled } from "./fixture/subagent"
 import { disabledPersistentPtyLayer } from "./fixture/persistent-pty"
+import { fakeDaemon } from "./fixture/persistent-pty-daemon"
 import { tmpdirScoped } from "./fixture/tmpdir"
-import { testEffect } from "./lib/effect"
+import { it, testEffect } from "./lib/effect"
 import { executeTool, toolIdentity } from "./lib/tool"
 
 const trackedIt = testEffect(trackedLayer([PersistentPty.node.replace(disabledPersistentPtyLayer)]))
 
 describe("exact native subagent scratch", () => {
+  for (const mode of ["drop", "timeout", "interrupt"] as const)
+    it.live(`retains scratch after unproven daemon creation (${mode})`, () =>
+      Effect.gen(function* () {
+        const daemon = yield* fakeDaemon()
+        const created = yield* Deferred.make<number>()
+        daemon.createResponse.mode = mode === "drop" ? "drop" : "hold"
+        daemon.createResponse.created = (id) => Deferred.doneUnsafe(created, Exit.succeed(id))
+        const clock = yield* Layer.build(TestClock.layer())
+        yield* Effect.gen(function* () {
+          const fixture = yield* trackedFixture
+          const scratch = yield* tmpdirScoped()
+          yield* Effect.promise(() => Bun.write(`${scratch.path}/consumer-owned`, "retain without closure proof"))
+          const baseline = { PERSISTENT: "parent", TMPDIR: "/fixture/baseline" }
+          yield* fixture.sessions.environment({ sessionID: fixture.parent.id, variables: baseline })
+          const native = yield* fixture.locations.contextEffect(fixture.parent.location)
+          const shell = Context.get(native, Shell.Service)
+          const started = yield* Deferred.make<{
+            fiber: Fiber.Fiber<unknown, unknown>
+            owner: NativeResources.Owner
+          }>()
+          const finished = yield* Deferred.make<void>()
+          yield* fixture.tools.transform((editor) =>
+            editor.add({
+              name: "ambiguous_shell",
+              description: "Create a daemon command whose admission reply is lost",
+              options: { codemode: false },
+              input: Schema.Struct({}),
+              execute: (_, context) =>
+                Effect.gen(function* () {
+                  const owner = yield* Effect.serviceOption(NativeResources.Service)
+                  if (owner._tag === "None") return yield* Effect.die("Missing inherited native owner")
+                  const fiber = yield* shell
+                    .create({ command: "uses scratch", metadata: { sessionID: context.sessionID } })
+                    .pipe(Effect.provide(clock), Effect.forkChild({ startImmediately: true }))
+                  yield* Deferred.succeed(started, { fiber, owner: owner.value })
+                  expect(Exit.isFailure(yield* Fiber.await(fiber))).toBe(true)
+                  yield* Deferred.succeed(finished, undefined)
+                  // Like a model-facing tool error, failed creation does not prevent a final assistant.
+                  return { content: "command creation failed" }
+                }),
+            }),
+          )
+          yield* fixture.install({ ...fixture.binding("attempt-1"), child: { scratch: { directory: scratch.path } } })
+          const llm = yield* TestLLM.Test
+          yield* llm.push(TestLLM.toolCall("ambiguous-shell", "ambiguous_shell", {}))
+          expect((yield* fixture.call()).status).toBe("completed")
+          const receipt = yield* fixture.subagents.reconcile(fixture.correlation())
+          if (receipt.state === "unknown") return yield* Effect.die("Missing daemon scratch owner")
+          const id = yield* Deferred.await(created)
+          const creation = yield* Deferred.await(started)
+          expect(daemon.requests.find((request) => request.op === "create_pipe")).toMatchObject({
+            env: { TMPDIR: scratch.path, TMP: scratch.path, TEMP: scratch.path },
+          })
+          if (mode === "timeout") yield* TestClock.adjust("5 seconds").pipe(Effect.provide(clock))
+          if (mode === "interrupt") yield* Fiber.interrupt(creation.fiber)
+          yield* Deferred.await(finished)
+          const executions = yield* SessionExecution.Service
+          yield* executions.awaitIdle(receipt.reference.childSessionID)
+          expect(daemon.processes.find((item) => item.id === id)?.lifecycle.status).toBe("running")
+          expect(daemon.ops.filter((op) => op === "create_pipe")).toHaveLength(1)
+          expect(yield* fixture.subagents.observe(receipt.reference)).toMatchObject({
+            state: "unsettled",
+            scratch: { environment: "retained" },
+          })
+          expect(Exit.isFailure(yield* creation.owner.await.pipe(Effect.exit))).toBe(true)
+          expect(yield* fixture.subagents.retire(receipt.reference)).toEqual({ state: "unsettled" })
+          expect(yield* fixture.sessions.environment({ sessionID: receipt.reference.childSessionID })).toMatchObject({
+            TMPDIR: scratch.path,
+          })
+          expect(yield* fixture.sessions.environment({ sessionID: fixture.parent.id })).toEqual(baseline)
+          expect(yield* Effect.promise(() => Bun.file(`${scratch.path}/consumer-owned`).text())).toBe(
+            "retain without closure proof",
+          )
+        }).pipe(Effect.provide(trackedLayer([PersistentPty.node.replace(PersistentPty.configured(daemon.options))])))
+      }),
+    )
+
   trackedIt.live("acquires temporary keys before progress/admission and restores before successor ownership", () =>
     Effect.gen(function* () {
       const fixture = yield* trackedFixture

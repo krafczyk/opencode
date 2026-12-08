@@ -1129,9 +1129,23 @@ describe("ShellTool", () => {
           const shell = yield* Shell.Service
           const first = NativeResources.make("first-daemon-command")
           const second = NativeResources.make("second-daemon-command")
-          const predecessor = yield* shell
+          const daemon = fake
+          if (!daemon) return yield* Effect.die("missing daemon")
+          const admitted = yield* Deferred.make<void>()
+          const reply = Promise.withResolvers<void>()
+          yield* Effect.addFinalizer(() => Effect.sync(() => reply.resolve()))
+          daemon.createResponse.mode = "hold"
+          daemon.createResponse.until = reply.promise
+          daemon.createResponse.created = () => Deferred.doneUnsafe(admitted, Exit.void)
+          const creating = yield* shell
             .create({ command: "first" })
-            .pipe(Effect.provideService(NativeResources.Service, first))
+            .pipe(Effect.provideService(NativeResources.Service, first), Effect.forkChild({ startImmediately: true }))
+          yield* Deferred.await(admitted)
+          const receipt = yield* first.await.pipe(Effect.forkChild({ startImmediately: true }))
+          expect(receipt.pollUnsafe()).toBeUndefined()
+          reply.resolve()
+          const predecessor = yield* Fiber.join(creating)
+          daemon.createResponse.mode = undefined
           const successor = yield* shell
             .create({ command: "second" })
             .pipe(Effect.provideService(NativeResources.Service, second))
@@ -1140,7 +1154,6 @@ describe("ShellTool", () => {
             if (!found) throw new Error("missing daemon process")
             return found.id
           }
-          const receipt = yield* first.await.pipe(Effect.forkChild({ startImmediately: true }))
           fake?.exit(processFor(successor.file), 0)
           yield* shell.wait(successor.id)
           yield* second.await
@@ -1173,6 +1186,52 @@ describe("ShellTool", () => {
       )
     }),
   )
+
+  for (const mode of ["drop", "timeout", "interrupt"] as const)
+    fakeDaemonIt.live(`retains unproven daemon creation (${mode})`, () =>
+      withTempDir((tmp) => {
+        reset()
+        return withSession(tmp.path, () =>
+          Effect.gen(function* () {
+            const shell = yield* Shell.Service
+            const owner = NativeResources.make(`ambiguous-create-${mode}`)
+            const daemon = fake
+            if (!daemon) return yield* Effect.die("missing daemon")
+            const created = yield* Deferred.make<number>()
+            daemon.createResponse.mode = mode === "drop" ? "drop" : "hold"
+            daemon.createResponse.created = (id) => Deferred.doneUnsafe(created, Exit.succeed(id))
+            // Only the create request's timeout runs on this clock; socket I/O and the test remain live.
+            const clock = yield* Layer.build(TestClock.layer())
+            const creation = yield* shell.create({ command: "ambiguous" }).pipe(
+              Effect.provideService(NativeResources.Service, owner),
+              Effect.provide(clock),
+              Effect.forkChild({ startImmediately: true }),
+            )
+            const id = yield* Deferred.await(created)
+            expect(daemon.processes.find((item) => item.id === id)?.lifecycle.status).toBe("running")
+            if (mode === "timeout") yield* TestClock.adjust("5 seconds").pipe(Effect.provide(clock))
+            if (mode === "interrupt") yield* Fiber.interrupt(creation)
+            const result = yield* Fiber.await(creation)
+            expect(Exit.isFailure(result)).toBe(true)
+            if (mode === "interrupt" && Exit.isFailure(result)) expect(Cause.hasInterruptsOnly(result.cause)).toBe(true)
+            if (mode !== "interrupt" && Exit.isFailure(result))
+              expect(Cause.squash(result.cause)).toMatchObject({
+                _tag: "AppProcessError",
+                cause: {
+                  _tag: "PersistentPty.RequestError",
+                  ...(mode === "timeout" ? { message: "opencode-pty request timed out" } : {}),
+                },
+              })
+            expect(daemon.ops.filter((op) => op === "create_pipe")).toHaveLength(1)
+            expect(yield* shell.list()).toEqual([])
+            expect(Exit.isFailure(yield* owner.await.pipe(Effect.exit))).toBe(true)
+            // Even a later visible exit cannot reconstruct the lost command's exact closure.
+            daemon.exit(id, 0)
+            expect(Exit.isFailure(yield* owner.await.pipe(Effect.exit))).toBe(true)
+          }),
+        )
+      }),
+    )
 
   fakeDaemonIt.live("keeps an inherited background tool call unsettled until its daemon command and notice close", () =>
     withTempDir((tmp) => {

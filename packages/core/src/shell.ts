@@ -153,6 +153,8 @@ type RunCreateInput = {
  * closure and auxiliary fibers, never the shared daemon's lifetime. Terminal Info,
  * removal and stop acknowledgement alone do not prove closure; failed or interrupted
  * closure cannot grant a successful receipt. Ordinary command lifetimes are unchanged.
+ * Daemon creation reserves inherited closure before dispatch: an ambiguous reply
+ * or interruption retains failed proof even when no command ID was returned.
  */
 export interface Interface {
   /** Starts caller input after hooks and the optional before callback; callers own permissions. Local Session environment selection uses the executing caller's exact NativeResources generation for temporary scratch keys; independent executions see the unscoped baseline without mutating snapshots/leases. Returns running Info or the native spawn/callback failure, retaining inherited exact-command closure before returning independent work. Remote selection is unchanged. Does not clean scratch. */
@@ -500,11 +502,29 @@ const makeRunPool = <E, Extra = {}>(options: {
     }
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        // A lost create reply can leave a live daemon command without a local Run.
+        const closed = resourceOwner && options.persistent ? Deferred.makeUnsafe<void>() : undefined
+        if (closed) resourceOwner?.retain(Deferred.await(closed))
         const created = yield* restore(
           options.start({
             ...input,
             metadata: persisted(pending),
-          }),
+          }).pipe(
+            // Only this pre-dispatch failure permits normal spawned fallback.
+            Effect.tapError((error) =>
+              closed && error instanceof PersistentPty.UnavailableError
+                ? Deferred.succeed(closed, undefined)
+                : Effect.void,
+            ),
+          ),
+        ).pipe(
+          Effect.onExit((exit) =>
+            !closed
+              ? Effect.void
+              : Exit.isSuccess(exit)
+                ? Deferred.completeWith(closed, exit.value.closed)
+                : Deferred.die(closed, Cause.squash(exit.cause)),
+          ),
         )
         const run: Run = {
           ...pending,
@@ -515,7 +535,7 @@ const makeRunPool = <E, Extra = {}>(options: {
           }),
           process: created,
         }
-        resourceOwner?.retain(created.closed)
+        if (!closed) resourceOwner?.retain(created.closed)
         runs.set(run.info.id, run)
         yield* attach(run, input.timeout > 0 ? input.timeout : undefined)
         yield* options.bus.publish(Shell.Event.Created, { info: run.info }, publishOptions)

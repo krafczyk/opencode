@@ -372,8 +372,19 @@ does not automatically restart; new direct user input still runs normally.
 `fresh-ce-review-root-cancel-red-ordered` first exposed the consumed notice after
 an unwanted restart. Both descendant modes passed ten repetitions, and
 `ce-review-root-authoritative` passes 125 affected cases across nine files; Core
-typecheck also passes (`fresh-ce-review-root-types-final`). Other review findings
-remain pending follow-up, not implicitly fixed.
+typecheck also passes (`fresh-ce-review-root-types-final`).
+
+Finding #2 is corrected: inherited daemon creation reserves its resource gate
+before dispatch. An ambiguous create response or interruption cannot grant
+scratch settlement; successful creation binds the exact command closure, while
+known pre-dispatch unavailability preserves ordinary spawned fallback. All six
+real-owner ambiguity regressions failed before the fix
+(`fresh-ce-review-daemon-owner-scratch-red`). The corrected focused group passes
+ten repetitions, and `ce-review-daemon-authoritative` passes 226 affected cases
+with six existing skips across eight files. Core typecheck and exact-path lint
+pass (`fresh-ce-review-daemon-types-final`, `fresh-ce-review-daemon-lint`). This
+does not claim recovery or installed-daemon qualification for ambiguous commands.
+The documentation and validation-boundary review findings remain pending.
 
 ### Additional 2.0 patch input
 

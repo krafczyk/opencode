@@ -125,9 +125,13 @@ type Process = {
   pipe?: { output_path: string; output_lines: number; output_error?: string; metadata: Record<string, unknown> }
 }
 
-// An in-process opencode-pty that a server adopts through a handoff, so no daemon is spawned. Pipe processes
-// run nothing: they stay running until `exit` or a signal ends them (SIGTERM spares those in `trap`), and
-// write only what `output` gives them.
+/**
+ * In-process protocol daemon adopted through handoff, without spawning a daemon.
+ * Pipes run nothing and remain running until `exit` or a signal (SIGTERM spares `trap`);
+ * `output` writes their capture. `createResponse` observes admission and can drop or
+ * hold its reply until an optional Promise resolves, leaving a live pipe whose closure
+ * the client cannot prove. Scoped sockets and temporary files are released on teardown.
+ */
 export const fakeDaemon = Effect.fn(function* () {
   const base = yield* temporaryDirectory()
   const root = path.join(base, "root")
@@ -142,6 +146,7 @@ export const fakeDaemon = Effect.fn(function* () {
   const handoffTTL = { ms: 60_000 }
   // While set, `create_pipe` answers only once it resolves, like a daemon slow to start a command.
   const holdCreate: { until?: Promise<void> } = {}
+  const createResponse: { mode?: "drop" | "hold"; until?: Promise<void>; created?: (id: number) => void } = {}
   // While set, `list` answers only once it resolves, like a busy daemon.
   const holdList: { until?: Promise<void> } = {}
   const ops: string[] = []
@@ -205,6 +210,11 @@ export const fakeDaemon = Effect.fn(function* () {
         const created = pipe(nextID++, request)
         writeFileSync(String(request.output_path), "")
         processes.push(created)
+        createResponse.created?.(created.id)
+        if (createResponse.mode === "drop") connection.destroy()
+        if (createResponse.mode === "hold")
+          return createResponse.until?.then(() => ({ type: "created", process: created }))
+        if (createResponse.mode) return undefined
         return { type: "created", process: created }
       }
       return holdCreate.until ? holdCreate.until.then(create) : create()
@@ -269,6 +279,7 @@ export const fakeDaemon = Effect.fn(function* () {
     failTerminate,
     failCreate,
     holdCreate,
+    createResponse,
     holdList,
     handoffTTL,
     trap,
