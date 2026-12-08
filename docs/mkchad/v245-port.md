@@ -494,6 +494,30 @@ typecheck and focused lint pass (`ce-u8-u10-simplify-tests`,
 `ce-u8-u10-simplify-types`, `ce-u8-u10-simplify-lint`). Full-root verification
 remains reserved for integrated closeout.
 
+### Quiescent selected-Session context reload
+
+U11 restores stable `session.reloadContext`: exact Session admission is fenced,
+owned execution/descendant Job/Shell resources and interactions settle within the
+released five-second quiescence bound, then one replayable instruction-reset fact
+clears only that baseline. History, sibling state, metadata, permissions and
+Location remain unchanged. Reload performs no instruction discovery/provider
+request; the next explicit execution establishes a fresh baseline. Completion is
+returned only after admission restoration. Pre-reset failure/timeout preserves the
+baseline; postcommit response loss is uncertain, never an automatic mutation retry.
+
+The baseline passed 85 native cases before edits. The real Job-finalizer red
+(`fresh-ce-u11-owner-red`) exposed premature reset in the initial composition;
+the missing-module setup failure is not behavior evidence. All 21 reload cases
+pass ten repetitions (`fresh-ce-u11-repeat`). Coordinator
+`ce-u11-authoritative-core` passes 629 cases with six existing skips across 13
+files; `ce-u11-authoritative-http` passes 17 cases. The HTTP run emits the native
+listener-count warning also seen by the worker; teardown receipts are complete,
+but the warning is not a resolved leak diagnosis. Schema/Protocol/Client suites,
+affected package typechecks and focused lint pass. Native reset event inventories
+and generated clients are synchronized; the staged generated check passes
+(`ce-u11-authoritative-generated`). Directory/Location controls and installed qualification remain
+separate, pending units.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through

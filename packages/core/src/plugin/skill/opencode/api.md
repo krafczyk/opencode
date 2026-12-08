@@ -99,6 +99,7 @@ Call any endpoint below from Code Mode with `fetch("opencode:///api/...")`. Each
 
 ## api/session/context.md
 
+- POST /api/session/{sessionID}/context/reload: Reload selected session context
 - GET /api/session/{sessionID}/context: Get session context
 
 ## api/session/diff.md

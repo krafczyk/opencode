@@ -42,3 +42,22 @@ export const Inspection = Schema.Struct({
   control: Control,
 }).annotate({ identifier: "MkChadControls.Inspection" })
 export interface Inspection extends Schema.Schema.Type<typeof Inspection> {}
+
+/** Exact selected Session. Instructions are discovered only by the next explicit execution, not by reload. */
+export const ReloadContextInput = Schema.Struct({ sessionID: SessionID }).annotate({
+  identifier: "MkChadControls.ReloadContextInput",
+})
+export interface ReloadContextInput extends Schema.Schema.Type<typeof ReloadContextInput> {}
+
+/** Confirmed completion follows admission restoration. Pre-reset failure preserves the baseline but may interrupt work. Transport/notification loss is uncertain: reconcile the original Session, never automatically retry. No durable operation receipt is supplied. */
+export const ReloadContextResult = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("idle_complete") }),
+  Schema.Struct({ type: Schema.Literal("interrupted_complete") }),
+  Schema.Struct({ type: Schema.Literal("refused"), reason: Schema.Literal("control_in_progress") }),
+  Schema.Struct({
+    type: Schema.Literal("failed_before_reset"),
+    interrupted: Schema.Boolean,
+    reason: Schema.Literals(["quiescence_failed", "quiescence_timeout", "reset_failed"]),
+  }),
+]).annotate({ identifier: "MkChadControls.ReloadContextResult" })
+export type ReloadContextResult = typeof ReloadContextResult.Type

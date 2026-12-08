@@ -18,6 +18,8 @@ import type {
   PluginCheckOutput,
   PluginUpdateInput,
   PluginUpdateOutput,
+  SessionReloadContextInput,
+  SessionReloadContextOutput,
   SessionListInput,
   SessionListOutput,
   SessionCreateInput,
@@ -694,6 +696,18 @@ export function make(options: ClientOptions) {
         ),
     },
     session: {
+      reloadContext: (input: SessionReloadContextInput, requestOptions?: RequestOptions) =>
+        request<{ readonly data: SessionReloadContextOutput }>(
+          {
+            method: "POST",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/context/reload`,
+            body: {},
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ).then((value) => value.data),
       list: (input?: SessionListInput, requestOptions?: RequestOptions) =>
         request<SessionListOutput>(
           {

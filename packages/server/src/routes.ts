@@ -24,6 +24,7 @@ import { VideoGeneration } from "@opencode/core/video-generation"
 import { Worktree } from "@opencode/core/worktree"
 import { Session } from "@opencode/core/session"
 import { MkChadInspect } from "@opencode/core/session/mkchad-inspect"
+import { MkChadContextReload } from "@opencode/core/session/mkchad-context-reload"
 import { Instance } from "@opencode/core/instance/service"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
@@ -100,6 +101,7 @@ const applicationServiceNodes = [
   Worktree.node,
   Session.node,
   MkChadInspect.node,
+  MkChadContextReload.node,
   Instance.node,
   SessionTransfer.node,
   InstructionEntry.node,

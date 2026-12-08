@@ -98,6 +98,7 @@ export const make = (deps: Deps) => {
       yield* deps.jobs.completeBackground(report.notificationID)
       return
     }
+    const mayResume = deps.jobs.completionMayResume?.(report.notificationID) !== false
     const delivered = yield* SubagentCompletion.deliver(
       {
         synthetic: (notice) =>
@@ -148,7 +149,8 @@ export const make = (deps: Deps) => {
     )
     if (!delivered) return
     const parent = yield* deps.store.get(parentID)
-    if (parent && !parent.revert && !(yield* hasInactiveWorkerAncestor(parentID))) yield* deps.wake(parentID)
+    if (mayResume && parent && !parent.revert && !(yield* hasInactiveWorkerAncestor(parentID)))
+      yield* deps.wake(parentID)
   })
 
   const prepare = Effect.fnUntraced(function* (

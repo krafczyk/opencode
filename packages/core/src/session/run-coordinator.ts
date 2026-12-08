@@ -57,6 +57,8 @@ export interface Coordinator<Key, E, Reason = never> {
   readonly interruption: (key: Key) => Reason | undefined
   /** Resolves once no execution is active for the key. Returns immediately when already idle and never starts work. */
   readonly awaitIdle: (key: Key) => Effect.Effect<void>
+  /** Join exact drain resource/lifecycle gates under an external admission fence. Failed closure remains observable after idle; unlike awaitIdle it cannot turn failed resource cleanup into success. Does not interrupt or start work. */
+  readonly awaitResources: (key: Key) => Effect.Effect<void>
 }
 
 /**
@@ -122,6 +124,7 @@ export const make = <Key, E, Reason = never>(options: {
 }): Effect.Effect<Coordinator<Key, E, Reason>, never, Scope.Scope> =>
   Effect.gen(function* () {
     const executions = new Map<Key, Execution<E, Reason>>()
+    const unclosed = new Map<Key, Set<Execution<E, Reason>>>()
     const fork = yield* FiberSet.makeRuntime<never, void, never>().pipe(withoutParentSpan)
 
     const loop = (
@@ -172,6 +175,9 @@ export const make = <Key, E, Reason = never>(options: {
           ),
         )
       executions.set(key, execution)
+      const retained = unclosed.get(key) ?? new Set<Execution<E, Reason>>()
+      retained.add(execution)
+      unclosed.set(key, retained)
       // The leading yield lets `owner` be assigned before the drain can settle, and keeps
       // failing self-waking executions from growing the stack across successor starts.
       // Drains start one tick after wake; callers observe progress through events or run.
@@ -201,6 +207,14 @@ export const make = <Key, E, Reason = never>(options: {
           }).pipe(Effect.andThen(options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void)),
         ),
         Effect.onExit((exit) => Effect.sync(() => settle(key, execution, exit))),
+        Effect.onExit(() =>
+          Effect.gen(function* () {
+            const closed = yield* Deferred.await(execution.resources).pipe(Effect.exit)
+            if (Exit.isFailure(closed)) return
+            retained.delete(execution)
+            if (retained.size === 0) unclosed.delete(key)
+          }),
+        ),
         Effect.exit,
         Effect.asVoid,
       )
@@ -371,5 +385,16 @@ export const make = <Key, E, Reason = never>(options: {
       interrupt,
       interruption,
       awaitIdle,
+      awaitResources: (key) =>
+        Effect.suspend(() =>
+          Effect.forEach(
+            [...(unclosed.get(key) ?? [])],
+            (execution) =>
+              Deferred.await(execution.resources).pipe(
+                Effect.andThen(Deferred.await(execution.done).pipe(Effect.ignoreCause)),
+              ),
+            { discard: true },
+          ),
+        ),
     }
   })
