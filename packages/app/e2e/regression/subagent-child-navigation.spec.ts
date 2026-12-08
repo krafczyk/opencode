@@ -3,7 +3,16 @@ import { timelinePresets } from "@opencode/session-ui/timeline/detail"
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { expectPath, SERVER, sessionHref } from "../utils/app"
 import { currentSession } from "../utils/mock-server"
-import { assistantMessage, session, sessionID, setupTimeline, textPart, userMessage } from "../utils/timeline"
+import {
+  assistantMessage,
+  historyMessages,
+  session,
+  sessionID,
+  setupTimeline,
+  textPart,
+  toolPart,
+  userMessage,
+} from "../utils/timeline"
 import { storedStrips } from "../utils/side-panel"
 import { expectSessionTitle } from "../utils/waits"
 import { mockWorkspace, type WorkspaceInput } from "../utils/workspace"
@@ -358,6 +367,127 @@ test("shows the not found fallback when the viewed session is deleted", async ({
   await expect(page.getByText("This session cannot be found")).toBeVisible()
   await expect(page.getByRole("button", { name: "Close Tab", exact: true })).toBeVisible()
   await expect(page.getByRole("heading", { name: taskDescription })).toHaveCount(0)
+})
+
+test.describe("CE child touch navigation", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+
+  test("opens the observed CE child once after cancelled and scrolling gestures and Back keeps parent history", async ({
+    page,
+  }, testInfo) => {
+    const observed = "ses_ce_observed_child"
+    const requested = "ses_ce_requested_other"
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(error.message))
+
+    const messages = [
+      ...historyMessages(4),
+      userMessage(),
+      assistantMessage([
+        textPart("prt_ce_before", "Parent evidence before delegation.\n\n".repeat(8)),
+        toolPart(
+          "call_ce_touch",
+          "ce_task",
+          "completed",
+          {
+            role: "ce-work.review",
+            instance: "one",
+            description: "Inspect touch navigation",
+            session_id: requested,
+          },
+          { metadata: { sessionID: observed, role: "ce-work.review", instance: "one" } },
+        ),
+        textPart("prt_ce_after", "Parent evidence after delegation.\n\n".repeat(4)),
+      ]),
+    ]
+
+    await setupTimeline(page, {
+      viewport: { width: 390, height: 844 },
+      sessions: [
+        session(),
+        session({ id: observed, parentID: sessionID, title: "Observed CE child" }),
+        session({ id: requested, title: "Not the observed child" }),
+      ],
+      pageMessages: (id) => ({ items: id === sessionID ? messages : [] }),
+      sessionMessages: messages,
+    })
+
+    const environment = await page.evaluate(() => ({
+      secure: isSecureContext,
+      touchPoints: navigator.maxTouchPoints,
+      hoverNone: matchMedia("(hover: none)").matches,
+      coarse: matchMedia("(pointer: coarse)").matches,
+      userAgent: navigator.userAgent,
+      origin: location.origin,
+    }))
+
+    expect(environment.touchPoints).toBeGreaterThan(0)
+    expect(environment.hoverNone).toBe(true)
+    expect(environment.coarse).toBe(true)
+    await testInfo.attach("touch-environment.json", {
+      body: JSON.stringify({ ...environment, browser: page.context().browser()?.version() }),
+      contentType: "application/json",
+    })
+
+    const card = page.getByRole("link").filter({ has: page.locator('[data-component="task-tool-card"]') })
+    await expect(card).toHaveAttribute("href", sessionHref(observed))
+    const text = card.getByText("ce-work.review · one", { exact: true })
+    await expect(text).toBeInViewport()
+
+    const scroller = page
+      .locator('[data-slot="session-timeline-scroll"]')
+      .getByRole("region", { name: "scrollable content", exact: true })
+      .filter({ has: card })
+
+    const cdp = await page.context().newCDPSession(page)
+    const history = await cdp.send("Page.getNavigationHistory")
+    const bounds = (await text.boundingBox())!
+    const x = bounds.x + bounds.width / 2
+    const y = bounds.y + bounds.height / 2
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] })
+    await expectPath(page, sessionHref(sessionID))
+    expect((await cdp.send("Page.getNavigationHistory")).currentIndex).toBe(history.currentIndex)
+
+    const top = await scroller.evaluate((element) => element.scrollTop)
+    // As in mobile-timeline-scroll, stamp a resting release so fling momentum cannot move the measured parent.
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x, y }],
+      timestamp: (Date.now() - 100) / 1000,
+    })
+
+    for (const delta of [20, 40, 60, 80])
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x, y: y + delta }],
+        timestamp: (Date.now() - 100) / 1000,
+      })
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [], timestamp: Date.now() / 1000 })
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeLessThan(top - 30)
+    await expectPath(page, sessionHref(sessionID))
+    await expect(text).toBeInViewport()
+    await expect(page.getByText("Parent evidence before delegation.", { exact: true })).toHaveCount(8)
+    await expect(page.getByText("Parent evidence after delegation.", { exact: true })).toHaveCount(4)
+    await page.screenshot({ path: testInfo.outputPath("ce-parent-before-touch.png") })
+    await text.tap()
+    await expectPath(page, sessionHref(observed))
+    await expectSessionTitle(page, "Observed CE child")
+    const childHistory = await cdp.send("Page.getNavigationHistory")
+    expect(childHistory.currentIndex).toBe(history.currentIndex + 1)
+    expect(childHistory.entries).toHaveLength(history.entries.length + 1)
+    await page.screenshot({ path: testInfo.outputPath("ce-observed-child-touch.png") })
+    await page.goBack()
+    await expectPath(page, sessionHref(sessionID))
+    await expectSessionTitle(page, "Timeline visual stability")
+    await expect(text).toBeInViewport()
+    await page.screenshot({ path: testInfo.outputPath("ce-parent-after-back.png") })
+    expect((await cdp.send("Page.getNavigationHistory")).currentIndex).toBe(history.currentIndex)
+    expect(errors).toEqual([])
+    // Preserve upstream Back scroll semantics; the port keeps parent content, not an arbitrary pixel offset.
+    await expect(page.getByText("Parent evidence before delegation.", { exact: true })).toHaveCount(8)
+    await expect(page.getByText("Parent evidence after delegation.", { exact: true })).toHaveCount(4)
+  })
 })
 
 test.describe("session ID links", () => {
