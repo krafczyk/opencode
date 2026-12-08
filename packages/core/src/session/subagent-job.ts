@@ -17,6 +17,7 @@ import { SessionSchema } from "./schema.js"
 import { NativeResources } from "./native-resources.js"
 import { AssistantObservation } from "./assistant-observation.js"
 import { SessionEnvironment } from "./environment.js"
+import { PromptInput } from "@opencode/schema/prompt-input"
 import path from "node:path"
 import type { SessionRunCoordinator } from "./run-coordinator.js"
 import type { SessionRunner } from "./runner/index.js"
@@ -28,7 +29,7 @@ const Generation = Schema.Struct({
   generation: Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThan(0))),
 })
 
-/** Trusted consumer binding for one invocation. Request is opaque JSON, not serving evidence. Delivery/direct fence unused dispatch against native delivered-input generations. Optional child permissions use ordered native rules; resolveReferences invokes native preparation before child effects; scratch supplies only a consumer-owned absolute directory, never cleanup authority. Directory/environment/placement overrides remain unsupported. */
+/** Trusted consumer binding for one invocation. Request is opaque JSON, not serving evidence. Delivery/direct fence unused dispatch against native delivered-input generations. Native child placement/references and ordered permissions validate before effects; environment overlays are independent snapshots. Scratch supplies only a consumer-owned absolute directory, never cleanup authority. Unknown options refuse. */
 export const Binding = Schema.Struct({
   requestID: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
   request: Schema.Record(Schema.String, Schema.Json),
@@ -36,6 +37,10 @@ export const Binding = Schema.Struct({
   direct: Schema.optionalKey(Generation),
   child: Schema.optionalKey(
     Schema.Struct({
+      directory: Schema.optionalKey(Schema.String),
+      environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      files: PromptInput.Prompt.fields.files,
+      agents: PromptInput.Prompt.fields.agents,
       permissions: Schema.optionalKey(Permission.Ruleset),
       resolveReferences: Schema.optionalKey(Schema.Boolean),
       scratch: Schema.optionalKey(

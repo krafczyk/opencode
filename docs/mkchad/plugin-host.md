@@ -54,10 +54,13 @@ Direct native child progress is awaited. CodeMode retains upstream's outer-call
 progress policy: nested tools receive a no-op progress callback. These tests do
 not claim nested child-progress forwarding or change the tool registry to add it.
 
-## Native reference preparation (approved U9 dependency slice)
+## Native reference preparation and selected placement
 
 `PromptReference.prepare` uses the parent's Location for a new default child and
-the existing child's own Location for a continuation. It resolves `@path`,
+the existing child's own Location for a continuation. Trusted optional
+`child.directory` first selects an existing local directory relative to the parent
+or absolute, with native external-directory approval; a continuation must already
+match. Explicit `child.files`/`child.agents` are retained. It resolves `@path`,
 `@"quoted path"`, `@'quoted path'` and `@agent` into native typed attachments,
 preserving the original text and mention offsets. Existing files/directories
 take precedence over agents; unknown mentions stay literal. It does not select
@@ -75,9 +78,15 @@ Explicit attachments remain intact. URL-normalized `file:` attachments are
 authorized without query/hash; native Session.prompt still owns URI validity,
 missing-file errors, ranges, decoding, size checks and image normalization.
 Non-local file targets explicitly refuse: current native attachment materialization
-reads host files and must not silently read a same-named host path. This slice
-does not add directory/environment/full-placement binding fields, editor/TUI/HTTP
-relay, remote attachment support or a second execution path. Those remain U9 work.
+reads host files and must not silently read a same-named host path. Remote
+attachment support and a second execution path are not introduced.
+
+`child.environment` is a persistent overlay: new children merge the effective
+parent snapshot, continuations merge their own snapshot, with defined host values
+only when absent. Parent/global maps are never changed. Scratch keys keep their
+separate exact native lifetime and unscoped baseline; an overlay is not cleanup
+authority. Mismatched continuation placement refuses before mutation or progress.
+See [native TUI pairing and placement](editor-targeting.md) for the UI consumer.
 
 ## Qualification boundary
 

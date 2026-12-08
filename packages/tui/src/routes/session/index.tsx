@@ -102,6 +102,10 @@ import { getScrollAcceleration } from "../../util/scroll"
 import { collapseShellOutput, collapseToolOutput } from "../../util/collapse-tool-output"
 import { Keymap, type KeymapCommand } from "../../context/keymap"
 import { usePathFormatter } from "../../context/path-format"
+import { startEditorBridge } from "../../mkchad-editor"
+import { MkchadEditor } from "@opencode/schema/mkchad-editor"
+import { Schema } from "effect"
+import { AbsolutePath } from "@opencode/schema/schema"
 import { useLocation } from "../../context/location"
 import { Slot } from "../../plugin/render"
 import { usePlugin } from "../../plugin/context"
@@ -161,6 +165,7 @@ const BACKGROUND_TOOL_HINT_DELAY = 3_000
 const TRANSCRIPT_TAIL_ROWS = 40
 const TRANSCRIPT_BACKFILL_CHUNK = 60
 
+/** Render the keyed native Session surface. Explicit editor-owned launches register only the mounted composer/permission/Form lifetime; replacement/disposal revokes targeting immediately. Editing never navigates or submits. Native command dispatch and explicit submission retain their existing owners; relay failure stops without replay. */
 export function Session(props: {
   scrollRef?: (scroll: ScrollBoxRenderable | undefined) => void
   verticalTabsWidth: number
@@ -439,6 +444,95 @@ export function Session(props: {
     seeded = true
     r.set(route.prompt)
   }
+  const editorKeymap = Keymap.use()
+  const reachableEditorCommands = Keymap.useCommands()
+  const editorUI = createMemo(
+    () => {
+      const permission = promptedPermission()
+      const form = forms()[0]
+      const surface = composerVisible()
+        ? "composer"
+        : permission
+          ? `permission:${permission.id}`
+          : form
+            ? `form:${form.id}`
+            : "prompt"
+      return {
+        key: `${session()?.id}:${session()?.projectID}:${location()?.directory}:${surface}`,
+        surface,
+        composer: surface === "prompt" ? prompt() : undefined,
+      }
+    },
+    undefined,
+    { equals: (left, right) => left.key === right.key && left.composer === right.composer },
+  )
+  createEffect(
+    on(editorUI, (ui) => {
+      const selected = session()
+      if (!args.editorLaunchID || !selected || (!ui.composer && ui.surface === "prompt")) return
+      const directory = selected.location.directory
+      const projectID = selected.projectID
+      let active = true
+      let target: MkchadEditor.Target | undefined
+      const stop = startEditorBridge({
+        api: client.api,
+        lifecycle: args.editorLifecycle,
+        registration: Schema.decodeUnknownSync(MkchadEditor.Registration)({
+          clientID: args.editorClientID,
+          tabID: crypto.randomUUID(),
+          generation: args.nextEditorGeneration(),
+          launchID: args.editorLaunchID,
+          sessionID,
+        }),
+        location: { directory: AbsolutePath.make(directory) },
+        registered: (value) => {
+          target = value
+        },
+        current: () => {
+          const latest = data.session.get(sessionID)
+          if (
+            !active ||
+            route.sessionID !== sessionID ||
+            editorUI().key !== ui.key ||
+            editorUI().composer !== ui.composer ||
+            latest?.projectID !== projectID ||
+            latest.location.directory !== directory ||
+            (currentLocation.ref ?? data.location.default()).directory !== directory
+          )
+            return
+          return target
+        },
+        append: (text) => ui.composer?.append(text) ?? false,
+        submit: (invocation) => ui.composer?.submit(invocation) ?? Promise.resolve(false),
+        command: (id, invocation) => {
+          if (!reachableEditorCommands().some((command) => command.id === id)) return false
+          editorKeymap.dispatch(id, undefined, invocation)
+          return true
+        },
+        select: async (destinationID, valid) => {
+          if (!valid()) return false
+          data.session.invalidate(destinationID)
+          await data.session.sync(destinationID)
+          if (!valid()) return false
+          const destination = data.session.get(destinationID)
+          if (destination?.projectID !== projectID || destination.location.directory !== directory) return false
+          navigate({ type: "session", sessionID: destinationID })
+          return true
+        },
+        onFailure: () =>
+          toast.show({
+            title: "Editor target unavailable",
+            variant: "warning",
+            message:
+              "Registration stopped. Inspect the exact invocation status; do not retry uncertain actions. Reopen an editor-owned TUI to pair again.",
+          }),
+      })
+      onCleanup(() => {
+        active = false
+        stop()
+      })
+    }),
+  )
 
   /** Runs after the next frame's layout and before it paints, unless the transcript was torn down. */
   const afterLayout = (continuation: () => void) => {

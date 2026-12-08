@@ -3,12 +3,21 @@ import type { Effect, Schema, Scope } from "effect"
 import type { Permission } from "@opencode/schema/permission"
 import type { Tool } from "@opencode/schema/tool"
 import type { Model } from "@opencode/schema/model"
+import type { PromptInput } from "@opencode/schema/prompt-input"
 import type { SessionTextProjection } from "./session.js"
 import type { Registration } from "./registration.js"
 export { Permission } from "@opencode/schema/permission"
 
-/** Host-selected native child options, never model arguments or metadata. Optional host methods/flags advertise support, not this type alone. Native leaf authorization and execution remain host-owned. Unsupported directory/environment/placement overrides refuse rather than being discarded. */
+/** Host-selected native child options, never model arguments or metadata. Optional host methods/flags advertise support, not this type alone. Native leaf authorization and execution remain host-owned; unknown options refuse. */
 export interface SubagentChild {
+  /** Existing local directory, relative to the parent or absolute. Native external-directory approval applies; continuation must already match before any mutation. Omission preserves native placement. */
+  readonly directory?: string
+  /** Overlay merged into the effective parent snapshot for a new child, or the existing child's own snapshot for continuation (defined host values if absent). Never replaces parent/process.env; scratch temporary keys retain their separate native lifetime. */
+  readonly environment?: Readonly<Record<string, string>>
+  /** Explicit typed native attachments, authorized and materialized in selected placement before admission. Invalid/unsupported/missing sources fail natively. */
+  readonly files?: PromptInput.Prompt["files"]
+  /** Native agent references retained alongside expanded mentions; these do not select the execution agent. */
+  readonly agents?: PromptInput.Prompt["agents"]
   /** Expand native typed @file/@directory/@agent references at the selected child's Location before child mutation/progress/admission, with canonical parent read/external approval. Text and offsets are retained; unknown mentions stay literal. Omission/false preserves ordinary native text. Non-local file attachments fail instead of reading host paths. */
   readonly resolveReferences?: boolean
   /** Ordered native Session rules, validated and detached at the trusted binding boundary. Replaces full parent Session-rule inheritance only for new children; [] supplies no Session rules. Omission preserves native inheritance/continuation. Explicit continuation rules must structurally equal the existing child's rules, including order, or fail Tool.Error before agent/model/environment mutation, progress or admission. This is not a derived/subset policy: the trusted consumer owns derivation; native parent permissions, agent/depth and resource checks still apply. Does not authorize parent work or allocate scratch. */

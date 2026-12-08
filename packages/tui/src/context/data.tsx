@@ -48,6 +48,19 @@ export const { use: useData, provider: DataProvider, context: DataContext } = cr
       },
       session: {
         ...data.session,
+        /** Native optimistic admission with an optional private editor fence. Rechecks before/after queued selection preparation and immediately before POST; a stale surface rejects without dispatch. Other callers preserve native behavior and request identity/delivery. */
+        prompt(input: Parameters<typeof data.session.prompt>[0] & { validate?: () => void }) {
+          const { validate, ...request } = input
+          if (!validate) return data.session.prompt(request)
+          return data.session.prompt({
+            ...request,
+            prepare: async () => {
+              validate()
+              await request.prepare?.()
+              validate()
+            },
+          })
+        },
         title: {
           pending: (sessionID: string) => generatingTitles[sessionID] === true,
           async generate(sessionID: string) {

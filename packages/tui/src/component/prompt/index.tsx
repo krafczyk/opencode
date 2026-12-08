@@ -99,6 +99,7 @@ import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { truncateFilePath } from "../../ui/file-path"
 import { PromptMetadataRow } from "./metadata"
 import { limitLabel, useUsageLimits } from "../usage"
+import type { EditorInvocation } from "../../mkchad-editor"
 
 export type PromptProps = {
   sessionID?: string
@@ -120,10 +121,13 @@ export type PromptRef = {
   mode: "normal" | "shell"
   setMode(mode: "normal" | "shell"): void
   set(prompt: PromptInfo): void
+  /** Append to the live editable buffer without submitting or changing placement. Preserves native attachments/mentions; disabled, destroyed or oversized drafts refuse. */
+  append(text: string): boolean
   reset(): void
   blur(): void
   focus(): void
-  submit(): void
+  /** Submit through native admission. A private editor invocation rechecks delayed boundaries and waits for native admission (not model completion); expiration/loss never retries work. Ordinary callers retain optimistic behavior. */
+  submit(invocation?: EditorInvocation): Promise<boolean>
 }
 
 const DRAFT_RETENTION_MIN_CHARS = 20
@@ -526,7 +530,7 @@ export function Prompt(props: PromptProps) {
           event?.preventDefault()
           event?.stopPropagation()
           if (!input.focused) return
-          const handled = await submit()
+          const handled = await submit("steer", keymap.invocation())
           if (!handled) return
 
           dialog.clear()
@@ -541,7 +545,7 @@ export function Prompt(props: PromptProps) {
           event?.stopPropagation()
           if (!input.focused) return
           if (auto()?.visible && !auto()?.completeQueueableCommand()) return
-          const handled = await submit("queue")
+          const handled = await submit("queue", keymap.invocation())
           if (!handled) return
           dialog.clear()
         },
@@ -791,8 +795,18 @@ export function Prompt(props: PromptProps) {
     reset() {
       resetComposer()
     },
-    submit() {
-      void submit()
+    append(text) {
+      if (disabled() || props.visible === false || disposed || !input || input.isDestroyed) return false
+      if (input.plainText !== store.prompt.text) {
+        setStore("prompt", "text", input.plainText)
+        syncExtmarksWithPromptParts()
+      }
+      if (store.prompt.text.length + text.length > 65_536) return false
+      ref.set({ ...unwrap(store.prompt), text: store.prompt.text + text })
+      return true
+    },
+    submit(invocation) {
+      return submit("steer", invocation)
     },
   }
 
@@ -1256,7 +1270,8 @@ export function Prompt(props: PromptProps) {
   }))
 
   let submitting = false
-  async function submit(delivery: SessionInbox.Delivery = "steer") {
+  async function submit(delivery: SessionInbox.Delivery = "steer", invocation?: EditorInvocation) {
+    if (invocation && (!invocation.valid() || props.visible === false)) return false
     if (disabled()) return false
     // Prevent overlapping invocations (e.g. a double-pressed Enter, or the
     // input's native onSubmit racing another dispatch). Without this guard,
@@ -1267,13 +1282,17 @@ export function Prompt(props: PromptProps) {
     if (submitting) return false
     submitting = true
     try {
-      return await submitInner(delivery)
+      return await (invocation ? invocation.wait(submitInner(delivery, invocation)) : submitInner(delivery))
     } finally {
       submitting = false
     }
   }
 
-  async function submitInner(delivery: SessionInbox.Delivery) {
+  async function submitInner(delivery: SessionInbox.Delivery, invocation?: EditorInvocation) {
+    const assertTarget = () => {
+      if (invocation && (!invocation.valid() || disposed)) throw new Error("Editor target stale or expired")
+    }
+    assertTarget()
     // IME: double-defer may fire before onContentChange flushes the last
     // composed character (e.g. Korean hangul) to the store, so read
     // plainText directly and sync before any downstream reads.
@@ -1368,6 +1387,7 @@ export function Prompt(props: PromptProps) {
         () => true,
         (error: unknown) => {
           fail(title, error)
+          if (invocation) throw error
           return false
         },
       )
@@ -1440,15 +1460,18 @@ export function Prompt(props: PromptProps) {
 
     const target = sessionID
     const prepareAgent = async () => {
+      assertTarget()
       if (!session) {
         await data.session.sync(target)
         session = data.session.get(target)
       }
       if (session?.agent !== agent.id) {
+        assertTarget()
         await client.api.session.switchAgent({ sessionID: target, agent: agent.id })
       }
     }
     const commitModel = () => {
+      assertTarget()
       const model = { providerID: selection.providerID, id: selection.modelID, variant }
       const cancelCommit = local.model.trackSessionCommit(target, model, agent.id)
       return client.api.session.switchModel({ sessionID: target, model }).catch((error) => {
@@ -1483,16 +1506,25 @@ export function Prompt(props: PromptProps) {
       })
     if (currentMode === "shell") {
       move.startSubmit()
-      const send = () => client.api.session.shell({ sessionID: target, command: inputText })
-      void (newSession ? newSession.gate.then(send) : send()).catch((error) =>
-        newSession ? newSession.recover(error) : fail("Failed to run shell command", error),
-      )
+      const send = () => {
+        assertTarget()
+        return client.api.session.shell({ sessionID: target, command: inputText })
+      }
+      const sent = (newSession ? newSession.gate.then(send) : send()).catch((error) => {
+        if (invocation) {
+          fail("Editor submission uncertain", error)
+          throw error
+        }
+        return newSession ? newSession.recover(error) : fail("Failed to run shell command", error)
+      })
+      if (invocation) await sent
       setStore("mode", "normal")
     } else if (slashHead && isCommand) {
       const send = async () => {
         // Commands inherit the composer selection; command-specific overrides
         // remain server-owned and run after this preparation.
         await commitSelection()
+        assertTarget()
         return client.api.session.command({
           sessionID: target,
           name: slashHead.name,
@@ -1503,28 +1535,38 @@ export function Prompt(props: PromptProps) {
           delivery,
         })
       }
-      void (newSession ? newSession.gate.then(send) : send()).catch((error) =>
-        newSession ? newSession.recover(error) : fail("Failed to run command", error),
-      )
+      const sent = (newSession ? newSession.gate.then(send) : send()).catch((error) => {
+        if (invocation) {
+          fail("Editor submission uncertain", error)
+          throw error
+        }
+        return newSession ? newSession.recover(error) : fail("Failed to run command", error)
+      })
+      if (invocation) await sent
     } else {
       move.startSubmit()
-      if (!(await attempt("Failed to prepare session", prepareAgent))) return true
+      if (!(await attempt("Failed to prepare session", prepareAgent))) return !invocation
       // Revert must settle before optimistic admission: its committed echo
       // splices every local row at or after the boundary, which would include
       // a freshly admitted prompt.
       if (
         session?.revert &&
-        !(await attempt("Failed to commit revert", () => client.api.session.revert.commit({ sessionID: target })))
+        !(await attempt("Failed to commit revert", () => {
+          assertTarget()
+          return client.api.session.revert.commit({ sessionID: target })
+        }))
       )
         return false
       if (pendingEditorSelection) {
         // Keep editor context hidden while admitting it before the corresponding user prompt.
-        const send = () =>
-          client.api.session.synthetic({
+        const send = () => {
+          assertTarget()
+          return client.api.session.synthetic({
             sessionID: target,
             text: formatEditorContext(pendingEditorSelection),
             resume: false,
           })
+        }
         // Fold into the setup gate so the context still admits before the
         // user prompt once the session exists.
         if (newSession) newSession.gate = newSession.gate.then(send)
@@ -1534,7 +1576,7 @@ export function Prompt(props: PromptProps) {
       // and rolls back if the server rejects it, so submission does not wait
       // on the network. On rejection the row is already rolled back; restore
       // the composer unless the user has started typing something new.
-      data.session
+      const sent = data.session
         .prompt({
           sessionID: target,
           text: inputText,
@@ -1547,8 +1589,16 @@ export function Prompt(props: PromptProps) {
           // compaction setup. Cached state may still precede their SSE echoes;
           // the server makes an unchanged selection a no-op.
           prepare: commitModel,
+          validate: invocation ? assertTarget : undefined,
         })
-        .catch((error) => (newSession ? newSession.recover(error) : fail("Failed to send prompt", error)))
+        .catch((error) => {
+          if (invocation) {
+            fail("Editor submission uncertain", error)
+            throw error
+          }
+          return newSession ? newSession.recover(error) : fail("Failed to send prompt", error)
+        })
+      if (invocation) await sent
       if (pendingEditorSelection) editor.markSelectionSent()
     }
 
