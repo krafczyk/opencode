@@ -104,7 +104,7 @@ Outcomes are returned **after admission reopens**:
 Event/transport loss after commit is uncertain, not proof of failure. Reconcile
 the **original explicit Session**, never the newly selected UI target; do not
 automatically retry the mutation. There is no durable operation deduplication or
-operation receipt. Shared Client reads are described below; mounted control UI remains separate work.
+operation receipt. Shared Client reads and mounted web controls are described below.
 
 ## Confirmed directory change
 
@@ -155,7 +155,7 @@ its child-placement behavior and instruction-history semantics.
 If a response or event is lost after commit, read the **original exact Session**
 to reconcile placement; stay uncertain until that read succeeds. Never automatically
 retry the mutation or reconcile against a newly selected UI Session. There is no
-durable mutation receipt or deduplication API. Mounted UI integration remains separate work.
+durable mutation receipt or deduplication API.
 
 ## Guarded exact-Location reload
 
@@ -248,3 +248,28 @@ the adapter adds no control dispatch, automatic retry, service connection or res
 
 These are isolated source contracts, not compiled/installed qualification.
 Nothing here authorizes deployment or migration of private history.
+
+## Web selected controls
+
+The selected Session's project/Location menu exposes **Inspect session**, **Resync
+session**, **Reload session context**, **Change session directory**, and **Reload
+selected Location**, including in the narrow-screen Location bar. These are human
+controls, not model tools. Inspection and resync only read; mutations require a
+separate confirmation showing the captured Session and source directory. Directory
+change also shows an editable destination and known-directory choices.
+
+The dialog preserves the rendered history during reads. Inspection and refresh
+have ten-second local observation bounds; mutation observation has a fifteen-second
+local bound, without shortening the native Location operation's ten-second deadline.
+Native completion, refusal, pre-reset/precommit failure and recovery failure keep
+their distinct meanings. Closing a dialog stops its visible observation, not a
+dispatched native operation. Its bounded request may still repair the original
+cache when it settles, without publishing feedback to another selected Session.
+API replacement and unmount revoke old feedback; repairs never cross API owners.
+
+Transport loss stays uncertain. **Refresh original target** performs reads only,
+never retries a mutation, and cannot reconstruct a lost reload receipt. Observing
+the requested directory confirms current placement, not the earlier operation;
+a later refresh showing different placement revokes that observation. Keyboard
+confirmation and dismissal return focus to the menu opener without scrolling
+history. No app, server or daemon process restart is performed.

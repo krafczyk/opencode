@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import type { OpenCodeEvent, AutomationInfo, SessionMessageInfo } from "@opencode/client/promise"
+import type { OpenCodeEvent, AutomationInfo, SessionMessageInfo, SessionInspectOutput, SessionChangeDirectoryOutput, SessionReloadContextOutput, LocationReloadSelectedOutput } from "@opencode/client/promise"
 import { Permission } from "@opencode/schema/permission"
 import { artifactKind, artifactMime } from "@opencode/util/artifact"
 import { Model } from "@opencode/schema/model"
@@ -10,6 +10,8 @@ import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SERVER } from "./app"
 import {
   MockApi,
+  MockDirectoryInput,
+  MockLocationReloadInput,
   MockBadRequest,
   MockInternal,
   MockNotFound,
@@ -27,6 +29,13 @@ type Resolvable<T> = T | (() => T)
 
 // A hook's replacement response.
 export type MockAnswer = { status: number; body: unknown }
+
+/** Exact scoped-control request observed by the in-memory server; callbacks may hold its response. */
+export type MockControlInput = { sessionID: string; directory: string } & (
+  | { action: "context"; body: unknown }
+  | { action: "directory"; body: { expectedSource: string; destination: string } }
+  | { action: "location"; body: { sessionID: string } }
+)
 
 // The legacy `/provider` catalog: `all` lists providers with `id`, `name` and `models` keyed by model ID.
 export type MockProviderCatalog = {
@@ -101,6 +110,10 @@ export interface MockServerConfig {
   onMessage?: (input: { sessionID: string; messageID: string }) => void
   onRevertStage?: (input: { sessionID: string; messageID: string }) => void
   onSession?: (sessionID: string) => void
+  /** Override observational inspection; absent overrides expose the fixture's current placement and idle counts. */
+  onInspect?: (sessionID: string) => SessionInspectOutput | Promise<SessionInspectOutput>
+  /** Scoped mutations refuse as unsupported unless explicitly configured. No real filesystem or service is touched. */
+  onControl?: (input: MockControlInput) => SessionChangeDirectoryOutput | SessionReloadContextOutput | LocationReloadSelectedOutput | MockAnswer | Promise<SessionChangeDirectoryOutput | SessionReloadContextOutput | LocationReloadSelectedOutput | MockAnswer>
   events?: () => OpenCodeEvent[]
   eventRetry?: number
   // Idle event streams send a comment every 15 s like the real server. Set false only to test the client's stall watchdog.
@@ -677,8 +690,33 @@ function mockHandlers(
       new MockUnsupported({ message: `The mock server does not ${operation}; configure ${handler} for this scenario` }),
     )
 
+  const controlResponse = (input: MockControlInput) => Effect.promise(async () => {
+    const answer = await config.onControl?.(input)
+
+    if (!answer) return HttpServerResponse.jsonUnsafe(Schema.encodeSync(MockUnsupported)(new MockUnsupported({ message: "Scoped control is not configured" })), { status: 501 })
+
+    if ("status" in answer) return HttpServerResponse.jsonUnsafe(answer.body, { status: answer.status })
+
+    return HttpServerResponse.jsonUnsafe({ data: answer })
+  })
+
   return HttpApiBuilder.group(MockApi, "mock", (handlers) =>
     handlers
+      .handleRaw("sessionReloadContext", (ctx) => Effect.gen(function* () {
+        const body = yield* Effect.orDie(ctx.request.json)
+
+        return yield* controlResponse({ action: "context", sessionID: ctx.params.sessionID, body, directory: requestDirectory(config, ctx.request) })
+      }))
+      .handleRaw("sessionChangeDirectory", (ctx) => Effect.gen(function* () {
+        const body = Schema.decodeUnknownSync(MockDirectoryInput)(yield* Effect.orDie(ctx.request.json))
+
+        return yield* controlResponse({ action: "directory", sessionID: ctx.params.sessionID, body, directory: requestDirectory(config, ctx.request) })
+      }))
+      .handleRaw("locationReloadSelected", (ctx) => Effect.gen(function* () {
+        const body = Schema.decodeUnknownSync(MockLocationReloadInput)(yield* Effect.orDie(ctx.request.json))
+
+        return yield* controlResponse({ action: "location", sessionID: body.sessionID, body, directory: requestDirectory(config, ctx.request) })
+      }))
       .handleRaw("event", () => {
         const events = config.events?.()
         const retry = config.eventRetry === undefined ? "" : `retry: ${config.eventRetry}\n\n`
@@ -1354,6 +1392,20 @@ function mockHandlers(
               ? Effect.succeed({ data: currentSession(session, config.directory) })
               : Effect.fail(new MockNotFound({ message: "Session not found" }))
           }),
+        sessionInspect: (ctx) => Effect.promise(async () => {
+          if (config.onInspect) return { data: await config.onInspect(ctx.params.sessionID) }
+          const session = config.sessions.find((item) => item.id === ctx.params.sessionID)
+          const info = currentSession(session ?? { id: ctx.params.sessionID }, config.directory)
+
+          return { data: {
+            session: { id: info.id, location: info.location },
+            project: { id: info.projectID, primaryDirectory: config.directory },
+            location: { classification: "primary_worktree", root: config.directory },
+            directories: [{ directory: config.directory, classification: "primary_worktree" }],
+            counts: { userPrompts: 1, completedAssistantResponses: 1 },
+            control: { activity: "idle", control: "none", claims: 0, jobs: 0, pendingInputs: { queue: 0, steer: 0 }, pendingInteractions: { permission: 0, form: 0 } },
+          } }
+        }),
         sessionRemove: () => noContent,
         sessionShell: () => noContent,
         sessionView: (ctx) =>

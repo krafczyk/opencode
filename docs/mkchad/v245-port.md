@@ -615,7 +615,7 @@ generated contract changed. Parent-only descendant hydration, mounted web/TUI
 controls, separate inactivity-retention cases and installed qualification remain
 pending, not implied by these read-race fixes.
 
-### Web-control prerequisite stop
+### Historical web-control prerequisite stop
 
 U15 stopped before App source/test edits at the mandatory pre-edit strobe gate.
 The installed strobe 0.44.1 entrypoint and local Bun/Chromium are available, but
@@ -627,15 +627,53 @@ preflight receipts are `fresh-ce-u15-strobe-prereq`,
 automatic prerequisite download, calibration, host-policy change, App/server
 restart or substitute performance claim was made.
 
-Unblock with an approved isolated strobe page-timing environment and task-local
-trace processor/calibration, then perform the required `origin/dev` comparison
-before session UI edits. Native request-tree source and existing direct-child
-keepers were inspected read-only; nested-descendant parent-only hydration is not
-qualified. U15–U20, final source review/full-root verification, Android/device and
-compiled x64/ARM64 installed qualification remain incomplete. U1–U14 have local
-implementation commits and the focused evidence above; this stop does not turn
-them into full-port or installed parity. The unrelated release workflow remains
-untouched and untracked.
+The operator subsequently waived strobe, prerequisite downloads, calibration and
+benchmarking, directing verification toward our specific changes and immediate
+integrations. This supersedes the prerequisite blocker, not the recorded failed
+preflight or the distinction between correctness and performance evidence. The
+stop preceded web implementation; its nested-request and U15 limitations are
+superseded by the evidence below. No performance claim is made. The unrelated
+release workflow remains untouched and untracked.
+
+### Web selected controls
+
+U15 restores inspection, observational resync and human-confirmed context,
+directory and exact-Location controls in the existing desktop/narrow Location
+menus. One pure machine owns target, attempt, native outcomes and uncertainty;
+the lifetime-bound driver uses existing generated APIs and shared Client repair.
+Double activation cannot dispatch twice. Closing or switching removes feedback,
+not a dispatched native operation; bounded late settlement repairs only the
+original cache. API replacement prevents repairs crossing API owners. Directory
+placement observed after response loss is not a recovered mutation receipt.
+Keyboard dismissal restores the opener without moving loaded history. See
+[web-control behavior](scoped-controls.md#web-selected-controls).
+
+The interrupted attempt left partial source and failed checks, not an accepted
+completion report. Its exact command receipts had settled with child teardown
+before serial recovery. Recovery preserved that work and strengthened existing
+tests: `u15r-outcomes-red`, `u15r-late-repair-red` and `u15r-placement-red` exposed
+lost native outcome distinctions, premature original-cache repair and stale
+placement feedback before their corrections. Earlier missing-module, stale-build
+and fixture-readiness failures are not counted as behavioral reds. Full evidence
+and command dispositions are task-local in `u15-recovery-handoff.md`.
+
+Coordinator `ce-u15-authoritative-unit` passes 19 pure transition cases;
+`ce-u15-authoritative-browser` passes the integrated control journey, two modified
+nested question/permission keepers and two immediate header/reply neighbors, with
+no retries. Parent-only nested descendant hydration uses the unchanged upstream
+request-tree owner and replies to the exact descendant. Desktop and narrow forced
+RTL screenshots were inspected; they are not physical Android evidence. The
+browser mocks HTTP responses and does not requalify native mutation behavior.
+App typecheck and task-scoped GUI lint pass (`ce-u15-authoritative-types`,
+`ce-u15-authoritative-lint`); the isolated fixture build also passed during recovery.
+
+`typecheck:e2e` remains failing with 214 diagnostic lines outside the U15 additions,
+matching the earlier partial-work receipt after removing its five U15 errors. This
+comparison is not a pristine-HEAD baseline or a passing e2e typecheck. Unrelated
+typing/configuration cleanup was not attempted. Strobe remains explicitly waived;
+no full upstream suite or repeated neighboring suite was run. No public API changed,
+so client regeneration was unnecessary. U16–U20, final integrated qualification,
+physical Android and compiled x64/ARM64 installed evidence remain incomplete.
 
 ### Additional 2.0 patch input
 
@@ -648,7 +686,7 @@ stance or permission for deployment. Exact release-scoped comparison found:
 |---|---|---|
 | `039f9671e6` | Empty legacy revert diff and literal retired-tool denial preservation | Carry into U18 Bun migration/history verification; not yet ported or qualified. |
 | `424542f7c7` | Newer ChatGPT models retain catalog context/input capacity | Upstream 2.4.5's OpenAI model transform no longer applies the blanket capacity override; preserve that newer implementation and eligibility policy. Targeted capacity regression verification remains pending. |
-| `1241eb8bf2` | Live pending interactions survive older read snapshots; parent-only clients hydrate descendant requests | U14 adapts snapshot-race protection, including global Forms, with native history retained. Descendant hydration still needs U15/U16 qualification without replacing newer request-tree logic. |
+| `1241eb8bf2` | Live pending interactions survive older read snapshots; parent-only clients hydrate descendant requests | U14 adapts snapshot-race protection, including global Forms, with native history retained. U15 qualifies parent-only nested question/permission hydration and exact replies using unchanged upstream web request-tree logic; TUI integration remains U16 work. |
 | `470a74c535` | Human-input waits survive inactivity sweeps, including cross-Location ancestor retention | Upstream 2.4.5 retains active execution and running background-Job Locations. U3 proves tracked question/permission waits; global Forms and cross-Location ancestor cases still need explicit disposition and verification. |
 
 `f3446f99bd` merges the stop-recovery change and documents the combined release;
