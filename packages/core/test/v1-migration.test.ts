@@ -11,11 +11,13 @@ import { Project } from "@opencode/core/project"
 import { Agent } from "@opencode/schema/agent"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
+import { App } from "@opencode/core/app"
+import { Permission } from "@opencode/core/permission"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
-import { Effect, Fiber, Layer, Logger, Schedule, Schema, Scope } from "effect"
+import { Deferred, Effect, Fiber, Layer, Logger, Schedule, Schema, Scope } from "effect"
 import { eq, sql } from "drizzle-orm"
 import type { SqlClient } from "effect/sql/SqlClient"
 import { tmpdir } from "./fixture/tmpdir"
@@ -134,6 +136,139 @@ const transform = (messages: V1Migration.SourceMessage[], parts: V1Migration.Sou
 }
 
 describe("V1Migration.transformSession", () => {
+  test("managed routed-only requests, task outcomes and synthetic splits remain recorded history", () => {
+    const routed = user("msg_routed", {}, 1)
+    const answer = assistant("msg_task_answer", routed.id, {}, 2)
+    const mixed = user("msg_000000000099aaaaaaaaaaaaaa", {}, 3)
+    const result = V1Migration.transformSession({
+      session: session(),
+      mkchad: true,
+      messages: [mixed, answer, routed],
+      parts: [
+        part("prt_1", routed.id, { type: "subtask", prompt: "recorded", description: "routed", agent: "review" }),
+        part("prt_2", answer.id, {
+          type: "tool",
+          callID: "call_task",
+          tool: "task",
+          state: { status: "pending", input: {}, raw: "{}" },
+        }),
+        part("prt_3", mixed.id, { type: "text", text: "ordinary" }),
+        part("prt_4", mixed.id, { type: "text", text: "synthetic", synthetic: true }),
+      ],
+    })
+    expect(result.messages.map((message) => message.type)).toEqual([
+      "system",
+      "assistant",
+      "user",
+      "synthetic",
+      "system",
+    ])
+    expect(result.messages[0]).toMatchObject({ id: routed.id })
+    expect(result.messages[0].data.text).toContain("history only; not scheduled")
+    expect(result.messages[1]).toMatchObject({
+      id: answer.id,
+      data: { content: [{ id: "call_task", state: { status: "error", error: { type: "tool.interrupted" } } }] },
+    })
+    expect(result.messages[3].id).not.toBe(mixed.id)
+    expect(result.messages[3].data.metadata).toMatchObject({
+      mkchadV1: { messageID: mixed.id, partIDs: ["prt_3", "prt_4"] },
+    })
+    result.messages.forEach((row) =>
+      Schema.decodeUnknownSync(SessionMessage.Info)({ id: row.id, type: row.type, ...row.data }),
+    )
+  })
+
+  test("managed empty-diff normalization does not admit nonempty, null, unknown or part-level revert state", () => {
+    const source = user("msg_revert")
+    for (const extra of [{ diff: "patch" }, { diff: null }, { future: true }, { partID: "prt_boundary" }])
+      expect(() =>
+        V1Migration.transformSession({
+          session: session(),
+          messages: [source],
+          parts: [],
+          mkchad: true,
+          legacyRevert: JSON.stringify({ messageID: source.id, snapshot: "a".repeat(40), diff: "", ...extra }),
+        }),
+      ).toThrow("MkChad V1 preservation refused")
+  })
+
+  test("managed completed compaction retains native recent text beside its source identities", () => {
+    const source = user("msg_tail", {}, 1)
+    const request = user("msg_compact", {}, 2)
+    const summary = assistant("msg_summary", request.id, { summary: true }, 3)
+    const result = V1Migration.transformSession({
+      session: session(),
+      mkchad: true,
+      messages: [summary, request, source],
+      parts: [
+        part("prt_1", source.id, { type: "text", text: "retained tail" }),
+        part("prt_2", request.id, { type: "compaction", auto: false, tail_start_id: source.id }),
+        part("prt_3", summary.id, { type: "text", text: "actual summary" }),
+      ],
+    })
+    expect(result.messages.map((row) => [row.id, row.type])).toEqual([
+      [source.id, "user"],
+      [request.id, "compaction"],
+    ])
+    expect(result.messages[1].data.metadata).toMatchObject({
+      recent: "[User]: retained tail",
+      mkchadV1: { sources: [{ messageID: request.id }, { messageID: summary.id }] },
+    })
+    const pending = V1Migration.transformSession({
+      session: session(),
+      mkchad: true,
+      messages: [request],
+      parts: [part("prt_pending", request.id, { type: "compaction", auto: true })],
+    })
+    expect(pending.messages[0]).toMatchObject({ id: request.id, type: "system" })
+    expect(pending.messages[0].data.text).toContain("not completed")
+    expect(pending.messages[0].data.text).toContain("no work scheduled")
+  })
+
+  test("managed policy translation keeps the released file-coordinate and retired-action boundaries", () => {
+    const input = { session: session({ directory: "/repo" }), messages: [], parts: [], mkchad: true }
+    for (const action of ["allow", "ask"])
+      expect(() =>
+        V1Migration.transformSession({
+          ...input,
+          legacyPermission: JSON.stringify([{ permission: "todowrite", pattern: "*", action }]),
+        }),
+      ).toThrow("permission action has no equivalent current mapping")
+    const scoped = JSON.stringify([{ permission: "read", pattern: "private/*", action: "deny" }])
+    expect(() => V1Migration.transformSession({ ...input, legacyPermission: scoped })).toThrow(
+      "resource base is unknown",
+    )
+    expect(
+      V1Migration.transformSession({
+        ...input,
+        legacyPermission: scoped,
+        legacyFileContext: { directory: "/repo", path: "", roots: ["/repo"] },
+      }).session.permission,
+    ).toEqual([{ action: "read", resource: "private/*", effect: "deny" }])
+    expect(() =>
+      V1Migration.transformSession({
+        ...input,
+        legacyPermission: scoped,
+        legacyFileContext: { directory: "/repo/sub", path: "sub", roots: ["/repo"] },
+      }),
+    ).not.toThrow()
+    expect(() =>
+      V1Migration.transformSession({
+        ...input,
+        session: session({ directory: "/repo/sub" }),
+        legacyPermission: scoped,
+        legacyFileContext: { directory: "/repo/sub", path: "sub", roots: ["/repo"] },
+      }),
+    ).toThrow("resource base differs")
+    expect(() =>
+      V1Migration.transformSession({
+        ...input,
+        legacyPermission: JSON.stringify([{ permission: "read", pattern: "../private/*", action: "deny" }]),
+        legacyFileContext: { directory: "/repo", path: "", roots: ["/repo"] },
+      }),
+    ).toThrow("unproven external/root coordinates")
+  })
+
   test("maps ordinary user text, agents, ignored fields, order, and timestamps", () => {
     const message = user("msg_000000000001aaaaaaaaaaaaaa", {
       system: "discard",
@@ -885,7 +1020,11 @@ describe("V1Migration database workflow", () => {
   })
 
   const database = <A, E>(
-    effect: Effect.Effect<A, E, Database.Service | Global.Service | Scope.Scope | Project.Service | FSUtil.Service>,
+    effect: Effect.Effect<
+      A,
+      E,
+      Database.Service | Global.Service | Scope.Scope | Project.Service | FSUtil.Service | App.Service
+    >,
   ) =>
     run(
       Effect.gen(function* () {
@@ -894,13 +1033,238 @@ describe("V1Migration database workflow", () => {
         yield* createLegacyTables(db)
         return yield* effect.pipe(
           Effect.provide(
-            AppNodeBuilder.build(LayerNode.group([Project.node, Database.node, FSUtil.node]), [
+            AppNodeBuilder.build(LayerNode.group([Project.node, Database.node, FSUtil.node, App.node]), [
               Database.node.replace(Layer.succeed(Database.Service, { db })),
             ]),
           ),
         )
       }),
     )
+
+  test("MkChad Bun import preserves empty revert diffs, literal denials and recorded routed references", async () => {
+    await database(
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        yield* database.db.run(sql`
+          INSERT INTO project (id, worktree, time_created, time_updated, sandboxes)
+          VALUES ('saved-project', '/repo', 1, 2, '[]')
+        `)
+        const source = user("msg_preserved")
+        const answer = assistant("msg_answer", source.id)
+        const permission = JSON.stringify([
+          { permission: "*", pattern: "*", action: "allow" },
+          { permission: "todowrite", pattern: "*", action: "deny" },
+          { permission: "task", pattern: "review", action: "ask" },
+        ])
+        yield* database.db.run(sql`
+          INSERT INTO session (id, project_id, slug, directory, title, version, revert, permission, time_created, time_updated)
+          VALUES ('ses_test', 'saved-project', 'test', '/repo', 'Preserved', '1',
+            ${JSON.stringify({ messageID: source.id, snapshot: "a".repeat(40), diff: "" })}, ${permission}, 1, 2)
+        `)
+        yield* Effect.forEach([answer, source], (message) =>
+          database.db.run(sql`
+          INSERT INTO message VALUES (${message.id}, 'ses_test', ${message.time_created}, ${message.time_updated}, ${message.data})
+        `),
+        )
+        const parts = [
+          part("prt_1", source.id, { type: "text", text: "Review @file" }),
+          part("prt_2", source.id, {
+            type: "subtask",
+            prompt: "inspect @file",
+            description: "Review",
+            agent: "review",
+          }),
+          part("prt_3", source.id, {
+            type: "file",
+            mime: "text/plain",
+            url: "file:///missing.txt?line=4",
+            filename: "missing.txt",
+          }),
+          part("prt_4", source.id, {
+            type: "file",
+            mime: "text/plain",
+            url: "data:text/plain,hello%20world",
+            filename: "inline.txt",
+          }),
+          part("prt_5", answer.id, { type: "text", text: "Recorded answer" }),
+        ]
+        yield* Effect.forEach(parts, (item) =>
+          database.db.run(sql`
+          INSERT INTO part VALUES (${item.id}, ${item.message_id}, 'ses_test', 1, 2, ${item.data})
+        `),
+        )
+        expect(
+          yield* V1Migration.run().pipe(Effect.provideService(App.Service, App.make({ version: "2.4.5-mkchad.1" }))),
+        ).toEqual({ status: "completed" })
+        const stored = yield* database.db
+          .select()
+          .from(SessionTable)
+          .where(eq(SessionTable.id, SessionSchema.ID.make("ses_test")))
+          .get()
+        expect(stored?.revert).toEqual({ messageID: SessionMessage.ID.make(source.id), snapshot: "a".repeat(40) })
+        expect(stored?.permission).toEqual([
+          { action: "*", resource: "*", effect: "allow" },
+          { action: "todowrite", resource: "*", effect: "deny" },
+          { action: "subagent", resource: "review", effect: "ask" },
+        ])
+        expect(Permission.evaluate("todowrite", "*", stored?.permission ?? []).effect).toBe("deny")
+        expect(Permission.evaluate("edit", "*", stored?.permission ?? []).effect).toBe("allow")
+        const messages = yield* database.db.all<{ id: string; seq: number; data: string }>(
+          sql`SELECT id, seq, data FROM session_message ORDER BY seq`,
+        )
+        expect(messages.map((message) => [message.id, message.seq])).toEqual([
+          [source.id, 0],
+          [answer.id, 1],
+        ])
+        const prompt = JSON.parse(messages[0].data)
+        expect(prompt.text).toContain("inspect @file")
+        expect(prompt.text).toContain("file:///missing.txt?line=4")
+        expect(prompt.files).toEqual([
+          { data: "aGVsbG8gd29ybGQ=", mime: "text/plain", name: "inline.txt", source: { type: "inline" } },
+        ])
+        expect(prompt.metadata.mkchadV1.sources[0].parts.map((item: { partID: string }) => item.partID)).toEqual(
+          parts.slice(0, 4).map((item) => item.id),
+        )
+        expect(yield* database.db.get(sql`SELECT count(*) AS count FROM event`)).toEqual({ count: 0 })
+        expect(yield* database.db.get(sql`SELECT count(*) AS count FROM session_inbox`)).toEqual({ count: 0 })
+        expect(
+          yield* database.db.get(sql`SELECT seq, owner_id FROM event_sequence WHERE aggregate_id = 'ses_test'`),
+        ).toEqual({ seq: 1, owner_id: null })
+        expect(yield* database.db.get(sql`SELECT permission FROM session WHERE id = 'ses_test'`)).toEqual({
+          permission,
+        })
+      }),
+    )
+  })
+
+  test.each(["message", "part", "revert", "permission"])(
+    "MkChad Bun import refuses unsupported %s without replacing the last valid projection",
+    async (invalid) => {
+      await database(
+        Effect.gen(function* () {
+          const database = yield* Database.Service
+          yield* database.db.run(
+            sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('saved-project', '/repo', 1, 2, '[]')`,
+          )
+          yield* database.db.run(
+            sql`INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated) VALUES ('ses_test', 'saved-project', 'test', '/repo', 'Saved', '1', 1, 2)`,
+          )
+          yield* database.db.run(
+            sql`INSERT INTO session_v2 (id, project_id, slug, directory, title, version, time_created, time_updated) VALUES ('ses_test', 'saved-project', 'test', '/repo', 'Saved', '1', 1, 2)`,
+          )
+          yield* database.db.run(
+            sql`INSERT INTO session_message VALUES ('msg_valid', 'ses_test', 'user', 0, 1, 2, '{"text":"last valid","time":{"created":1}}')`,
+          )
+          const source = user("msg_preserved")
+          yield* database.db.run(
+            sql`INSERT INTO message VALUES (${source.id}, 'ses_test', 3, 4, ${invalid === "message" ? "{" : source.data})`,
+          )
+          if (invalid === "part")
+            yield* database.db.run(
+              sql`INSERT INTO part VALUES ('prt_bad', 'msg_missing', 'ses_test', 3, 4, '{"type":"text","text":"orphan"}')`,
+            )
+          if (invalid === "revert")
+            yield* database.db.run(
+              sql`UPDATE session SET revert = ${JSON.stringify({ messageID: source.id, diff: "nonempty patch" })}`,
+            )
+          if (invalid === "permission")
+            yield* database.db.run(
+              sql`UPDATE session SET permission = '[{"permission":"todowrite","pattern":"*","action":"allow"}]'`,
+            )
+          const result = yield* Effect.exit(
+            V1Migration.run().pipe(Effect.provideService(App.Service, App.make({ version: "2.4.5-mkchad.1" }))),
+          )
+          expect(result._tag).toBe("Failure")
+          expect(yield* database.db.all(sql`SELECT id, data FROM session_message`)).toEqual([
+            { id: "msg_valid", data: '{"text":"last valid","time":{"created":1}}' },
+          ])
+          expect(yield* database.db.get(sql`SELECT data FROM message WHERE id = ${source.id}`)).toEqual({
+            data: invalid === "message" ? "{" : source.data,
+          })
+          expect(yield* database.db.get(sql`SELECT value FROM kv WHERE key = 'migration.v1-v2'`)).toEqual({
+            value: '{"phase":"sessions"}',
+          })
+          yield* database.db.run(sql`UPDATE message SET data = ${source.data} WHERE id = ${source.id}`)
+          yield* database.db.run(sql`DELETE FROM part WHERE id = 'prt_bad'`)
+          yield* database.db.run(sql`UPDATE session SET revert = NULL, permission = NULL`)
+          expect(
+            yield* V1Migration.run().pipe(Effect.provideService(App.Service, App.make({ version: "2.4.5-mkchad.1" }))),
+          ).toEqual({ status: "completed" })
+          expect(yield* database.db.all(sql`SELECT id, seq FROM session_message`)).toEqual([{ id: source.id, seq: 0 }])
+        }),
+      )
+    },
+  )
+
+  test.each([1, 2])(
+    "managed interruption before transaction %d commits retries without duplicate prompts or lost attachments",
+    async (boundary) => {
+      await database(
+        Effect.gen(function* () {
+          const database = yield* Database.Service
+          yield* database.db.run(
+            sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('saved-project', '/repo', 1, 2, '[]')`,
+          )
+          yield* database.db.run(
+            sql`INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated) VALUES ('ses_test', 'saved-project', 'test', '/repo', 'Saved', '1', 1, 2)`,
+          )
+          const source = user("msg_interrupted")
+          const file = part("prt_attachment", source.id, {
+            type: "file",
+            mime: "text/plain",
+            url: "data:text/plain,saved",
+          })
+          yield* database.db.run(sql`INSERT INTO message VALUES (${source.id}, 'ses_test', 1, 2, ${source.data})`)
+          yield* database.db.run(
+            sql`INSERT INTO part VALUES (${file.id}, ${source.id}, 'ses_test', 1, 2, ${file.data})`,
+          )
+          const arrived = yield* Deferred.make<void>()
+          let transactions = 0
+          const parked = new Proxy(database.db, {
+            get(target, key, receiver) {
+              // eslint-disable-next-line no-restricted-globals -- Forward arbitrary Drizzle keys transparently while parking real transactions.
+              if (key !== "transaction") return Reflect.get(target, key, receiver)
+              return (body: Parameters<typeof database.db.transaction>[0]) =>
+                target.transaction((tx) =>
+                  body(tx).pipe(
+                    Effect.tap(() =>
+                      ++transactions === boundary
+                        ? Deferred.succeed(arrived, undefined).pipe(Effect.andThen(Effect.never))
+                        : Effect.void,
+                    ),
+                  ),
+                )
+            },
+          })
+          const migration = V1Migration.run().pipe(
+            Effect.provideService(App.Service, App.make({ version: "2.4.5-mkchad.1" })),
+          )
+          const fiber = yield* migration.pipe(
+            Effect.provideService(Database.Service, { db: parked }),
+            Effect.forkScoped,
+          )
+          yield* Deferred.await(arrived)
+          yield* Fiber.interrupt(fiber)
+          expect((yield* Fiber.await(fiber))._tag).toBe("Failure")
+          expect(yield* database.db.all(sql`SELECT id FROM session_v2`)).toEqual([])
+          expect(yield* database.db.all(sql`SELECT id FROM session_message`)).toEqual([])
+          expect(yield* database.db.get(sql`SELECT value FROM kv WHERE key = 'migration.v1-v2'`)).toEqual(
+            boundary === 1 ? undefined : { value: '{"phase":"sessions"}' },
+          )
+          expect(yield* migration).toEqual({ status: "completed" })
+          expect(yield* migration).toEqual({ status: "completed" })
+          const messages = yield* database.db.all<{ id: string; seq: number; data: string }>(
+            sql`SELECT id, seq, data FROM session_message`,
+          )
+          expect(messages.map((message) => [message.id, message.seq])).toEqual([[source.id, 0]])
+          expect(JSON.parse(messages[0].data).files).toEqual([
+            { data: "c2F2ZWQ=", mime: "text/plain", source: { type: "inline" } },
+          ])
+          expect(yield* database.db.get(sql`SELECT data FROM part WHERE id = ${file.id}`)).toEqual({ data: file.data })
+        }),
+      )
+    },
+  )
 
   test("reports required and completed status and completes an empty database idempotently", async () => {
     await database(

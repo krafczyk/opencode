@@ -750,6 +750,43 @@ additional helper/type churn. Two owning component cases, session-ui typecheck
 and scoped GUI lint pass (`ce-u15-u17-simplify-components`, `-types`, `-lint`).
 Validation, native status precedence, focus and navigation semantics are unchanged.
 
+### Bun migration and history preservation
+
+U18 adapts only the missing managed V1 preservation branches at the actual Bun
+importer. Recorded routed/subtask history, incomplete compaction requests, captured
+attachments and source identities remain history, never newly admitted work.
+Completed compaction keeps native recent text beside source metadata. Representable
+message-level revert/snapshot state and equivalent ordered permission rules are
+preserved, including the additional `039f9671e6` empty-diff and literal retired-tool
+denial fixes. Unsupported required source history refuses its Session transaction
+without replacing the last valid projection. Released scoped-file coordinate and
+partial-run refusal boundaries are unchanged; no new security policy was added.
+See [format ownership, retry and evidence limits](history-compatibility.md).
+
+The native SQLite adapter, journaled schema migrations, locking, auxiliary import,
+directory attribution and current/previous-V2 upgrade owners remain intact. The
+selected Effect SQLite driver already retains the native busy timeout/WAL retry;
+restoring the old custom adapter was unnecessary. Completed stores do not reimport,
+and no transcript replay reconstructs CE ownership. No public API or generated
+client changed.
+
+`u18-preservation-red` exposed lost revert state and lossy malformed-source import
+before production edits; strengthened coverage also caught an existing target
+masking raw source revert. Task-local `u18-handoff.md` and `u18-command-index.json`
+separate these behavioral reds from fixture/typing failures and index 35 commands.
+Coordinator `ce-u18-authoritative-core`, `-transactions` and `-http` pass 59 distinct
+focused cases: 47 importer, eight native transaction/migration neighbors, two new
+HTTP/history/compaction/reopen integrations and two existing HTTP/history keepers.
+Core/Server typechecks and exact-path oxlint/Effect rules also pass under the
+corresponding `ce-u18-authoritative-*` receipts, with complete child teardown.
+
+Fixtures execute current implementations of the exact historical migration-prefix
+cutoffs; they are synthetic schema-lineage examples, not byte-identical historical
+databases. Interruption is controlled fiber/transaction interruption, not power-loss
+qualification. Offline compaction runs the native service, not a real-provider/full
+runner journey. Compiled/installed migration, architecture/platform qualification,
+physical Android/touch selection and U19–U20 remain open; no live data was accessed.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
@@ -759,7 +796,7 @@ stance or permission for deployment. Exact release-scoped comparison found:
 
 | Commit | Contract | Current disposition / remaining verification |
 |---|---|---|
-| `039f9671e6` | Empty legacy revert diff and literal retired-tool denial preservation | Carry into U18 Bun migration/history verification; not yet ported or qualified. |
+| `039f9671e6` | Empty legacy revert diff and literal retired-tool denial preservation | U18 ports and qualifies both at the managed Bun importer, retaining raw-source checks, literal denial ordering and unsupported-state refusal. Installed migration remains unqualified. |
 | `424542f7c7` | Newer ChatGPT models retain catalog context/input capacity | Upstream 2.4.5's OpenAI model transform no longer applies the blanket capacity override; preserve that newer implementation and eligibility policy. Targeted capacity regression verification remains pending. |
 | `1241eb8bf2` | Live pending interactions survive older read snapshots; parent-only clients hydrate descendant requests | U14 adapts snapshot-race protection, including global Forms, with native history retained. U15/U16 qualify parent-only nested question/permission hydration and exact replies using unchanged upstream web/TUI request-tree owners. |
 | `470a74c535` | Human-input waits survive inactivity sweeps, including cross-Location ancestor retention | Upstream 2.4.5 retains active execution and running background-Job Locations. U3 proves tracked question/permission waits; global Forms and cross-Location ancestor cases still need explicit disposition and verification. |
