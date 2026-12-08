@@ -104,7 +104,7 @@ Outcomes are returned **after admission reopens**:
 Event/transport loss after commit is uncertain, not proof of failure. Reconcile
 the **original explicit Session**, never the newly selected UI target; do not
 automatically retry the mutation. There is no durable operation deduplication or
-operation receipt. Client/UI target-and-attempt reconciliation remains U14 work.
+operation receipt. Shared Client reads are described below; mounted control UI remains separate work.
 
 ## Confirmed directory change
 
@@ -155,7 +155,7 @@ its child-placement behavior and instruction-history semantics.
 If a response or event is lost after commit, read the **original exact Session**
 to reconcile placement; stay uncertain until that read succeeds. Never automatically
 retry the mutation or reconcile against a newly selected UI Session. There is no
-durable mutation receipt or deduplication API. UI reconciliation remains U14 work.
+durable mutation receipt or deduplication API. Mounted UI integration remains separate work.
 
 ## Guarded exact-Location reload
 
@@ -209,8 +209,42 @@ not hold registration claims. Siblings outside the exact Location remain usable.
 Response loss is uncertain, never an automatic mutation retry. Reconcile reads
 against the **original explicit Session and Location**, not a new UI selection.
 Reads can establish current placement/usability but cannot reconstruct a lost
-reload receipt; there is no durable operation deduplication. Shared Client/UI
-attempt reconciliation remains U14 work.
+reload receipt; there is no durable operation deduplication.
+
+## Shared Client observational reconciliation
+
+`data.session.reconcile(sessionID, { after? })` forces reads of the **original exact
+Session** metadata, native transcript, inbox, permissions, Forms and activity. It
+waits for older fills and coalesces concurrent repairs. A fresh local `after` object
+for a confirmed control response queues a new repair behind an older attempt;
+the object is never serialized and grants no authority. The returned value is the
+current cached Session, including a newer live move. Read errors, deletion, API
+replacement and owner cleanup reject; callers must retain uncertain mutation
+outcomes rather than automatically retrying.
+
+The native adjoining-page loader retains loaded history and its cursor, bridges
+short gaps, and replaces a non-adjoining range instead of silently skipping
+messages. Reconciliation preserves newer live transcript changes and optimistic
+input. Activity reconciliation changes only the requested Session, not a sibling.
+It does not clear visible history, metadata or policy. There is no Client-side
+instruction-baseline cache to clear: only the server's confirmed reset clears that
+derived baseline. Reconciliation itself never resets it.
+
+Pending permission/Form reads retain live admissions and settlements that overtake
+their snapshots, including successful local replies/cancellations. Global Forms
+are reconciled at the response's canonical Location, retaining other Locations'
+Forms even when IDs match. These journals live only for their overlapping read;
+deletion/reuse and changed API owners cannot republish an old Session snapshot.
+
+The TUI `createMkchadReconciliation` adapter captures the selected Session/API
+lifetime before dispatch. Its `reconcile({ location? })` returns `completed`
+(reads succeeded), `failed` (with the read cause), or `stale` (target/lifetime or
+placement changed), each carrying the original `sessionID`. It refreshes catalogs at the authoritative Session Location,
+or an explicitly captured original Location for a Location control, never a newly
+selected default. Only a still-current target may update routing. `completed` is
+**not** confirmation of a lost reset or Location-reload receipt. UI phase machines,
+confirmation, feedback and bounded user waits remain the mounted consumers' job;
+the adapter adds no control dispatch, automatic retry, service connection or restart.
 
 These are isolated source contracts, not compiled/installed qualification.
 Nothing here authorizes deployment or migration of private history.
