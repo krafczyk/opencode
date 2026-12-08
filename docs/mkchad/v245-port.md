@@ -878,6 +878,14 @@ with focused regressions; subsequent runtime edits require a new candidate, not
 relabeling this artifact as final. U20 and full parity remain incomplete; ARM64,
 physical Android/touch selection and owned process-death recovery remain open.
 
+Review follow-up #1 restores explicit new-child temporary-key baseline precedence
+under an ancestor scratch lease, including empty values and persistent aliases of
+the child's scratch directory. The two owning regressions fail before the fix;
+29 scratch/placement cases pass in coordinator `ce-review-scratch`. Core typecheck,
+scoped lint/Effect rules and formatting pass in `review-scratch-*` receipts. No
+closure policy or consumer ownership changed. The old installed artifact predates
+this runtime correction; its evidence is not transferred to the new source.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
