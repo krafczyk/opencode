@@ -25,7 +25,14 @@ policy, blanket parent authorization or scratch ownership is introduced.
 
 Both `@opencode/plugin/effect/mkchad` and `@opencode/plugin/promise/mkchad` export
 the shared `SubagentChild` input type and canonical `Permission` contract. These
-types do **not** advertise a plugin-host capability: public tracking forwarding
-and capability advertisement are not implemented in this unit. Neither API gains
-a tracking method or permission flag from the type export alone. The normal
-native result, background handle and failure/interruption behavior are retained.
+types alone do **not** advertise a plugin-host capability. U7 implements optional
+Effect/Promise `trackSubagent`, `observeSubagent`, `reconcileSubagent` and
+`retireSubagent` forwarding, with `subagentPermissions: true` and
+`subagentScratch: true` when the real native tracking owner is present. The optional
+hook owner separately exposes `projectText`; missing owners leave their methods
+and flags absent. The normal native result, background handle and
+failure/interruption behavior are retained.
+
+See the [plugin host contracts](plugin-host.md) for forwarding and qualification
+boundaries. Local isolated source-host consumer qualification is not compiled
+installed-distribution qualification or a full-port claim.
