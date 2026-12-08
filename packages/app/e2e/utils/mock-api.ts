@@ -44,6 +44,12 @@ const Query = Schema.Struct({
 
 const SessionParams = { sessionID: Schema.String }
 
+/** Raw scoped-control handlers share these request decoders with the mock HTTP API. */
+export const MockDirectoryInput = Schema.Struct({ expectedSource: Schema.String, destination: Schema.String })
+
+/** The selected Location control takes the exact Session in its JSON body. */
+export const MockLocationReloadInput = Schema.Struct({ sessionID: Schema.String })
+
 const PtyParams = { ptyID: Pty.ID }
 
 const NoContent = HttpApiSchema.NoContent
@@ -412,6 +418,10 @@ const Group = HttpApiGroup.make("mock")
   )
   .add(HttpApiEndpoint.post("sessionCreate", "/api/session", { payload: JsonPayload, success: Json }))
   .add(HttpApiEndpoint.get("sessionActive", "/api/session/active", { success: Json }))
+  .add(HttpApiEndpoint.get("sessionInspect", "/api/session/:sessionID/inspect", { params: SessionParams, success: Json }))
+  .add(HttpApiEndpoint.post("sessionReloadContext", "/api/session/:sessionID/context/reload", { params: SessionParams, payload: JsonPayload, success: Json }))
+  .add(HttpApiEndpoint.post("sessionChangeDirectory", "/api/session/:sessionID/directory", { params: SessionParams, payload: MockDirectoryInput, success: Json }))
+  .add(HttpApiEndpoint.post("locationReloadSelected", "/api/location/reload-selected", { payload: MockLocationReloadInput, success: Json }))
   .add(
     HttpApiEndpoint.post("rpcCall", "/api/rpc/:rpcID/:method", {
       params: { rpcID: Schema.String, method: Schema.String },

@@ -50,6 +50,7 @@ import { useServer } from "@/runtime/server/current"
 import { reviewGlyphFill, SessionReviewToggle } from "./header/session-header-actions"
 import { createTimelineCache } from "./timeline/cache"
 import { createPanelMotion, holdLandingWidth, panelOpacity, setPanelResizing } from "@/shell/panel-motion"
+import { MkchadControlsProvider } from "./mkchad-controls-context"
 
 export function SessionScreenView(props: { session: SessionModel }) {
   // Link handling for the rest of the screen; each cached timeline provides its own for its session.
@@ -57,15 +58,17 @@ export function SessionScreenView(props: { session: SessionModel }) {
   createWebLinks(mounted.view)
 
   return (
-    <PluginLinks session={mounted.view()}>
-      <SessionScreenContent
-        session={props.session}
-        screen={mounted.screen}
-        view={mounted.view}
-        bindBackground={mounted.bindBackground}
-        bindPrompt={mounted.bindPrompt}
-      />
-    </PluginLinks>
+    <MkchadControlsProvider sessionID={props.session.identity.sessionID}>
+      <PluginLinks session={mounted.view()}>
+        <SessionScreenContent
+          session={props.session}
+          screen={mounted.screen}
+          view={mounted.view}
+          bindBackground={mounted.bindBackground}
+          bindPrompt={mounted.bindPrompt}
+        />
+      </PluginLinks>
+    </MkchadControlsProvider>
   )
 }
 

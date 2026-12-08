@@ -698,8 +698,9 @@ test("names the MCP tool, the hook's message and the full input in the permissio
   await expect(permission.locator('[data-slot="permission-patterns"]').getByText("*", { exact: true })).toBeVisible()
 })
 
-test("loads a running subagent's question without polling idle subagents on every update", async ({ page }) => {
+test("loads a nested running subagent's question with only the parent tab open without polling idle subagents", async ({ page }) => {
   const runningID = "ses_request_running_subagent"
+  const intermediateID = "ses_request_intermediate"
   const idleIDs = Array.from({ length: 20 }, (_, index) => `ses_request_idle_${index}`)
 
   const workspace = await mockWorkspace(page, {
@@ -707,7 +708,8 @@ test("loads a running subagent's question without polling idle subagents on ever
     directory,
     sessions: [
       { id: sessionID, title },
-      { id: runningID, title: "Running subagent", parentID: sessionID },
+      { id: intermediateID, title: "Intermediate subagent", parentID: sessionID },
+      { id: runningID, title: "Running subagent", parentID: intermediateID },
       ...idleIDs.map((id) => ({ id, title: id, parentID: sessionID })),
     ],
     seed: { tabs: [sessionID] },
@@ -718,7 +720,7 @@ test("loads a running subagent's question without polling idle subagents on ever
         sessionID: runningID,
         title: "Questions",
         metadata: { kind: "question" },
-        fields: [{ key: "q0", type: "string", title: "Direction", description: "Which way should the subagent go?" }],
+        fields: [{ key: "q0", type: "string", title: "Direction", description: "Which way should the subagent go?", options: [{ value: "forward", label: "Forward" }] }],
       },
     ],
   })
@@ -757,12 +759,17 @@ test("loads a running subagent's question without polling idle subagents on ever
   )
   await expect(page.getByRole("heading", { name: "Renamed request docks", exact: true })).toBeVisible()
   expect(forms.toSorted()).toEqual([`/api/session/${runningID}/form`, `/api/session/${sessionID}/form`].toSorted())
+  const reply = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/session/${runningID}/form/frm_subagent_question/reply`)
+  await page.getByRole("option", { name: "Forward", exact: true }).click()
+  expect((await reply).postDataJSON()).toEqual({ answer: { q0: "forward" } })
+  await expect(page).toHaveURL(new RegExp(`/session/${sessionID}$`))
 })
 
-test("recovers a running child session's permission on load and across reconnects without polling idle subagents", async ({
+test("recovers a nested running child's permission with only the parent tab open across reconnects without polling idle subagents", async ({
   page,
 }) => {
   const childID = "ses_request_running_child"
+  const intermediateID = "ses_request_permission_intermediate"
   const idleIDs = Array.from({ length: 5 }, (_, index) => `ses_request_idle_perm_${index}`)
   const replies: { sessionID: string; permissionID: string; body: unknown }[] = []
   const child = { idle: false }
@@ -789,7 +796,8 @@ test("recovers a running child session's permission on load and across reconnect
     directory,
     sessions: [
       { id: sessionID, title },
-      { id: childID, title: "Running child", parentID: sessionID },
+      { id: intermediateID, title: "Intermediate child", parentID: sessionID },
+      { id: childID, title: "Running child", parentID: intermediateID },
       ...idleIDs.map((id) => ({ id, title: id, parentID: sessionID })),
     ],
     seed: { tabs: [sessionID] },

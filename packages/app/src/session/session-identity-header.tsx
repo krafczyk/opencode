@@ -46,6 +46,7 @@ import { createSessionHeaderFit } from "./header/fit"
 import { SessionWorkingIndicator } from "./header/session-working-indicator"
 import { CollapsedSidebarToggleSpace } from "@/shell/sidebar-toggle"
 import "./session-identity-header.css"
+import { MkchadControlsMenu } from "./mkchad-controls-menu"
 
 const SessionHeaderCollapse = createContext<() => number>(() => 0)
 
@@ -127,6 +128,7 @@ export function SessionLocation(props: {
   const navigate = useNavigate()
   const collapse = useContext(SessionHeaderCollapse)
   const [store, setStore] = createStore({ open: false })
+  let trigger: HTMLButtonElement | undefined
 
   const project = createMemo(() =>
     props.project?.id === "global" && props.directory && !sameDirectory(props.project.worktree, props.directory)
@@ -243,6 +245,7 @@ export function SessionLocation(props: {
           forceOpen={collapse() === 0 ? false : undefined}
         >
           <Menu.Trigger
+            ref={trigger}
             data-slot="session-location-trigger"
             aria-label={label()}
             class="relative flex h-7 min-w-0 max-w-full shrink items-center gap-2 overflow-hidden rounded-[6px] px-1.5 text-start text-[13px] font-normal leading-[var(--line-height-compact)] tracking-[-0.04px] text-v2-text-text-muted transition-[background-color,color] hover:bg-v2-overlay-simple-overlay-hover hover:text-v2-text-text-base data-[expanded]:bg-v2-overlay-simple-overlay-hover data-[expanded]:text-v2-text-text-base"
@@ -464,6 +467,7 @@ export function SessionLocation(props: {
               <Icon name="settings-gear" class="text-v2-icon-icon-muted" />
               {language.t("project.settings.title")}
             </Menu.Item>
+            <Show when={props.context}>{(context) => <MkchadControlsMenu sessionID={context().session.id} opener={() => trigger} />}</Show>
           </Menu.Content>
         </Menu.Portal>
       </Menu>
