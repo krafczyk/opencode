@@ -34,6 +34,7 @@ import { EventFeed } from "./event-feed"
 import { SpaceStore } from "./space-store"
 import { MigrationHandler } from "./handlers/migration"
 import { ConfigHandler } from "./handlers/config"
+import { MkchadEditorHandler } from "./handlers/mkchad-editor"
 
 export const handlers = Layer.mergeAll(
   ServerHandler,
@@ -69,4 +70,5 @@ export const handlers = Layer.mergeAll(
   WorktreeHandler,
   VcsHandler,
   ConfigHandler,
+  MkchadEditorHandler,
 )

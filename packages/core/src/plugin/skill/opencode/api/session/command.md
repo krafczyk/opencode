@@ -2,7 +2,7 @@
 
 ## POST /api/session/{sessionID}/command
 
-Run a named command in the session. Most commands send a prompt, so like session.prompt this returns before the agent finishes.
+Execute an authenticated user command callback. Most commands send a prompt, returning before the agent finishes. Optional request binds a bounded strict identity before callback execution; identical retries reuse its result without repeated side effects, conflicts/unknown retries return 409. Expansion provenance requires the explicit one-use callback continuation; children remain internal. Restart refuses retained identities.
 
 Body:
 - `name: string`
@@ -11,6 +11,7 @@ Body:
 - `agents?: Prompt.AgentAttachment[]`
 - `skills?: PromptInput.SkillAttachment[]`
 - `delivery?: "steer" | "queue"` steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.
+- `request?: { id: string; retry?: boolean }`
 
 Returns: nothing
 

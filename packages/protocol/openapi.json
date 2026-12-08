@@ -2152,7 +2152,7 @@
             }
           }
         },
-        "description": "Send a user message and start the agent unless resume is false. Returns once the message is queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or the session.execution.* events, then read the reply with GET /api/session/:sessionID/message.",
+        "description": "Send authenticated user input and start the agent unless resume is false. Returns once queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or session.execution.* events, then read GET /api/session/:sessionID/message. Optional request binds a bounded strict identity to the exact original session/payload/delivery; identical retries reuse admission, conflicts or unknown retry=true return 409. Ownership is host-local, not JSON origin metadata; restart refuses retained identities.",
         "summary": "Send message",
         "requestBody": {
           "content": {
@@ -2216,6 +2216,35 @@
                       }
                     ],
                     "description": "false adds the message to the inbox without starting the agent; it is delivered the next time the session runs."
+                  },
+                  "request": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                          },
+                          "retry": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["id"],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": ["text"],
@@ -2286,6 +2315,16 @@
               }
             }
           },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
           "500": {
             "description": "CommandExecutionError",
             "content": {
@@ -2297,7 +2336,7 @@
             }
           }
         },
-        "description": "Run a named command in the session. Most commands send a prompt, so like session.prompt this returns before the agent finishes.",
+        "description": "Execute an authenticated user command callback. Most commands send a prompt, returning before the agent finishes. Optional request binds a bounded strict identity before callback execution; identical retries reuse its result without repeated side effects, conflicts/unknown retries return 409. Expansion provenance requires the explicit one-use callback continuation; children remain internal. Restart refuses retained identities.",
         "summary": "Run command",
         "requestBody": {
           "content": {
@@ -2334,6 +2373,35 @@
                     "anyOf": [
                       {
                         "$ref": "#/components/schemas/Session.Inbox.Delivery"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "request": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                          },
+                          "retry": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["id"],
+                        "additionalProperties": false
                       },
                       {
                         "type": "null"
@@ -18699,6 +18767,643 @@
           "required": true
         }
       }
+    },
+    "/api/mkchad/editor/register": {
+      "post": {
+        "tags": ["mkchadEditor"],
+        "operationId": "mkchadEditor.register",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "MkchadEditor.Resolution",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MkchadEditor.Resolution"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires a native Session at this Location. Fresh client/tab lifetime identities and optional owning launch correlation. Bounded leases; conflicting registration refuses. No action or provider work.",
+        "summary": "Register one mounted UI surface",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "registration": {
+                    "$ref": "#/components/schemas/MkchadEditor.Registration"
+                  }
+                },
+                "required": ["registration"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/mkchad/editor/resolve": {
+      "post": {
+        "tags": ["mkchadEditor"],
+        "operationId": "mkchadEditor.resolve",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "MkchadEditor.Resolution",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MkchadEditor.Resolution"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Observational launch correlation or explicit registration ID only. No selection returns target-required, even with one surface. Caller bounds startup polling; never recapture a target to retry uncertain work.",
+        "summary": "Resolve an exact editor target",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MkchadEditor.Resolve"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/mkchad/editor/action": {
+      "post": {
+        "tags": ["mkchadEditor"],
+        "operationId": "mkchadEditor.action",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "MkchadEditor.Outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MkchadEditor.Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Closed append/submit/command/selection set. Admission is not UI acknowledgment. Invocation and target bind once; queue, TTL and capacity are bounded. No broadcast, direct prompt fallback or automatic retry. Append never submits.",
+        "summary": "Admit one exact-target UI invocation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MkchadEditor.Invocation"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/mkchad/editor/claim": {
+      "post": {
+        "tags": ["mkchadEditor"],
+        "operationId": "mkchadEditor.claim",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "MkchadEditor.Claimed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MkchadEditor.Claimed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Owning UI only. Exact target is revalidated against native Session placement. Lost claims are never redelivered. UI must validate at actual execution and acknowledge separately.",
+        "summary": "Claim queued actions once and renew the surface lease",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "$ref": "#/components/schemas/MkchadEditor.Target"
+                  }
+                },
+                "required": ["target"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/mkchad/editor/ack": {
+      "post": {
+        "tags": ["mkchadEditor"],
+        "operationId": "mkchadEditor.ack",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "MkchadEditor.Outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MkchadEditor.Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Only a claimed invocation settles. Completed means native UI operation, not provider completion; acknowledged means command dispatch only. Reconcile lost responses through status without repeating UI work.",
+        "summary": "Record the exact UI execution outcome",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MkchadEditor.Acknowledgment"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/mkchad/editor/status": {
+      "post": {
+        "tags": ["mkchadEditor"],
+        "operationId": "mkchadEditor.status",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "MkchadEditor.Outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MkchadEditor.Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read-only recovery after missed connections or acknowledgments. Unknown/restarted history is uncertain, never permission to resend. No action or provider work.",
+        "summary": "Observe a retained invocation outcome",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MkchadEditor.Receipt"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/mkchad/editor/close": {
+      "post": {
+        "tags": ["mkchadEditor"],
+        "operationId": "mkchadEditor.close",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "MkchadEditor.Outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MkchadEditor.Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Scoped idempotent cleanup. Pending actions become stale, claimed unfinished actions uncertain. Never closes other clients, tabs, Sessions or services.",
+        "summary": "Invalidate one surface generation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "$ref": "#/components/schemas/MkchadEditor.Target"
+                  }
+                },
+                "required": ["target"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
     }
   },
   "components": {
@@ -20258,6 +20963,12 @@
             "properties": {
               "auto": {
                 "type": "boolean"
+              },
+              "max_tokens": {
+                "type": "integer",
+                "maximum": 9007199254740991,
+                "exclusiveMinimum": 0,
+                "description": "Automatic-compaction token ceiling (default 180000). Only lowers a known native threshold; independent of buffer and keep.tokens. Does not limit summary request size."
               },
               "background": {
                 "type": "boolean"
@@ -24907,6 +25618,310 @@
           }
         },
         "required": ["_tag", "sessionID", "messageID", "message"],
+        "additionalProperties": false
+      },
+      "MkchadEditor.Acknowledgment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "target": {
+            "$ref": "#/components/schemas/MkchadEditor.Target"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MkchadEditor.Completion"
+          }
+        },
+        "required": ["id", "target", "state"],
+        "additionalProperties": false
+      },
+      "MkchadEditor.Action": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["append"]
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 65536
+              }
+            },
+            "required": ["type", "text"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["submit"]
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["command"]
+              },
+              "command": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": ["type", "command"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["selection"]
+              },
+              "sessionID": {
+                "type": "string",
+                "pattern": "^ses",
+                "maxLength": 128
+              }
+            },
+            "required": ["type", "sessionID"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "MkchadEditor.Claimed": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["ready", "stale"]
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MkchadEditor.Delivery"
+            }
+          }
+        },
+        "required": ["state", "actions"],
+        "additionalProperties": false
+      },
+      "MkchadEditor.Completion": {
+        "type": "string",
+        "enum": ["completed", "acknowledged", "refused", "stale", "expired", "uncertain"]
+      },
+      "MkchadEditor.Delivery": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "target": {
+            "$ref": "#/components/schemas/MkchadEditor.Target"
+          },
+          "action": {
+            "$ref": "#/components/schemas/MkchadEditor.Action"
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": ["id", "target", "action", "expiresAt"],
+        "additionalProperties": false
+      },
+      "MkchadEditor.Invocation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "target": {
+            "$ref": "#/components/schemas/MkchadEditor.Target"
+          },
+          "action": {
+            "$ref": "#/components/schemas/MkchadEditor.Action"
+          },
+          "ttlMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5000
+          }
+        },
+        "required": ["id", "target", "action", "ttlMs"],
+        "additionalProperties": false
+      },
+      "MkchadEditor.Outcome": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["accepted", "executing", "completed", "acknowledged", "refused", "stale", "expired", "uncertain"]
+          }
+        },
+        "required": ["state"],
+        "additionalProperties": false
+      },
+      "MkchadEditor.Receipt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "target": {
+            "$ref": "#/components/schemas/MkchadEditor.Target"
+          }
+        },
+        "required": ["id", "target"],
+        "additionalProperties": false
+      },
+      "MkchadEditor.Registration": {
+        "type": "object",
+        "properties": {
+          "clientID": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "tabID": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "launchID": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "sessionID": {
+            "type": "string",
+            "pattern": "^ses",
+            "maxLength": 128
+          }
+        },
+        "required": ["clientID", "tabID", "generation", "sessionID"],
+        "additionalProperties": false
+      },
+      "MkchadEditor.Resolution": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": ["ready"]
+              },
+              "target": {
+                "$ref": "#/components/schemas/MkchadEditor.Target"
+              }
+            },
+            "required": ["state", "target"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": ["target-required", "stale", "refused"]
+              }
+            },
+            "required": ["state"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "MkchadEditor.Resolve": {
+        "type": "object",
+        "properties": {
+          "launchID": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "targetID": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false
+      },
+      "MkchadEditor.Target": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "clientID": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "tabID": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "sessionID": {
+            "type": "string",
+            "pattern": "^ses",
+            "maxLength": 128
+          },
+          "location": {
+            "type": "object",
+            "properties": {
+              "directory": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "required": ["directory"],
+            "additionalProperties": false
+          },
+          "projectID": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": ["id", "clientID", "tabID", "generation", "sessionID", "location", "projectID"],
         "additionalProperties": false
       },
       "Model.CacheFormat": {
@@ -35653,6 +36668,10 @@
     {
       "name": "config",
       "description": "Location-scoped configuration routes."
+    },
+    {
+      "name": "mkchadEditor",
+      "description": "Bounded exact UI target bridge."
     }
   ]
 }

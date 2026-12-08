@@ -380,6 +380,20 @@ import type {
   ConfigShellsOutput,
   ExperimentalConfigUpdateInput,
   ExperimentalConfigUpdateOutput,
+  MkchadEditorRegisterInput,
+  MkchadEditorRegisterOutput,
+  MkchadEditorResolveInput,
+  MkchadEditorResolveOutput,
+  MkchadEditorActionInput,
+  MkchadEditorActionOutput,
+  MkchadEditorClaimInput,
+  MkchadEditorClaimOutput,
+  MkchadEditorAckInput,
+  MkchadEditorAckOutput,
+  MkchadEditorStatusInput,
+  MkchadEditorStatusOutput,
+  MkchadEditorCloseInput,
+  MkchadEditorCloseOutput,
 } from "../api/api.js"
 import { ClientError } from "./client-error.js"
 
@@ -2367,6 +2381,70 @@ const adaptGroupExperimentalConfig = (raw: RawClient["server.config"]) => ({
   update: EndpointExperimentalConfigUpdate(raw),
 })
 
+const EndpointMkchadEditorRegister = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorRegisterInput) =>
+  preserveEffect<MkchadEditorRegisterOutput>()(
+    raw["mkchadEditor.register"]({
+      query: { location: input["location"] },
+      payload: { registration: input["registration"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointMkchadEditorResolve = (raw: RawClient["server.mkchadEditor"]) => (input?: MkchadEditorResolveInput) =>
+  preserveEffect<MkchadEditorResolveOutput>()(
+    raw["mkchadEditor.resolve"]({
+      query: { location: input?.["location"] },
+      payload: { launchID: input?.["launchID"], targetID: input?.["targetID"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointMkchadEditorAction = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorActionInput) =>
+  preserveEffect<MkchadEditorActionOutput>()(
+    raw["mkchadEditor.action"]({
+      query: { location: input["location"] },
+      payload: { id: input["id"], target: input["target"], action: input["action"], ttlMs: input["ttlMs"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointMkchadEditorClaim = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorClaimInput) =>
+  preserveEffect<MkchadEditorClaimOutput>()(
+    raw["mkchadEditor.claim"]({ query: { location: input["location"] }, payload: { target: input["target"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointMkchadEditorAck = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorAckInput) =>
+  preserveEffect<MkchadEditorAckOutput>()(
+    raw["mkchadEditor.ack"]({
+      query: { location: input["location"] },
+      payload: { id: input["id"], target: input["target"], state: input["state"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointMkchadEditorStatus = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorStatusInput) =>
+  preserveEffect<MkchadEditorStatusOutput>()(
+    raw["mkchadEditor.status"]({
+      query: { location: input["location"] },
+      payload: { id: input["id"], target: input["target"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointMkchadEditorClose = (raw: RawClient["server.mkchadEditor"]) => (input: MkchadEditorCloseInput) =>
+  preserveEffect<MkchadEditorCloseOutput>()(
+    raw["mkchadEditor.close"]({ query: { location: input["location"] }, payload: { target: input["target"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const adaptGroupMkchadEditor = (raw: RawClient["server.mkchadEditor"]) => ({
+  register: EndpointMkchadEditorRegister(raw),
+  resolve: EndpointMkchadEditorResolve(raw),
+  action: EndpointMkchadEditorAction(raw),
+  claim: EndpointMkchadEditorClaim(raw),
+  ack: EndpointMkchadEditorAck(raw),
+  status: EndpointMkchadEditorStatus(raw),
+  close: EndpointMkchadEditorClose(raw),
+})
+
 const adaptClient = (raw: RawClient) => {
   const client = {
     server: adaptGroupServer(raw["server.server"]),
@@ -2409,6 +2487,7 @@ const adaptClient = (raw: RawClient) => {
     debug: adaptGroupDebug(raw["server.debug"]),
     websearch: adaptGroupWebsearch(raw["server.websearch"]),
     config: adaptGroupConfig(raw["server.config"]),
+    mkchadEditor: adaptGroupMkchadEditor(raw["server.mkchadEditor"]),
   }
   return {
     ...client,

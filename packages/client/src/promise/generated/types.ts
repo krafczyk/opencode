@@ -446,6 +446,26 @@ export type ConfigModelReasoning =
 
 export type ConfigShellOption = { path: string; name: string; acceptable: boolean }
 
+export type MkchadEditorTarget = {
+  id: string
+  clientID: string
+  tabID: string
+  generation: number
+  sessionID: string
+  location: { directory: string }
+  projectID: string
+}
+
+export type MkchadEditorOutcome = {
+  state: "accepted" | "executing" | "completed" | "acknowledged" | "refused" | "stale" | "expired" | "uncertain"
+}
+
+export type MkchadEditorAction =
+  | { type: "append"; text: string }
+  | { type: "submit" }
+  | { type: "command"; command: string }
+  | { type: "selection"; sessionID: string }
+
 export type LocationPublicRef = { directory: AbsolutePath }
 
 export type FileSystemWrite = { path: AbsolutePath }
@@ -1171,6 +1191,17 @@ export type ConfigModelCapabilities = {
   output?: Array<string>
   temperature?: boolean
   reasoning?: ConfigModelReasoning
+}
+
+export type MkchadEditorResolution =
+  | { state: "ready"; target: MkchadEditorTarget }
+  | { state: "target-required" | "stale" | "refused" }
+
+export type MkchadEditorDelivery = {
+  id: string
+  target: MkchadEditorTarget
+  action: MkchadEditorAction
+  expiresAt: number
 }
 
 export type SessionMessageLocationSwitched = {
@@ -2537,6 +2568,8 @@ export type PushDevice = {
   sessions: { [x: string]: PushBell }
   time: { created: number; updated: number }
 }
+
+export type MkchadEditorClaimed = { state: "ready" | "stale"; actions: Array<MkchadEditorDelivery> }
 
 export type SessionInboxMove = {
   id: SessionMessageID
@@ -5430,6 +5463,112 @@ export type ExperimentalConfigUpdateInput = {
 }
 
 export type ExperimentalConfigUpdateOutput = void
+
+export type MkchadEditorRegisterInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly registration: {
+    readonly clientID: string
+    readonly tabID: string
+    readonly generation: number
+    readonly launchID?: string
+    readonly sessionID: string
+  }
+}
+
+export type MkchadEditorRegisterOutput = MkchadEditorResolution
+
+export type MkchadEditorResolveInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly launchID?: string | undefined
+  readonly targetID?: string | undefined
+}
+
+export type MkchadEditorResolveOutput = MkchadEditorResolution
+
+export type MkchadEditorActionInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly target: {
+    readonly id: string
+    readonly clientID: string
+    readonly tabID: string
+    readonly generation: number
+    readonly sessionID: string
+    readonly location: { readonly directory: string }
+    readonly projectID: string
+  }
+  readonly action:
+    | { readonly type: "append"; readonly text: string }
+    | { readonly type: "submit" }
+    | { readonly type: "command"; readonly command: string }
+    | { readonly type: "selection"; readonly sessionID: string }
+  readonly ttlMs: number
+}
+
+export type MkchadEditorActionOutput = MkchadEditorOutcome
+
+export type MkchadEditorClaimInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly target: {
+    readonly id: string
+    readonly clientID: string
+    readonly tabID: string
+    readonly generation: number
+    readonly sessionID: string
+    readonly location: { readonly directory: string }
+    readonly projectID: string
+  }
+}
+
+export type MkchadEditorClaimOutput = MkchadEditorClaimed
+
+export type MkchadEditorAckInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly target: {
+    readonly id: string
+    readonly clientID: string
+    readonly tabID: string
+    readonly generation: number
+    readonly sessionID: string
+    readonly location: { readonly directory: string }
+    readonly projectID: string
+  }
+  readonly state: "completed" | "acknowledged" | "refused" | "stale" | "expired" | "uncertain"
+}
+
+export type MkchadEditorAckOutput = MkchadEditorOutcome
+
+export type MkchadEditorStatusInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly target: {
+    readonly id: string
+    readonly clientID: string
+    readonly tabID: string
+    readonly generation: number
+    readonly sessionID: string
+    readonly location: { readonly directory: string }
+    readonly projectID: string
+  }
+}
+
+export type MkchadEditorStatusOutput = MkchadEditorOutcome
+
+export type MkchadEditorCloseInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly target: {
+    readonly id: string
+    readonly clientID: string
+    readonly tabID: string
+    readonly generation: number
+    readonly sessionID: string
+    readonly location: { readonly directory: string }
+    readonly projectID: string
+  }
+}
+
+export type MkchadEditorCloseOutput = MkchadEditorOutcome
 
 /** @deprecated Use `ExperimentalSessionStatsInput`. Removed in the next minor. */
 export type SessionStatsInput = ExperimentalSessionStatsInput

@@ -384,6 +384,20 @@ import type {
   ConfigShellsOutput,
   ExperimentalConfigUpdateInput,
   ExperimentalConfigUpdateOutput,
+  MkchadEditorRegisterInput,
+  MkchadEditorRegisterOutput,
+  MkchadEditorResolveInput,
+  MkchadEditorResolveOutput,
+  MkchadEditorActionInput,
+  MkchadEditorActionOutput,
+  MkchadEditorClaimInput,
+  MkchadEditorClaimOutput,
+  MkchadEditorAckInput,
+  MkchadEditorAckOutput,
+  MkchadEditorStatusInput,
+  MkchadEditorStatusOutput,
+  MkchadEditorCloseInput,
+  MkchadEditorCloseOutput,
 } from "./types.js"
 import { ClientError } from "./client-error.js"
 
@@ -3193,6 +3207,99 @@ export function make(options: ClientOptions) {
           {
             method: "GET",
             path: `/api/config/shell`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+    },
+    mkchadEditor: {
+      register: (input: MkchadEditorRegisterInput, requestOptions?: RequestOptions) =>
+        request<MkchadEditorRegisterOutput>(
+          {
+            method: "POST",
+            path: `/api/mkchad/editor/register`,
+            query: { location: input["location"] },
+            body: { registration: input["registration"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      resolve: (input?: MkchadEditorResolveInput, requestOptions?: RequestOptions) =>
+        request<MkchadEditorResolveOutput>(
+          {
+            method: "POST",
+            path: `/api/mkchad/editor/resolve`,
+            query: { location: input?.["location"] },
+            body: { launchID: input?.["launchID"], targetID: input?.["targetID"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      action: (input: MkchadEditorActionInput, requestOptions?: RequestOptions) =>
+        request<MkchadEditorActionOutput>(
+          {
+            method: "POST",
+            path: `/api/mkchad/editor/action`,
+            query: { location: input["location"] },
+            body: { id: input["id"], target: input["target"], action: input["action"], ttlMs: input["ttlMs"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      claim: (input: MkchadEditorClaimInput, requestOptions?: RequestOptions) =>
+        request<MkchadEditorClaimOutput>(
+          {
+            method: "POST",
+            path: `/api/mkchad/editor/claim`,
+            query: { location: input["location"] },
+            body: { target: input["target"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      ack: (input: MkchadEditorAckInput, requestOptions?: RequestOptions) =>
+        request<MkchadEditorAckOutput>(
+          {
+            method: "POST",
+            path: `/api/mkchad/editor/ack`,
+            query: { location: input["location"] },
+            body: { id: input["id"], target: input["target"], state: input["state"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      status: (input: MkchadEditorStatusInput, requestOptions?: RequestOptions) =>
+        request<MkchadEditorStatusOutput>(
+          {
+            method: "POST",
+            path: `/api/mkchad/editor/status`,
+            query: { location: input["location"] },
+            body: { id: input["id"], target: input["target"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      close: (input: MkchadEditorCloseInput, requestOptions?: RequestOptions) =>
+        request<MkchadEditorCloseOutput>(
+          {
+            method: "POST",
+            path: `/api/mkchad/editor/close`,
+            query: { location: input["location"] },
+            body: { target: input["target"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,
