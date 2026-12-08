@@ -316,19 +316,62 @@ for (const change of ["unload", "direct", "synthetic"] as const)
     }),
   )
 
-for (const unsupported of [
-  { environment: { UNSUPPORTED: "true" } },
-  { directory: "/unsupported" },
-  { location: { directory: "/unsupported" } },
-])
-  trackedIt.live(`refuses unsupported ${Object.keys(unsupported)[0]} binding fields before native child effects`, () =>
-    Effect.gen(function* () {
-      const fixture = yield* nativeHost
-      yield* installPublic(fixture, { ...fixture.binding("unsupported"), child: { permissions: [], ...unsupported } })
-      expect((yield* fixture.call()).status).toBe("error")
-      expect((yield* fixture.sessions.list({ parentID: fixture.parent.id })).data).toEqual([])
-    }),
-  )
+for (const api of ["effect", "promise"] as const)
+  for (const codemode of [false, true])
+    for (const [label, invalid] of [
+      ["unsupported environment", { child: { permissions: [], environment: { UNSUPPORTED: "true" } } }],
+      ["unsupported directory", { child: { permissions: [], directory: "/unsupported" } }],
+      ["unsupported location", { child: { permissions: [], location: { directory: "/unsupported" } } }],
+      ["empty request ID", { requestID: "" }],
+      ["non-JSON request", { request: { invalid: undefined } }],
+      ["malformed delivery", { delivery: { epoch: "invalid", generation: 0 } }],
+      ["stale delivery", { delivery: { epoch: "stale", generation: 1 } }],
+      ["excess binding", { injected: true }],
+      ["malformed rules", { child: { permissions: [{ action: "read", resource: "*", effect: "invalid" }] } }],
+      ["excess rule", { child: { permissions: [{ action: "read", resource: "*", effect: "allow", injected: true }] } }],
+      ["relative scratch", { child: { scratch: { directory: "relative" } } }],
+      ["malformed scratch", { child: { scratch: { directory: 1 } } }],
+      ["excess scratch", { child: { scratch: { directory: "/fixture/owned", injected: true } } }],
+    ] as const)
+      trackedIt.live(`refuses ${label} before native child effects (${api}, codemode=${codemode})`, () =>
+        Effect.gen(function* () {
+          const fixture = yield* nativeHost
+          const binding = fixture.binding("invalid")
+          Object.assign(binding, invalid)
+          yield* installPublic(fixture, binding, api)
+          yield* fixture.tools.transform((editor) =>
+            editor.update("ce_task", (tool) => {
+              tool.options = { ...tool.options, codemode }
+            }),
+          )
+          let progress = 0
+          const input = { agent: "reviewer", description: "refused", prompt: "never admitted" }
+          const result = yield* executeTool(fixture.tools, {
+            sessionID: fixture.parent.id,
+            ...toolIdentity,
+            progress: (value) =>
+              Effect.sync(() => {
+                if (value.sessionID !== undefined) progress++
+              }),
+            call: codemode
+              ? {
+                  type: "tool-call",
+                  id: "invalid",
+                  name: "execute",
+                  input: { code: `return await tools.ce_task(${JSON.stringify(input)})` },
+                }
+              : { type: "tool-call", id: "invalid", name: "ce_task", input },
+          })
+          expect(JSON.stringify(result)).toContain("Subagent tracking ownership conflict or unavailable")
+          if (!codemode) expect(result.status).toBe("error")
+          expect(progress).toBe(0)
+          expect((yield* fixture.sessions.list({ parentID: fixture.parent.id })).data).toEqual([])
+          expect(fixture.correlations).toHaveLength(1)
+          expect(yield* fixture.subagents.reconcile(fixture.correlations[0])).toEqual({ state: "unknown" })
+          const llm = yield* TestLLM.Test
+          expect(yield* llm.requests()).toEqual([])
+        }),
+      )
 
 for (const feedback of [undefined, "choose a different reference"])
   trackedIt.live(`Promise native reference approval preserves ${feedback ? "feedback" : "decline defect"}`, () =>

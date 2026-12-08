@@ -388,7 +388,15 @@ Finding #3 is corrected in the scratch and child-permission guides: optional U7
 public operations and truthful flags are documented without implying compiled
 installed-distribution qualification. Exact implementation/link review and
 whitespace checks pass; this documentation-only correction needs no runtime test.
-Only validation-boundary finding #4 remains pending.
+Finding #4 is corrected: the public host delegates binding validation/detachment
+to the native tracking owner once. Supported behavior is unchanged. The expanded
+52-case refusal matrix was characterized before removing the redundant decode
+and passes ten repetitions; `ce-review-binding-authoritative` passes 156 cases
+including the exact CE consumer. Core/Plugin typechecks and exact-path lint pass
+(`fresh-ce-review-binding-core-types`, `fresh-ce-review-binding-plugin-types`,
+`fresh-ce-review-binding-lint-config`). All four actionable midpoint findings are
+locally corrected; advisory test gaps and final integrated qualification remain
+separate, not silently counted as complete.
 
 ### Additional 2.0 patch input
 

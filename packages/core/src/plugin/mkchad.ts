@@ -42,9 +42,6 @@ export function make(
           trackSubagent: (execute, binding) =>
             subagents.track(execute, (context) =>
               binding(context).pipe(
-                Effect.flatMap((value) =>
-                  Schema.decodeUnknownEffect(SubagentJob.Binding)(value, { onExcessProperty: "error" }),
-                ),
                 Effect.mapError((error) =>
                   error instanceof Tool.Error
                     ? error
