@@ -615,6 +615,28 @@ generated contract changed. Parent-only descendant hydration, mounted web/TUI
 controls, separate inactivity-retention cases and installed qualification remain
 pending, not implied by these read-race fixes.
 
+### Web-control prerequisite stop
+
+U15 stopped before App source/test edits at the mandatory pre-edit strobe gate.
+The installed strobe 0.44.1 entrypoint and local Bun/Chromium are available, but
+fresh isolated roots have no trace processor v59.1 or calibration. Its status
+reports `valid: false`, approximately 13% background CPU load and no X11 display
+or native presentation observation; page GPU suitability is unverified. Read-only
+preflight receipts are `fresh-ce-u15-strobe-prereq`,
+`fresh-ce-u15-strobe-capabilities` and `fresh-ce-u15-strobe-validity`. No benchmark,
+automatic prerequisite download, calibration, host-policy change, App/server
+restart or substitute performance claim was made.
+
+Unblock with an approved isolated strobe page-timing environment and task-local
+trace processor/calibration, then perform the required `origin/dev` comparison
+before session UI edits. Native request-tree source and existing direct-child
+keepers were inspected read-only; nested-descendant parent-only hydration is not
+qualified. U15–U20, final source review/full-root verification, Android/device and
+compiled x64/ARM64 installed qualification remain incomplete. U1–U14 have local
+implementation commits and the focused evidence above; this stop does not turn
+them into full-port or installed parity. The unrelated release workflow remains
+untouched and untracked.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
