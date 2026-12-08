@@ -51,6 +51,16 @@ export type PluginState = { status: "active" } | { status: "failed"; error: stri
 
 export type PluginGuiBundle = { code: string; revision: string; options: { [x: string]: JsonValue } }
 
+export type MkChadControlsReloadContextResult =
+  | { type: "idle_complete" }
+  | { type: "interrupted_complete" }
+  | { type: "refused"; reason: "control_in_progress" }
+  | {
+      type: "failed_before_reset"
+      interrupted: boolean
+      reason: "quiescence_failed" | "quiescence_timeout" | "reset_failed"
+    }
+
 export type SessionID = string
 
 export type SessionMessageID = string
@@ -1577,6 +1587,16 @@ export type SessionInstructionsUpdated = {
   durable: { aggregateID: string; seq: EventSeq; version: 2 }
   location?: LocationRef
   data: { sessionID: SessionID; delta: { [x: string]: InstructionHash | "removed" }; text?: string }
+}
+
+export type SessionInstructionsReset = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.instructions.reset"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID }
 }
 
 export type SessionSynthetic = {
@@ -3231,6 +3251,7 @@ export type SessionEventDurable =
   | SessionExecutionFailed
   | SessionExecutionInterrupted
   | SessionInstructionsUpdated
+  | SessionInstructionsReset
   | SessionSynthetic
   | SessionSkillActivated
   | SessionShellStarted
@@ -3291,6 +3312,7 @@ export type V2Event =
   | SessionExecutionFailed
   | SessionExecutionInterrupted
   | SessionInstructionsUpdated
+  | SessionInstructionsReset
   | SessionSynthetic
   | SessionSkillActivated
   | SessionShellStarted
@@ -3415,10 +3437,6 @@ export type PluginNotFoundError = {
 export const isPluginNotFoundError = (value: unknown): value is PluginNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "PluginNotFoundError"
 
-export type InvalidCursorError = { readonly _tag: "InvalidCursorError"; readonly message: string }
-export const isInvalidCursorError = (value: unknown): value is InvalidCursorError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "InvalidCursorError"
-
 export type SessionNotFoundError = {
   readonly _tag: "SessionNotFoundError"
   readonly sessionID: string
@@ -3426,6 +3444,10 @@ export type SessionNotFoundError = {
 }
 export const isSessionNotFoundError = (value: unknown): value is SessionNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "SessionNotFoundError"
+
+export type InvalidCursorError = { readonly _tag: "InvalidCursorError"; readonly message: string }
+export const isInvalidCursorError = (value: unknown): value is InvalidCursorError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "InvalidCursorError"
 
 export type ConflictError = {
   readonly _tag: "ConflictError"
@@ -3771,6 +3793,10 @@ export type PluginUpdateInput = {
 }
 
 export type PluginUpdateOutput = void
+
+export type SessionReloadContextInput = { readonly sessionID: string }
+
+export type SessionReloadContextOutput = { data: MkChadControlsReloadContextResult }["data"]
 
 export type SessionListInput = {
   readonly limit?: number | undefined
@@ -4870,6 +4896,7 @@ export type EventSubscribeInput = {
         | "session.execution.failed"
         | "session.execution.interrupted"
         | "session.instructions.updated"
+        | "session.instructions.reset"
         | "session.synthetic"
         | "session.skill.activated"
         | "session.shell.started"

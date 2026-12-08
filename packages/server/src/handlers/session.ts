@@ -72,6 +72,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
 
     return handlers
       .handle(
+        "session.reloadContext",
+        Effect.fnUntraced(function* (ctx) {
+          return { data: yield* controls.reloadContext({ sessionID: ctx.params.sessionID }) }
+        }),
+      )
+      .handle(
         "session.inspect",
         Effect.fnUntraced(function* (ctx) {
           return { data: yield* controls.inspect(ctx.params.sessionID) }

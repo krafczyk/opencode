@@ -131,7 +131,14 @@ type Run = {
   stopping?: Fiber.Fiber<void>
   wait?: Fiber.Fiber<void>
 }
-type RunActivity = { readonly sessionID?: unknown; closed: boolean; pending: number; failed: boolean }
+type RunActivity = {
+  readonly sessionID?: unknown
+  readonly done: Deferred.Deferred<void>
+  stop?: Effect.Effect<void>
+  closed: boolean
+  pending: number
+  failed: boolean
+}
 type RunCreateInput = {
   readonly info: Info
   readonly args: readonly string[]
@@ -162,6 +169,8 @@ type RunCreateInput = {
  * or interruption retains failed proof even when no command ID was returned.
  */
 export interface Interface {
+  /** Under an external Session admission fence, stop exact selected commands and await successful process/output and auxiliary closure, including removed/terminal runs. Record interruption before waiting. Native owners continue cleanup after caller timeout; failures/ambiguous dispatch propagate, not a completion receipt. Does not kill a daemon or touch another Session. */
+  readonly quiesceForControl?: (sessionID: SessionSchema.ID, interrupted: () => void) => Effect.Effect<void>
   /** Observe this Session's (or, when omitted, this native Location's) exact command process/output and auxiliary-fiber closure, independently of visible status/removal. Failed or ambiguous closure returns known:false; no work, cancellation or output is requested. Absent on hand-built owners means unknown, not idle. */
   readonly observeActivity?: (
     sessionID?: SessionSchema.ID,
@@ -267,6 +276,7 @@ const cleanupNode = makeGlobalNode({
 })
 
 interface Runs<E, Extra = {}> {
+  readonly quiesceForControl?: (sessionID: SessionSchema.ID, interrupted: () => void) => Effect.Effect<void>
   readonly observeActivity?: (sessionID?: SessionSchema.ID) => { readonly active: boolean; readonly known: boolean }
   readonly get: (id: Shell.ID) => Run | undefined
   readonly list: () => Run[]
@@ -307,7 +317,10 @@ const makeRunPool = <E, Extra = {}>(options: {
   const runs = new Map<Shell.ID, Run>()
   const resources = new Set<RunActivity>()
   const releaseActivity = (activity: RunActivity) => {
-    if (activity.closed && activity.pending === 0 && !activity.failed) resources.delete(activity)
+    if (activity.closed && activity.pending === 0 && !activity.failed) {
+      resources.delete(activity)
+      Deferred.doneUnsafe(activity.done, Effect.void)
+    }
   }
   const observeProcess = (run: Run) =>
     options
@@ -317,7 +330,10 @@ const makeRunPool = <E, Extra = {}>(options: {
           Effect.flatMap((exit) =>
             Effect.sync(() => {
               run.activity.closed = Exit.isSuccess(exit)
-              if (Exit.isFailure(exit)) run.activity.failed = true
+              if (Exit.isFailure(exit)) {
+                run.activity.failed = true
+                Deferred.doneUnsafe(run.activity.done, Effect.failCause(exit.cause))
+              }
               releaseActivity(run.activity)
             }),
           ),
@@ -337,7 +353,10 @@ const makeRunPool = <E, Extra = {}>(options: {
               Effect.onExit((exit) =>
                 Effect.sync(() => {
                   run.activity.pending--
-                  if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) run.activity.failed = true
+                  if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
+                    run.activity.failed = true
+                    Deferred.doneUnsafe(run.activity.done, Effect.failCause(exit.cause))
+                  }
                   releaseActivity(run.activity)
                 }),
               ),
@@ -539,6 +558,7 @@ const makeRunPool = <E, Extra = {}>(options: {
   const create: Runs<E, Extra>["create"] = Effect.fnUntraced(function* (input) {
     const resourceOwner = Option.getOrUndefined(yield* Effect.serviceOption(NativeResources.Service))
     const activity: RunActivity = {
+      done: Deferred.makeUnsafe<void>(),
       sessionID: input.toolCall?.sessionID ?? input.info.metadata?.sessionID,
       closed: false,
       pending: 0,
@@ -587,6 +607,7 @@ const makeRunPool = <E, Extra = {}>(options: {
                 return
               }
               activity.failed = true
+              Deferred.doneUnsafe(activity.done, Effect.die(Cause.squash(exit.cause)))
             }),
           ),
         )
@@ -600,6 +621,7 @@ const makeRunPool = <E, Extra = {}>(options: {
           }),
           process: created,
         }
+        activity.stop = stop(run, "killed")
         if (!closed) resourceOwner?.retain(created.closed)
         runs.set(run.info.id, run)
         yield* attach(run, input.timeout > 0 ? input.timeout : undefined)
@@ -630,6 +652,7 @@ const makeRunPool = <E, Extra = {}>(options: {
       const exited = pipe.lifecycle.status === "exited" ? pipe.lifecycle : undefined
       const run: Run = {
         activity: {
+          done: Deferred.makeUnsafe<void>(),
           sessionID: stored.toolCall?.sessionID ?? stored.metadata?.sessionID,
           closed: false,
           pending: 0,
@@ -658,6 +681,7 @@ const makeRunPool = <E, Extra = {}>(options: {
           : {}),
         done: Deferred.makeUnsafe<Info, NotFoundError>(),
       }
+      run.activity.stop = stop(run, "killed")
       runs.set(stored.id, run)
       resources.add(run.activity)
       if (running) {
@@ -690,6 +714,21 @@ const makeRunPool = <E, Extra = {}>(options: {
 
   return {
     runs: {
+      quiesceForControl: (sessionID, interrupted) =>
+        Effect.gen(function* () {
+          const selected = [...resources].filter((item) => item.sessionID === sessionID)
+          if (selected.length > 0) interrupted()
+          yield* Effect.forEach(
+            selected,
+            (activity) =>
+              Effect.gen(function* () {
+                const stopping = yield* options.fork(activity.stop ?? Effect.void)
+                yield* Fiber.join(stopping)
+                yield* Deferred.await(activity.done)
+              }),
+            { concurrency: "unbounded", discard: true },
+          )
+        }),
       observeActivity: (sessionID) => {
         const observed = [...resources].filter((item) => sessionID === undefined || item.sessionID === sessionID)
         return { active: observed.some((item) => !item.failed), known: observed.every((item) => !item.failed) }
@@ -1116,6 +1155,17 @@ const layer = () =>
       })
 
       return Service.of({
+        quiesceForControl: (sessionID, interrupted) =>
+          Effect.all(
+            [
+              spawned.runs.quiesceForControl(sessionID, interrupted),
+              daemonRuns
+                ? (daemonRuns.quiesceForControl?.(sessionID, interrupted) ??
+                  Effect.die("Native daemon settlement unavailable"))
+                : Effect.void,
+            ],
+            { concurrency: "unbounded", discard: true },
+          ),
         observeActivity: (sessionID) =>
           Effect.sync(() => {
             const spawnedActivity = spawned.runs.observeActivity(sessionID)

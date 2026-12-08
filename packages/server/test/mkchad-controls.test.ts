@@ -9,6 +9,10 @@ import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/core/session"
 import { Database } from "@opencode/core/database/database"
 import { MkChadAdmission } from "@opencode/core/session/mkchad-admission"
+import { InstructionState } from "@opencode/core/session/instruction-state"
+import { SessionEvent } from "@opencode/core/session/event"
+import { Bus } from "@opencode/core/bus"
+import { Job } from "@opencode/core/job"
 import { createRoutes } from "../src/routes"
 import { Global } from "@opencode/util/global"
 import { tempGlobalLayer } from "../../core/test/fixture/global"
@@ -69,10 +73,20 @@ test("control contracts expose canonical browser-safe schemas and omit absent ro
   expect(schema.MkChadControls).toBe(MkChadControls)
   expect(client.MkChadControls).toBe(MkChadControls)
   expect(
-    [MkChadControls.Classification, MkChadControls.Control, MkChadControls.Inspection].map(
-      (item) => item.ast.annotations?.identifier,
-    ),
-  ).toEqual(["MkChadControls.Classification", "MkChadControls.Control", "MkChadControls.Inspection"])
+    [
+      MkChadControls.Classification,
+      MkChadControls.Control,
+      MkChadControls.Inspection,
+      MkChadControls.ReloadContextInput,
+      MkChadControls.ReloadContextResult,
+    ].map((item) => item.ast.annotations?.identifier),
+  ).toEqual([
+    "MkChadControls.Classification",
+    "MkChadControls.Control",
+    "MkChadControls.Inspection",
+    "MkChadControls.ReloadContextInput",
+    "MkChadControls.ReloadContextResult",
+  ])
   const location = MkChadControls.Inspection.fields.location
   expect(Schema.encodeSync(location)({ classification: "unregistered", root: undefined })).toEqual({
     classification: "unregistered",
@@ -121,6 +135,10 @@ it.live(
         .withSession(selected.id, Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)))
         .pipe(Effect.forkScoped({ startImmediately: true }))
       yield* Deferred.await(entered)
+      expect(yield* client.session.reloadContext({ sessionID: selected.id })).toEqual({
+        type: "refused",
+        reason: "control_in_progress",
+      })
       const observed = yield* client.session.inspect({ sessionID: selected.id })
       expect(observed.control.control).toBe("session")
       const promiseObserved = yield* Effect.promise(() => api.session.inspect({ sessionID: selected.id }))
@@ -151,5 +169,55 @@ it.live(
         queue: 0,
         steer: 1,
       })
+      const route = `${baseUrl}/api/session/${selected.id}/context/reload`
+      expect(
+        (yield* Effect.promise(() =>
+          fetch(route, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+        )).status,
+      ).toBe(401)
+      expect(
+        (yield* Effect.promise(() =>
+          fetch(`${baseUrl}/api/session/ses_missing/context/reload`, {
+            method: "POST",
+            headers: { ...headers, "content-type": "application/json" },
+            body: "{}",
+          }),
+        )).status,
+      ).toBe(404)
+      const bus = Context.get(context, Bus.Service)
+      yield* bus.publish(SessionEvent.InstructionsUpdated, { sessionID: selected.id, delta: {} })
+      expect(yield* InstructionState.current(database.db, selected.id)).toEqual({})
+      expect(yield* client.session.reloadContext({ sessionID: selected.id })).toEqual({ type: "idle_complete" })
+      expect(yield* InstructionState.current(database.db, selected.id)).toBeUndefined()
+      yield* bus.publish(SessionEvent.InstructionsUpdated, { sessionID: selected.id, delta: {} })
+      const jobs = Context.get(context, Job.Service)
+      const closing = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const started = yield* Deferred.make<void>()
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined))
+      yield* jobs.start({
+        id: "http-reload-resource",
+        type: "fixture",
+        metadata: { sessionID: selected.id },
+        run: Effect.addFinalizer(() =>
+          Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        ).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Effect.never)),
+      })
+      yield* Deferred.await(started)
+      const reloading = yield* Effect.promise(() => api.session.reloadContext({ sessionID: selected.id })).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      yield* Deferred.await(closing)
+      expect(yield* InstructionState.current(database.db, selected.id)).toEqual({})
+      expect(reloading.pollUnsafe()).toBeUndefined()
+      const other = yield* client.session.create({ location: selected.location })
+      yield* bus.publish(SessionEvent.InstructionsUpdated, { sessionID: other.id, delta: {} })
+      yield* client.session.inspect({ sessionID: other.id })
+      yield* Deferred.succeed(release, undefined)
+      expect(yield* Fiber.join(reloading)).toEqual({ type: "interrupted_complete" })
+      expect(yield* InstructionState.current(database.db, selected.id)).toBeUndefined()
+      expect(yield* InstructionState.current(database.db, other.id)).toEqual({})
+      expect((yield* client.session.inspect({ sessionID: selected.id })).control.control).toBe("none")
+      yield* client.session.prompt({ sessionID: selected.id, text: "after confirmed reload", resume: false })
     }),
 )

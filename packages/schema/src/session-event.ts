@@ -281,6 +281,14 @@ export const InstructionsUpdated = Event.durable({
 })
 export type InstructionsUpdated = typeof InstructionsUpdated.Type
 
+/** Explicitly retire this Session's instruction baseline without discovering replacements or rewriting history. Replayed atomically by the native projector. */
+export const InstructionsReset = Event.durable({
+  type: "session.instructions.reset",
+  ...options,
+  schema: Base,
+})
+export type InstructionsReset = typeof InstructionsReset.Type
+
 export const Synthetic = Event.durable({
   type: "session.synthetic",
   ...options,
@@ -699,6 +707,7 @@ export const Definitions = Event.inventory(
   Execution.Failed,
   Execution.Interrupted,
   InstructionsUpdated,
+  InstructionsReset,
   Synthetic,
   Skill.Activated,
   Shell.Started,

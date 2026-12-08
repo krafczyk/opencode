@@ -11,6 +11,7 @@ import {
   Deferred,
   Effect,
   Exit,
+  Fiber,
   Layer,
   Option,
   Ref,
@@ -204,6 +205,15 @@ export type BackgroundAllInput = {
 
 /** Native Job owner and observational history API. Opt-in retention is host-local and independent of durable notification acknowledgement. */
 export interface Interface {
+  /** Whether an exact background completion may automatically wake its parent. Explicit context controls park only selected notifications; omission preserves ordinary behavior. Acknowledgement clears the hint; it is not durable ownership. */
+  readonly completionMayResume?: (notificationID: SessionMessage.ID) => boolean
+  /** Under an external admission fence, cancel and join captured native Job generations and transitive Job-selected Sessions. Composed execution/Shell closure runs concurrently in this owner's Scope so caller timeout cannot abandon identities or block on uninterruptible finalizers. Verification runs after closure; failures retain descendant identity and original Causes. No tracked receipt is consumed or fabricated; caller owns the deadline. */
+  readonly quiesceForControl?: (
+    sessionID: SessionSchema.ID,
+    settleSession: (sessionID: SessionSchema.ID) => Effect.Effect<void>,
+    verifySettled: (sessionIDs: ReadonlySet<SessionSchema.ID>) => Effect.Effect<void>,
+    interrupted: () => void,
+  ) => Effect.Effect<void>
   /** Count exact unclosed native Job generations associated with this Session, including foreground/descendant ownership and failed closure. Optional background notification IDs from a caller's durable snapshot add unrecovered running rows without double-counting live generations. Returns counts only, never output/metadata; absent on hand-built owners means unknown. */
   readonly activeCount?: (
     sessionID: SessionSchema.ID,
@@ -315,12 +325,28 @@ function decrementSession(input: Map<SessionSchema.ID, number>, sessionID: Sessi
  */
 export const make = Effect.gen(function* () {
   const db = (yield* Database.Service).db
+  const ancestry = new Map<SessionSchema.ID, SessionSchema.ID>()
+  const controlSessions = new Map<SessionSchema.ID, Set<SessionSchema.ID>>()
+  const parkedNotifications = new Set<SessionMessage.ID>()
   const state: State = {
     jobs: yield* SynchronizedRef.make(new Map()),
     resources: new Set(),
     generations: yield* Ref.make(0),
     scope: yield* Scope.Scope,
     executions: new Map(),
+  }
+  const pruneAncestry = () => {
+    const retained = new Set<SessionSchema.ID>([...controlSessions.values()].flatMap((ids) => [...ids]))
+    for (const job of state.resources) {
+      for (const id of job.observation.sessions) retained.add(id)
+      if (job.recovery?.kind === "subagent") retained.add(job.recovery.childSessionID)
+      if (job.recovery && job.recovery.kind !== "subagent") retained.add(job.recovery.sessionID)
+    }
+    for (let size = -1; size !== retained.size; ) {
+      size = retained.size
+      for (const [child, parent] of ancestry) if (retained.has(child)) retained.add(parent)
+    }
+    for (const child of ancestry.keys()) if (!retained.has(child)) ancestry.delete(child)
   }
   const bus = Option.getOrUndefined(yield* Effect.serviceOption(Bus.Service))
 
@@ -505,7 +531,10 @@ export const make = Effect.gen(function* () {
                 // Scope.close marks Closed before finalizers finish. Every observer
                 // must join this shared operation, never infer closure from that tag.
                 const result = yield* Scope.close(scope, exit).pipe(Effect.exit)
-                if (Exit.isSuccess(result)) state.resources.delete(job)
+                if (Exit.isSuccess(result)) {
+                  state.resources.delete(job)
+                  pruneAncestry()
+                }
                 if (Exit.isSuccess(result) && receipt && tracking) tracking.settled = true
                 yield* Deferred.done(closed, result)
                 // Detach completed work from registry teardown without replacing its gate.
@@ -537,6 +566,8 @@ export const make = Effect.gen(function* () {
             // an unmarked period.
             if (job.isBackgrounded) yield* persistBackground(job)
             state.resources.add(job)
+            if (input.recovery?.kind === "subagent")
+              ancestry.set(input.recovery.childSessionID, input.recovery.parentSessionID)
             if (tracking) state.executions.set(tracking.execution.generation, tracking)
             return [{ info: snapshot(job), job }, new Map(jobs).set(input.id, job)]
           }),
@@ -726,13 +757,18 @@ export const make = Effect.gen(function* () {
   // "caller" saves a cancelled outbox row for its notice, "quiet" leaves no row and no entry because the caller
   // reports the cancel itself, and "teardown" (cancelSession) only stops the work.
   // Uninterruptible: once the entry says cancelled, the rest must run, or waiters hang and the work keeps going.
-  const cancelInternal = Effect.fnUntraced(function* (id: string, mode: "caller" | "quiet" | "teardown") {
+  const cancelInternal = Effect.fnUntraced(function* (
+    id: string,
+    mode: "caller" | "quiet" | "teardown",
+    generation?: Scope.Closeable,
+  ) {
     const quiet = mode === "quiet"
     const completed_at = yield* Clock.currentTimeMillis
     const result = yield* SynchronizedRef.modifyEffect(
       state.jobs,
       Effect.fnUntraced(function* (jobs): Effect.fn.Return<readonly [FinishResult, Map<string, Active>]> {
         const job = jobs.get(id)
+        if (generation && job?.scope !== generation) return [{}, jobs]
         if (!job) return [{}, jobs]
         if (job.info.status !== "running") return [{ info: snapshot(job), generation: job.scope }, jobs]
         // Settling work is already reporting its outcome, so a quiet cancel can't keep it from notifying.
@@ -873,6 +909,7 @@ export const make = Effect.gen(function* () {
       SynchronizedRef.updateEffect(state.jobs, (jobs) =>
         Effect.gen(function* () {
           yield* acknowledge(notificationID, wakeParent)
+          parkedNotifications.delete(notificationID)
           const entry = [...jobs].find(([, job]) => job.info.notificationID === notificationID)
           if (!entry) return jobs
           // Still-running work keeps its entry, but must not persist its row again when it settles.
@@ -952,10 +989,79 @@ export const make = Effect.gen(function* () {
     db.delete(JobTable).where(eq(JobTable.notification_id, notificationID)).run().pipe(Effect.orDie, Effect.asVoid),
   )
 
+  const selectedSessions = (
+    sessionID: SessionSchema.ID,
+    retained: Iterable<SessionSchema.ID> = [],
+    background: readonly Background[] = [],
+  ) => {
+    const sessions = new Set([sessionID, ...retained])
+    for (let size = -1; size !== sessions.size; ) {
+      size = sessions.size
+      for (const [child, parent] of ancestry) if (sessions.has(parent)) sessions.add(child)
+      for (const [parent, children] of controlSessions)
+        if (sessions.has(parent)) for (const id of children) sessions.add(id)
+      for (const item of background)
+        if (item.recovery.kind === "subagent" && sessions.has(item.recovery.parentSessionID))
+          sessions.add(item.recovery.childSessionID)
+    }
+    return sessions
+  }
+  const selectedJobs = (sessions: ReadonlySet<SessionSchema.ID>) =>
+    [...state.resources].filter((job) => [...sessions].some((id) => matchesSession(job, id)))
+
+  const quiesceForControl: NonNullable<Interface["quiesceForControl"]> = (
+    sessionID,
+    settleSession,
+    verifySettled,
+    interrupted,
+  ) =>
+    Effect.gen(function* () {
+      const sessions = selectedSessions(sessionID)
+      controlSessions.set(sessionID, sessions)
+      const closing = yield* Effect.gen(function* () {
+        const background = yield* pendingBackground
+        for (const id of selectedSessions(sessionID, sessions, background)) sessions.add(id)
+        for (const item of background)
+          if (sessions.has(ownerSessionID(item.recovery))) parkedNotifications.add(item.notificationID)
+        const selected = selectedJobs(sessions)
+        if (selected.length > 0) interrupted()
+        if (
+          background.some(
+            (item) =>
+              item.status === "running" &&
+              sessions.has(ownerSessionID(item.recovery)) &&
+              !selected.some((job) => job.observation.notificationID === item.notificationID),
+          )
+        )
+          return yield* Effect.die("Native background owner unavailable")
+        yield* Effect.all(
+          [
+            Effect.forEach(sessions, settleSession, { concurrency: "unbounded", discard: true }),
+            Effect.forEach(
+              selected,
+              (job) => cancelInternal(job.info.id, "caller", job.scope).pipe(Effect.andThen(job.close)),
+              { concurrency: "unbounded", discard: true },
+            ),
+          ],
+          { concurrency: "unbounded", discard: true },
+        )
+        // A timed-out caller may already have reopened admission. Never rescan to
+        // cancel a successor; newly observed activity requires fresh reconciliation.
+        if (selectedJobs(selectedSessions(sessionID, sessions)).length > 0)
+          return yield* Effect.die("Native activity changed during selected control")
+        yield* verifySettled(sessions)
+        if (controlSessions.get(sessionID) === sessions) controlSessions.delete(sessionID)
+        pruneAncestry()
+      }).pipe(Effect.forkIn(state.scope))
+      yield* Fiber.join(closing)
+    })
+
   return Service.of({
+    completionMayResume: (notificationID) => !parkedNotifications.has(notificationID),
+    quiesceForControl,
     activeCount: (sessionID, background = []) =>
       Effect.sync(() => {
-        const resources = [...state.resources].filter((job) => matchesSession(job, sessionID))
+        const resources = selectedJobs(selectedSessions(sessionID))
         const notifications = new Set(resources.map((job) => job.observation.notificationID))
         return resources.length + background.filter((id) => !notifications.has(id)).length
       }),

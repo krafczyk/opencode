@@ -1,4 +1,4 @@
-# Scoped admission and inspection
+# Scoped admission, inspection and context reload
 
 U10 restores the released stable `GET /api/session/:sessionID/inspect` route.
 It uses the server's existing authentication. `sessionID` is the exact native
@@ -65,7 +65,46 @@ work. Every control/claim releases on success,
 failure or interruption. Completion reporters retain durable outbox work when
 admission refuses rather than blocking resource settlement behind the control.
 
+## Selected context reload
+
+`POST /api/session/:sessionID/context/reload` with `{}` restores the released
+stable route, under the same native authentication and permissions. Both clients
+expose `client.session.reloadContext({ sessionID })`. Missing identity returns 404;
+successful HTTP responses contain `{ data: MkChadControls.ReloadContextResult }`.
+
+The control fences only the explicitly selected Session. It interrupts its owned
+execution where needed and joins exact native drain, descendant Job, command
+process/output, auxiliary-fiber and interaction cleanup within a five-second
+quiescence bound. Job terminal state, cancellation acknowledgement, deletion and
+inspection counts are not closure proof. Already-ready default/private graphs are
+included; unavailable, failed or ambiguously dispatched resources cannot confirm
+quiescence. Standalone interactions remain replyable and cause failure, not a
+fabricated cleanup receipt. Native closure continues after caller interruption or
+timeout; no service or daemon is killed. Background report outboxes and restart
+recovery remain native-owned; selected completion notices do not automatically
+restart the stopped work.
+
+Only after successful closure does one replayable `session.instructions.reset`
+event atomically clear that Session's `InstructionState` baseline. Existing native
+history selection retires earlier operative instruction notices; the visible
+transcript, siblings, identity, metadata, permissions and Location remain unchanged.
+Reload does not discover instructions or issue provider/tool requests. The next
+explicit execution establishes the new baseline through normal discovery.
+
+Outcomes are returned **after admission reopens**:
+
+- `idle_complete`: reset with no active work to interrupt.
+- `interrupted_complete`: reset after owned activity settled.
+- `refused` / `control_in_progress`: an overlapping control owns the scope.
+- `failed_before_reset`: unchanged baseline; `interrupted` records whether activity
+  was interrupted/drained, and `reason` is `quiescence_timeout`,
+  `quiescence_failed` or `reset_failed`.
+
+Event/transport loss after commit is uncertain, not proof of failure. Reconcile
+the **original explicit Session**, never the newly selected UI target; do not
+automatically retry the mutation. There is no durable operation deduplication or
+operation receipt. Client/UI target-and-attempt reconciliation remains U14 work.
+
 This is isolated source behavior only, not compiled/installed qualification.
-U11 context reload, U12 directory mutation, U13 Location reload and client/UI
-reconciliation remain separate units. U10 exposes no placeholder mutation endpoint
-and does not authorize deployment or migration of private history.
+U12 directory mutation and U13 Location reload remain separate units. This does
+not authorize deployment or migration of private history.

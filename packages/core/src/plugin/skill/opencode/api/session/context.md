@@ -1,5 +1,11 @@
 # session/context
 
+## POST /api/session/{sessionID}/context/reload
+
+Fence selected-Session admission, interrupt and await successful native execution/Job/Shell resource closure within five seconds, then atomically reset only its instruction baseline. Preserves identity, transcript, metadata and Location. Returns idle_complete, interrupted_complete, refused or failed_before_reset after admission restoration; failures report possible interruption. No prompt/tool/provider request or Location reload is created. Native authentication, permissions and request context remain unchanged. Response/event loss is uncertain: reconcile the original Session through exact reads and never retry the mutation automatically.
+
+Returns: `{ data: MkChadControls.ReloadContextResult }`
+
 ## GET /api/session/{sessionID}/context
 
 Retrieve the active context messages for a session (all messages after the last compaction).
@@ -9,6 +15,7 @@ Returns: `{ data: Session.Message.Info[] }`
 ## Types
 
 - `Location.PublicRef`: `{ directory: string }`
+- `MkChadControls.ReloadContextResult`: `{ type: "idle_complete" } | { type: "interrupted_complete" } | { type: "refused"; reason: "control_in_progress" } | { type: "failed_before_reset"; interrupted: boolean; reason: "quiescence_failed" | "quiescence_timeout" | "reset_failed" }`
 - `Model.Ref`: `{ id: string; providerID: string; variant?: string }`
 - `Prompt.AgentAttachment`: `{ name: string; mention?: Prompt.Mention }` An agent @-mentioned in the prompt, such as @explore, to suggest the model use it. Only the @name in text reaches the model; this records which agent it names and doesn't change the session's own agent.
 - `Prompt.FileAttachment`: `{ data: string; mime: string; source: Prompt.FileSource; name?: string; description?: string; mention?: Prompt.Mention }`

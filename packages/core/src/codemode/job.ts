@@ -142,7 +142,7 @@ const deliver = (input: {
         id: input.notificationID,
         sessionID: input.sessionID,
         ...message,
-        ...(input.worker ? { resume: false } : {}),
+        ...(input.worker || input.jobs.completionMayResume?.(input.notificationID) === false ? { resume: false } : {}),
       })
       .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))
     yield* input.jobs.completeBackground(input.notificationID)

@@ -208,7 +208,9 @@ const notify = Effect.fnUntraced(function* (
       ...(info.notificationID ? { id: info.notificationID } : {}),
       sessionID: input.sessionID,
       description: input.command,
-      ...(input.worker ? { resume: false } : {}),
+      ...(input.worker || (info.notificationID && jobs.completionMayResume?.(info.notificationID) === false)
+        ? { resume: false }
+        : {}),
       ...ShellResult.notification({
         jobID: input.id,
         shellID: input.shellID,

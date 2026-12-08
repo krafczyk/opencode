@@ -17,7 +17,14 @@ import { SessionMessageUpdater } from "./message-updater.js"
 import { SessionInbox } from "./inbox.js"
 import { InstructionState } from "./instruction-state.js"
 import { SessionBlob } from "./blob.js"
-import { SessionInboxTable, SessionMessageTable, SessionPartTable, SessionTable, type SessionPartData } from "./sql.js"
+import {
+  InstructionStateTable,
+  SessionInboxTable,
+  SessionMessageTable,
+  SessionPartTable,
+  SessionTable,
+  type SessionPartData,
+} from "./sql.js"
 import { SessionStored } from "./stored.js"
 import { InstructionEntry } from "./instruction-entry.js"
 import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core/query-builders/update"
@@ -1139,6 +1146,12 @@ function projectSession(db: DatabaseService, event: SessionEvent.DurableEvent): 
         yield* run(db, event)
         yield* InstructionState.apply(db, event.data.sessionID, event.durable.seq, event.data.delta)
       })
+    case SessionEvent.InstructionsReset.type:
+      return db
+        .delete(InstructionStateTable)
+        .where(eq(InstructionStateTable.session_id, event.data.sessionID))
+        .run()
+        .pipe(Effect.orDie, Effect.asVoid)
     case SessionEvent.Step.Started.type:
       return Effect.gen(function* () {
         yield* run(db, event)

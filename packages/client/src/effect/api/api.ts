@@ -4,6 +4,7 @@ import type { Location } from "@opencode/schema/location"
 import type { Agent } from "@opencode/schema/agent"
 import type { Plugin } from "@opencode/schema/plugin"
 import type { Session } from "@opencode/schema/session"
+import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 import type { AbsolutePath } from "@opencode/schema/schema"
 import type { Project } from "@opencode/schema/project"
 import type { RelativePath } from "@opencode/schema/schema"
@@ -17,7 +18,6 @@ import type { FileDiff } from "@opencode/schema/file-diff"
 import type { Money } from "@opencode/schema/money"
 import type { Form } from "@opencode/schema/form"
 import type { DateTime } from "effect"
-import type { MkChadControls } from "@opencode/schema/mkchad-controls"
 import type { Skill } from "@opencode/schema/skill"
 import type { InstructionEntry } from "@opencode/schema/instruction-entry"
 import type { Schema } from "effect"
@@ -133,6 +133,12 @@ export interface PluginApi<E = never> {
   readonly check: PluginCheckOperation<E>
   readonly update: PluginUpdateOperation<E>
 }
+
+export type SessionReloadContextInput = { readonly sessionID: Session.ID }
+export type SessionReloadContextOutput = MkChadControls.ReloadContextResult
+export type SessionReloadContextOperation<E = never> = (
+  input: SessionReloadContextInput,
+) => Effect.Effect<SessionReloadContextOutput, E>
 
 export type SessionListInput = {
   readonly limit?: number | undefined
@@ -420,6 +426,7 @@ export type SessionInspectOutput = MkChadControls.Inspection
 export type SessionInspectOperation<E = never> = (input: SessionInspectInput) => Effect.Effect<SessionInspectOutput, E>
 
 export interface SessionApi<E = never> {
+  readonly reloadContext: SessionReloadContextOperation<E>
   readonly list: SessionListOperation<E>
   readonly create: SessionCreateOperation<E>
   readonly active: SessionActiveOperation<E>
@@ -916,6 +923,17 @@ export type ExperimentalSessionLogOutput =
             readonly delta: { readonly [x: string]: Instruction.Hash | "removed" }
             readonly text?: string | undefined
           }
+        }
+      | {
+          readonly id: Event.ID
+          readonly created: number
+          readonly metadata?: { readonly [x: string]: unknown } | undefined
+          readonly type: "session.instructions.reset"
+          readonly durable: { readonly aggregateID: string; readonly seq: Event.Seq; readonly version: Event.Version }
+          readonly location?:
+            | { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
+            | undefined
+          readonly data: { readonly sessionID: Session.ID }
         }
       | {
           readonly id: Event.ID
@@ -2153,6 +2171,7 @@ export type EventSubscribeInput = {
         | "session.execution.failed"
         | "session.execution.interrupted"
         | "session.instructions.updated"
+        | "session.instructions.reset"
         | "session.synthetic"
         | "session.skill.activated"
         | "session.shell.started"

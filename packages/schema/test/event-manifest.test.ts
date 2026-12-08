@@ -53,6 +53,11 @@ describe("public event manifest", () => {
     expect(Workspace.Event).toBe(WorkspaceEvent)
     expect(Workspace.Event.Definitions).toBe(WorkspaceEvent.Definitions)
     expect(EventManifest.Latest.get("session.step.ended")).toBe(SessionEvent.Step.Ended)
+    expect(EventManifest.Latest.get("session.instructions.reset")).toBe(SessionEvent.InstructionsReset)
+    expect(EventManifest.Durable.get("session.instructions.reset.1")).toBe(SessionEvent.InstructionsReset)
+    expect(SessionEvent.InstructionsReset.data.make({ sessionID: SessionID.make("ses_reset") })).toEqual({
+      sessionID: SessionID.make("ses_reset"),
+    })
     expect(EventManifest.Latest.get("agent.updated")).toBe(Agent.Event.Updated)
     expect(EventManifest.Latest.get("project.updated")).toBe(Project.Event.Updated)
     expect(Agent.Event.Definitions).toEqual([Agent.Event.Updated])
@@ -137,6 +142,7 @@ describe("public event manifest", () => {
         "session.execution.failed.1",
         "session.execution.interrupted.1",
         "session.instructions.updated.2",
+        "session.instructions.reset.1",
         "session.synthetic.1",
         "session.skill.activated.1",
         "session.shell.started.1",
