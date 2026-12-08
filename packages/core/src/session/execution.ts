@@ -60,6 +60,8 @@ export interface Interface {
   readonly awaitIdle: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /** Under the caller's admission fence, interrupt selected owned execution and join its exact resource/lifecycle gates. Failed resource closure remains failure even after visible idle. No successor is started; caller owns the deadline. Absent on durable-only embedders means unproven settlement. */
   readonly quiesceForControl?: (sessionID: SessionSchema.ID) => Effect.Effect<void>
+  /** Observe/join existing exact native execution resource/lifecycle gates without stopping or starting work. Failed closure remains failure after idle. Idle-only Location controls own admission and the deadline; absence means unknown resource ownership. */
+  readonly awaitResourcesForControl?: (sessionID: SessionSchema.ID) => Effect.Effect<void>
 }
 
 /** Routes execution from a Session ID to its selected instance's runner. */
@@ -248,6 +250,7 @@ export const layer = Layer.effect(
           .pipe(Effect.catchTag("MkChadControls.InProgress", () => Effect.succeed(undefined))),
       wake,
       awaitIdle: coordinator.awaitIdle,
+      awaitResourcesForControl: coordinator.awaitResources,
       quiesceForControl: (sessionID) =>
         stop(sessionID, "user").pipe(
           Effect.andThen(coordinator.awaitResources(sessionID)),

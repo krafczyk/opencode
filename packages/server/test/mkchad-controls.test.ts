@@ -13,6 +13,9 @@ import { InstructionState } from "@opencode/core/session/instruction-state"
 import { SessionEvent } from "@opencode/core/session/event"
 import { Bus } from "@opencode/core/bus"
 import { Job } from "@opencode/core/job"
+import { LocationLifecycle } from "@opencode/core/location-lifecycle"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { LocationWatcher } from "@opencode/core/filesystem/location-watcher"
 import { createRoutes } from "../src/routes"
 import { Global } from "@opencode/util/global"
 import { tempGlobalLayer } from "../../core/test/fixture/global"
@@ -21,6 +24,196 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { startServer } from "./fixture/server"
 import { mkdir } from "node:fs/promises"
 import { initRepo, git } from "../../core/test/fixture/git"
+
+it.live("selected Location reload restores the released route without booting stale request context", () =>
+  Effect.gen(function* () {
+    const dir = yield* tmpdirScoped()
+    const server = yield* startServer(dir.path)
+    const created = yield* Effect.promise(() =>
+      fetch(`${server.base}/api/session`, {
+        method: "POST",
+        headers: { ...server.headers, "content-type": "application/json" },
+        body: JSON.stringify({ location: { directory: dir.path } }),
+      }),
+    )
+    const selected = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.toEncoded(Session.Info) }))(
+      yield* Effect.promise(() => created.json()),
+    ).data
+    const route = `${server.base}/api/location/reload-selected?location%5Bdirectory%5D=${encodeURIComponent(dir.path)}`
+    const response = yield* Effect.promise(() =>
+      fetch(route, {
+        method: "POST",
+        headers: { ...server.headers, "content-type": "application/json" },
+        body: JSON.stringify({ sessionID: selected.id }),
+      }),
+    )
+    expect(response.status).toBe(200)
+    expect(yield* Effect.promise(() => response.json())).toEqual({ data: { type: "completed" } })
+    expect(
+      (yield* Effect.promise(() =>
+        fetch(route, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ sessionID: selected.id }),
+        }),
+      )).status,
+    ).toBe(401)
+    expect(
+      (yield* Effect.promise(() =>
+        fetch(route, {
+          method: "POST",
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: "{}",
+        }),
+      )).status,
+    ).toBe(400)
+    expect(
+      (yield* Effect.promise(() =>
+        fetch(route, {
+          method: "POST",
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: JSON.stringify({ sessionID: "ses_missing" }),
+        }),
+      )).status,
+    ).toBe(404)
+    const stale = yield* Effect.promise(() =>
+      fetch(
+        `${server.base}/api/location/reload-selected?location%5Bdirectory%5D=${encodeURIComponent(`${dir.path}/missing-context`)}`,
+        {
+          method: "POST",
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: JSON.stringify({ sessionID: selected.id }),
+        },
+      ),
+    )
+    expect(yield* Effect.promise(() => stale.json())).toEqual({ data: { type: "refused", reason: "stale_context" } })
+  }),
+)
+
+it.live(
+  "both generated clients observe actual exact-Location replacement; lost HTTP response never retries or reopens an unresolved owner",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const other = yield* tmpdirScoped()
+      const closing = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let heldOwner: LocationWatcher.Interface | undefined
+      let opened = 0
+      let closed = 0
+      const context = yield* Layer.build(
+        createRoutes(
+          {
+            password: "u13-fixture",
+            database: { path: ":memory:" },
+            models: { fetch: false },
+            fs: { filewatcher: false },
+          },
+          () => [],
+          [
+            Global.node.replace(tempGlobalLayer),
+            LocationWatcher.node.replace(
+              LocationWatcher.node.mapLayer((layer) =>
+                layer.pipe(
+                  Layer.tap((context) =>
+                    Effect.gen(function* () {
+                      const watcher = Context.get(context, LocationWatcher.Service)
+                      opened++
+                      yield* Effect.addFinalizer(() =>
+                        Effect.gen(function* () {
+                          if (watcher === heldOwner) {
+                            yield* Deferred.succeed(closing, undefined)
+                            yield* Deferred.await(release)
+                          }
+                          closed++
+                        }),
+                      )
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ).pipe(Layer.provideMerge(NodeHttpServer.layer(createServer, { host: "127.0.0.1", port: 0 }))),
+      )
+      yield* Effect.gen(function* () {
+        const server = Context.get(context, HttpServer.HttpServer)
+        yield* server
+          .serve(Context.get(context, HttpRouter.HttpRouter).asHttpEffect())
+          .pipe(Effect.provideContext(context))
+        const baseUrl = HttpServer.formatAddress(server.address)
+        const headers = { authorization: `Basic ${btoa("opencode:u13-fixture")}` }
+        const promise = OpenCode.make({ baseUrl, headers })
+        const client = yield* Effect.gen(function* () {
+          const { OpenCode } = yield* Effect.promise(() => import("@opencode/client/effect"))
+          const http = yield* HttpClient.HttpClient
+          return yield* OpenCode.make({ baseUrl }).pipe(
+            Effect.provideService(
+              HttpClient.HttpClient,
+              HttpClient.mapRequest(http, (request) => HttpClientRequest.setHeaders(request, headers)),
+            ),
+          )
+        }).pipe(Effect.provide(FetchHttpClient.layer))
+        const selected = yield* client.session.create({ location: { directory: AbsolutePath.make(dir.path) } })
+        const sibling = yield* client.session.create({ location: { directory: AbsolutePath.make(other.path) } })
+        const locations = Context.get(context, LocationServiceMap.Service)
+        const first = yield* locations.contextEffect(selected.location)
+        const siblingOwner = yield* locations.contextEffect(sibling.location)
+        expect(opened).toBe(2)
+        const input = { sessionID: selected.id, location: { directory: dir.path } }
+        expect(
+          yield* client.location.reloadSelected({ ...input, location: { directory: `${dir.path}/missing` } }),
+        ).toEqual({ type: "refused", reason: "stale_context" })
+        expect(opened).toBe(2)
+        expect(closed).toBe(0)
+        expect(yield* client.location.reloadSelected(input)).toEqual({ type: "completed" })
+        expect(closed).toBe(1)
+        expect(opened).toBe(3)
+        expect(Context.get(first, LocationLifecycle.Service).isClosed()).toBe(true)
+        expect(yield* Effect.promise(() => promise.location.reloadSelected(input))).toEqual({ type: "completed" })
+        expect(closed).toBe(2)
+        expect(opened).toBe(4)
+        const current = yield* locations.contextEffect(selected.location)
+        heldOwner = Context.get(current, LocationWatcher.Service)
+        const abort = new AbortController()
+        const lost = yield* Effect.tryPromise(() =>
+          fetch(`${baseUrl}/api/location/reload-selected?location%5Bdirectory%5D=${encodeURIComponent(dir.path)}`, {
+            method: "POST",
+            headers: { ...headers, "content-type": "application/json" },
+            body: JSON.stringify({ sessionID: selected.id }),
+            signal: abort.signal,
+          }),
+        ).pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }))
+        yield* Deferred.await(closing)
+        abort.abort()
+        expect(Exit.isFailure(yield* Fiber.join(lost))).toBe(true)
+        const admission = MkChadAdmission.make(Context.get(context, Database.Service).db)
+        expect((yield* admission.observe(selected.id, selected.location)).control).toBe("session")
+        expect(yield* client.location.reloadSelected(input)).toEqual({ type: "refused", reason: "control_in_progress" })
+        expect(yield* locations.contextEffect(sibling.location)).toBe(siblingOwner)
+        const reopened = yield* admission
+          .whenOpen({ sessionID: selected.id })
+          .pipe(Effect.forkScoped({ startImmediately: true }))
+        yield* Deferred.succeed(release, undefined)
+        yield* Fiber.join(reopened)
+        expect(opened).toBe(5)
+        expect(closed).toBe(3)
+        expect(Context.get(current, LocationLifecycle.Service).isClosed()).toBe(true)
+        const replacement = yield* locations.contextEffect(selected.location)
+        expect(replacement).not.toBe(current)
+        expect(Context.get(replacement, LocationLifecycle.Service).isClosed()).toBe(false)
+        expect(yield* client.session.get({ sessionID: selected.id })).toEqual(selected)
+        expect((yield* client.session.inspect({ sessionID: selected.id })).control.control).toBe("none")
+        yield* client.session.prompt({
+          sessionID: selected.id,
+          text: "after exact target reconciliation",
+          resume: false,
+        })
+        expect(opened).toBe(5)
+        expect(yield* locations.contextEffect(sibling.location)).toBe(siblingOwner)
+      }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))
+    }),
+)
 
 it.live("directory control commits existing same-project placement and refuses a stale delayed source", () =>
   Effect.gen(function* () {
@@ -33,11 +226,13 @@ it.live("directory control commits existing same-project placement and refuses a
     })
     const server = yield* startServer(dir.path)
     const request = (route: string, body?: unknown) =>
-      Effect.promise(() => fetch(`${server.base}${route}`, {
-        method: body === undefined ? "GET" : "POST",
-        headers: { ...server.headers, "content-type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }))
+      Effect.promise(() =>
+        fetch(`${server.base}${route}`, {
+          method: body === undefined ? "GET" : "POST",
+          headers: { ...server.headers, "content-type": "application/json" },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        }),
+      )
     const created = yield* request("/api/session", { location: { directory: dir.path } })
     const session = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.toEncoded(Session.Info) }))(
       yield* Effect.promise(() => created.json()),
@@ -48,14 +243,22 @@ it.live("directory control commits existing same-project placement and refuses a
     const response = yield* request(`/api/session/${session.id}/directory`, input)
     expect(response.status).toBe(200)
     expect(yield* Effect.promise(() => response.json())).toMatchObject({
-      data: { type: "completed", session: { id: session.id, projectID: session.projectID, location: { directory: destination } } },
+      data: {
+        type: "completed",
+        session: { id: session.id, projectID: session.projectID, location: { directory: destination } },
+      },
     })
-    expect(yield* request(`/api/session/${session.id}/directory`, input).pipe(
-      Effect.flatMap((response) => Effect.promise(() => response.json())),
-    )).toEqual({ data: { type: "refused", reason: "stale_source" } })
+    expect(
+      yield* request(`/api/session/${session.id}/directory`, input).pipe(
+        Effect.flatMap((response) => Effect.promise(() => response.json())),
+      ),
+    ).toEqual({ data: { type: "refused", reason: "stale_source" } })
     const observed = yield* request(`/api/session/${session.id}/inspect`)
     expect(yield* Effect.promise(() => observed.json())).toMatchObject({
-      data: { session: { id: session.id, location: { directory: destination } }, control: { control: "none", claims: 0 } },
+      data: {
+        session: { id: session.id, location: { directory: destination } },
+        control: { control: "none", claims: 0 },
+      },
     })
   }),
 )
@@ -122,6 +325,8 @@ test("control contracts expose canonical browser-safe schemas and omit absent ro
       MkChadControls.ChangeDirectoryInput,
       MkChadControls.DirectoryRefusal,
       MkChadControls.ChangeDirectoryResult,
+      MkChadControls.ReloadLocationInput,
+      MkChadControls.ReloadLocationResult,
     ].map((item) => item.ast.annotations?.identifier),
   ).toEqual([
     "MkChadControls.Classification",
@@ -132,6 +337,8 @@ test("control contracts expose canonical browser-safe schemas and omit absent ro
     "MkChadControls.ChangeDirectoryInput",
     "MkChadControls.DirectoryRefusal",
     "MkChadControls.ChangeDirectoryResult",
+    "MkChadControls.ReloadLocationInput",
+    "MkChadControls.ReloadLocationResult",
   ])
   const location = MkChadControls.Inspection.fields.location
   expect(Schema.encodeSync(location)({ classification: "unregistered", root: undefined })).toEqual({
@@ -275,26 +482,51 @@ it.live(
       const target = yield* client.session.create({ location: { directory: AbsolutePath.make(dir.path) } })
       const input = { sessionID: target.id, expectedSource: target.location.directory, destination }
       const destinationEntered = yield* Deferred.make<void>()
-      const held = yield* controls.withLocation({ directory: destination }, Deferred.succeed(destinationEntered, undefined).pipe(Effect.andThen(Effect.never)))
+      const held = yield* controls
+        .withLocation(
+          { directory: destination },
+          Deferred.succeed(destinationEntered, undefined).pipe(Effect.andThen(Effect.never)),
+        )
         .pipe(Effect.forkScoped({ startImmediately: true }))
       yield* Deferred.await(destinationEntered)
       expect(yield* client.session.changeDirectory(input)).toEqual({ type: "refused", reason: "blocked" })
       yield* Fiber.interrupt(held)
-      yield* database.db.run("CREATE TRIGGER u12_http_fail BEFORE INSERT ON worktree BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END").pipe(Effect.orDie)
+      yield* database.db
+        .run(
+          "CREATE TRIGGER u12_http_fail BEFORE INSERT ON worktree BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END",
+        )
+        .pipe(Effect.orDie)
       expect(yield* client.session.changeDirectory(input)).toEqual({ type: "precommit_failed" })
       expect(yield* client.session.get({ sessionID: target.id })).toMatchObject({ location: target.location })
       expect((yield* client.session.inspect({ sessionID: target.id })).control.control).toBe("none")
       yield* database.db.run("DROP TRIGGER u12_http_fail").pipe(Effect.orDie)
       const completed = yield* Effect.promise(() => api.session.changeDirectory(input))
-      expect(completed).toMatchObject({ type: "completed", session: { id: target.id, projectID: target.projectID, location: { directory: destination } } })
-      expect(yield* client.session.changeDirectory({ ...input, expectedSource: destination })).toMatchObject({ type: "noop" })
+      expect(completed).toMatchObject({
+        type: "completed",
+        session: { id: target.id, projectID: target.projectID, location: { directory: destination } },
+      })
+      expect(yield* client.session.changeDirectory({ ...input, expectedSource: destination })).toMatchObject({
+        type: "noop",
+      })
       expect((yield* client.session.inspect({ sessionID: target.id })).control.control).toBe("none")
-      expect((yield* Effect.promise(() => fetch(`${baseUrl}/api/session/${target.id}/directory`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
-      }))).status).toBe(401)
-      expect((yield* Effect.promise(() => fetch(`${baseUrl}/api/session/ses_missing/directory`, {
-        method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(input),
-      }))).status).toBe(404)
+      expect(
+        (yield* Effect.promise(() =>
+          fetch(`${baseUrl}/api/session/${target.id}/directory`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(input),
+          }),
+        )).status,
+      ).toBe(401)
+      expect(
+        (yield* Effect.promise(() =>
+          fetch(`${baseUrl}/api/session/ses_missing/directory`, {
+            method: "POST",
+            headers: { ...headers, "content-type": "application/json" },
+            body: JSON.stringify(input),
+          }),
+        )).status,
+      ).toBe(404)
 
       // Hold native postcommit notification while the actual HTTP caller disconnects.
       // Exact reads reconcile the original target, without sending another mutation.
@@ -303,14 +535,22 @@ it.live(
       const finish = yield* Deferred.make<void>()
       yield* Effect.addFinalizer(() => Deferred.succeed(finish, undefined))
       let moves = 0
-      const unsubscribe = yield* bus.listen((event) => !Schema.is(SessionEvent.Moved)(event) || event.data.sessionID !== lost.id ? Effect.void : Effect.sync(() => { moves++ }).pipe(
-        Effect.andThen(Deferred.succeed(notifying, undefined)), Effect.andThen(Deferred.await(finish)),
-      ))
+      const unsubscribe = yield* bus.listen((event) =>
+        !Schema.is(SessionEvent.Moved)(event) || event.data.sessionID !== lost.id
+          ? Effect.void
+          : Effect.sync(() => {
+              moves++
+            }).pipe(Effect.andThen(Deferred.succeed(notifying, undefined)), Effect.andThen(Deferred.await(finish))),
+      )
       const abort = new AbortController()
-      const lostResponse = yield* Effect.tryPromise(() => fetch(`${baseUrl}/api/session/${lost.id}/directory`, {
-        method: "POST", headers: { ...headers, "content-type": "application/json" }, signal: abort.signal,
-        body: JSON.stringify({ expectedSource: lost.location.directory, destination }),
-      })).pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }))
+      const lostResponse = yield* Effect.tryPromise(() =>
+        fetch(`${baseUrl}/api/session/${lost.id}/directory`, {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          signal: abort.signal,
+          body: JSON.stringify({ expectedSource: lost.location.directory, destination }),
+        }),
+      ).pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }))
       yield* Deferred.await(notifying)
       abort.abort()
       expect(Exit.isFailure(yield* Fiber.join(lostResponse))).toBe(true)

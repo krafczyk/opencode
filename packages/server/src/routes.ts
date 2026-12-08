@@ -24,6 +24,7 @@ import { Session } from "@opencode/core/session"
 import { MkChadInspect } from "@opencode/core/session/mkchad-inspect"
 import { MkChadContextReload } from "@opencode/core/session/mkchad-context-reload"
 import { MkChadDirectory } from "@opencode/core/session/mkchad-directory"
+import { MkChadLocationReload } from "@opencode/core/mkchad-location-reload"
 import { Instance } from "@opencode/core/instance/service"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
@@ -99,6 +100,7 @@ const applicationServiceNodes = [
   MkChadInspect.node,
   MkChadContextReload.node,
   MkChadDirectory.node,
+  MkChadLocationReload.node,
   Instance.node,
   SessionTransfer.node,
   InstructionEntry.node,

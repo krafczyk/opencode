@@ -1,7 +1,9 @@
 import { Location } from "@opencode/schema/location"
+import { MkChadControls } from "@opencode/schema/mkchad-controls"
+import { Session } from "@opencode/schema/session"
 import { Context, Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
-import { ServiceUnavailableError } from "../errors.js"
+import { ServiceUnavailableError, SessionNotFoundError } from "../errors.js"
 
 export const LocationQuery = Schema.Struct({
   location: Schema.optional(
@@ -29,8 +31,8 @@ export const locationQueryOpenApi = OpenApi.annotations({
   },
 })
 
-// Middleware is applied per endpoint: reload acts on every loaded location and
-// must not boot the caller's location first.
+// Middleware is applied per endpoint: neither reload may boot the caller's
+// Location before its own selection/idle checks.
 export const makeLocationGroup = <LocationId extends HttpApiMiddleware.AnyId, LocationService>(
   locationMiddleware: Context.Key<LocationId, LocationService>,
 ) =>
@@ -47,6 +49,23 @@ export const makeLocationGroup = <LocationId extends HttpApiMiddleware.AnyId, Lo
             identifier: "location.get",
             summary: "Get location",
             description: "Resolve the requested location or the server default location.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.post("location.reloadSelected", "/api/location/reload-selected", {
+        query: LocationQuery,
+        payload: Schema.Struct({ sessionID: Session.ID }),
+        success: Schema.Struct({ data: MkChadControls.ReloadLocationResult }),
+        error: SessionNotFoundError,
+      })
+        .annotateMerge(locationQueryOpenApi)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "location.reloadSelected",
+            summary: "Guarded selected Location reload",
+            description:
+              "Derive the selected Session's durable exact Location and refuse stale request-selected context, resident work or unknown default/private owners before disposal. Join old native Scope closure and construct replacement graphs; asynchronous plugin loading stays lazy. Preserve history, baseline, placement, other Locations and the server. Confirmed completed/recovery_failed outcomes follow admission restoration. The released ten-second total observation deadline, including admission, or response loss is uncertain: never automatically retry; reconcile only the original exact target. The service retains admission/routing while cleanup or construction is unresolved. No prompt or provider request is created. Uses native authentication and request context, not object authorization. No durable operation receipt is supplied.",
           }),
         ),
     )

@@ -26,6 +26,11 @@ export interface Interface {
   }>
   /** Shuts down every instance cached at the Location, its private instances included. */
   readonly invalidate: (ref: Location.Ref) => Effect.Effect<void>
+  /** Opt-in exact-Location lifetime transition. Reserve routing, refuse incomplete/pending/detached native owners or a false pre-disposal guard, pin every cached default/private entry, join actual old Scope closure, then construct the same replacements (and a default graph for a cold Location). Returns false without disposal on refusal; native closure/build failures propagate. No provider request or asynchronous plugin-activation wait. The caller must own admission and retain this operation beyond its response deadline; lookups/invalidation wait until its original terminal result, never a successor's Scope tag. Absent on nonnative maps means unsupported. */
+  readonly replaceForControl?: (
+    ref: Location.Ref,
+    before: (contexts: readonly Context.Context<Instance.Services>[]) => Effect.Effect<boolean>,
+  ) => Effect.Effect<boolean, Instance.Error>
   /** Rebuilds every cached instance, letting all builds settle even if one fails. */
   readonly reload: Effect.Effect<void, Instance.Error>
   /** The Locations with any cached instance, each once. */

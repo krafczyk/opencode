@@ -61,8 +61,9 @@ Earlier claimed nested work can finish; new overlapping work refuses
 `MkChadControls.InProgress`. Public affected actions map it to the existing HTTP 409
 conflict contract, without ownership tokens. Native execution registration also
 refuses before starting; advisory wakes may be ignored without deleting durable
-work. Every control/claim releases on success,
-failure or interruption. Completion reporters retain durable outbox work when
+work. The owning operation releases its control/claim on success,
+failure or interruption. For Location reload, that owner is the service worker,
+not its submitting request (see below). Completion reporters retain durable outbox work when
 admission refuses rather than blocking resource settlement behind the control.
 
 ## Selected context reload
@@ -156,6 +157,60 @@ to reconcile placement; stay uncertain until that read succeeds. Never automatic
 retry the mutation or reconcile against a newly selected UI Session. There is no
 durable mutation receipt or deduplication API. UI reconciliation remains U14 work.
 
-These are isolated source contracts, not compiled/installed qualification. U13
-Location reload remains separate. Nothing here authorizes deployment or migration
-of private history.
+## Guarded exact-Location reload
+
+The retained stable `POST /api/location/reload-selected` accepts `{ sessionID }`.
+Both generated clients expose
+`client.location.reloadSelected({ sessionID, location: { directory } })`.
+The existing `location[directory]` query (or native directory header/default)
+supplies the expected request context; the server does **not** boot it first.
+Normal authentication is unchanged. Missing Session returns 404; malformed input
+returns 400. Browser-safe Core input is `MkChadControls.ReloadLocationInput`;
+HTTP derives `expectedLocation` from native request context, not ownership tokens.
+
+Session and exact canonical directory/workspace admission fences drain earlier
+short claims. Stale durable placement, active/recovering resident execution,
+unclosed or failed native execution/Job/Shell resources, pending queue/steer
+inputs, permissions, Forms (including independent global Forms), or incomplete
+native ownership refuse **before disposal**. No work is cancelled. Every cached
+default and private graph at that exact Location participates; another directory
+in the same Project does not. Explicit nonlocal workspaces cannot establish this
+host-local proof. Unknown ownership is not idle. Inspection/counts alone are not
+closure proof.
+
+The native lifetime owner reserves routing, pins the actual entries against last
+borrower release, shuts them down, and joins the original Scope-close results.
+A Scope's `Closed` tag is not completion: its finalizers may still be running or
+may fail. Replacement construction starts only after successful old closure.
+All formerly cached default/private graphs are warmed; a cold target constructs
+one default graph. **Activated means the native graph is constructed**, not that
+asynchronous plugins/hooks are loaded. Plugin loading retains native lazy
+semantics. There is no model/provider request, Session execution, instruction
+baseline reset, placement/history mutation, process/server/daemon restart, or
+replacement of another Location. Ordinary global reload/invalidate retain their
+separate native behavior.
+
+HTTP results are `{ data: MkChadControls.ReloadLocationResult }`:
+
+- `completed`: actual old Scope closure and replacement construction confirmed,
+  after admission restoration.
+- `refused`: `stale_context`, `blocked`, or `control_in_progress`; no disposal.
+- `recovery_failed`: terminal native shutdown/closure/construction failure;
+  admission restored. No speculative fallback or automatic build retry.
+- `uncertain`: the released ten-second total observation deadline, including admission, cannot confirm the lifecycle
+  and restored admission. The service-owned transition **retains admission and
+  routing** until its original terminal result, even after caller disconnect.
+  It never later disposes a newly booted successor to make an old request succeed.
+
+Independent global-Form registration is ordered only against Location reload;
+Session/directory controls retain their independent-Form policy. Answer waits do
+not hold registration claims. Siblings outside the exact Location remain usable.
+
+Response loss is uncertain, never an automatic mutation retry. Reconcile reads
+against the **original explicit Session and Location**, not a new UI selection.
+Reads can establish current placement/usability but cannot reconstruct a lost
+reload receipt; there is no durable operation deduplication. Shared Client/UI
+attempt reconciliation remains U14 work.
+
+These are isolated source contracts, not compiled/installed qualification.
+Nothing here authorizes deployment or migration of private history.

@@ -17,6 +17,12 @@ export type AbsolutePath = string
 
 export type ProjectID = string
 
+export type MkChadControlsReloadLocationResult =
+  | { type: "completed" }
+  | { type: "refused"; reason: "stale_context" | "blocked" | "control_in_progress" }
+  | { type: "recovery_failed" }
+  | { type: "uncertain" }
+
 export type AgentID = string
 
 export type ProviderID = string
@@ -3453,6 +3459,14 @@ export type LocationNotFoundError = {
 export const isLocationNotFoundError = (value: unknown): value is LocationNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "LocationNotFoundError"
 
+export type SessionNotFoundError = {
+  readonly _tag: "SessionNotFoundError"
+  readonly sessionID: string
+  readonly message: string
+}
+export const isSessionNotFoundError = (value: unknown): value is SessionNotFoundError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "SessionNotFoundError"
+
 export type ServiceUnavailableError = {
   readonly _tag: "ServiceUnavailableError"
   readonly message: string
@@ -3476,14 +3490,6 @@ export type PluginNotFoundError = {
 }
 export const isPluginNotFoundError = (value: unknown): value is PluginNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "PluginNotFoundError"
-
-export type SessionNotFoundError = {
-  readonly _tag: "SessionNotFoundError"
-  readonly sessionID: string
-  readonly message: string
-}
-export const isSessionNotFoundError = (value: unknown): value is SessionNotFoundError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "SessionNotFoundError"
 
 export type InvalidCursorError = { readonly _tag: "InvalidCursorError"; readonly message: string }
 export const isInvalidCursorError = (value: unknown): value is InvalidCursorError =>
@@ -3795,6 +3801,13 @@ export type ServerConnectOutput = PairingSession
 export type LocationGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 
 export type LocationGetOutput = LocationPublicInfo
+
+export type LocationReloadSelectedInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly sessionID: string
+}
+
+export type LocationReloadSelectedOutput = { data: MkChadControlsReloadLocationResult }["data"]
 
 export type LocationReloadOutput = void
 

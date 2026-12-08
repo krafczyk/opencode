@@ -4,10 +4,12 @@ import { ServiceUnavailableError } from "@opencode/protocol/errors"
 import { Cause, Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "../api"
+import { mkchadLocationReload } from "./mkchad-controls"
 
 export const LocationHandler = HttpApiBuilder.group(Api, "server.location", (handlers) =>
   Effect.gen(function* () {
     const locations = yield* LocationServiceMap.Service
+    const reloadSelected = yield* mkchadLocationReload
     return handlers
       .handle(
         "location.get",
@@ -19,6 +21,7 @@ export const LocationHandler = HttpApiBuilder.group(Api, "server.location", (han
           })
         }),
       )
+      .handle("location.reloadSelected", ({ payload }) => reloadSelected(payload.sessionID))
       .handle("location.reload", () =>
         locations.reload.pipe(
           Effect.withSpan("LocationServiceMap.reload"),

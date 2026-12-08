@@ -170,12 +170,13 @@ const vanillaReplacements: LayerNode.Replacements = [
   InstructionDiscovery.node.replace(InstructionDiscovery.configured({ project: false, global: false })),
 ]
 
-// One instance is one compiled, fresh copy of the graph standing on a directory.
+/** Construct a fresh native graph at ref using the supplied host/discovery/plugins and caller replacements. Native Form ownership captures its actual Location/Database; standalone Form nodes stay unlocated. Returns a scoped Layer; a missing directory fails DirectoryNotFoundError and other boot failures are defects. Construction starts native service lifetimes and asynchronous plugin loading, not Session execution or provider requests. */
 export function layer(ref: Location.Ref, options: Options = {}): Layer.Layer<Services, Error> {
   const startedAt = performance.now()
-  // Ordered: vanilla defaults, then caller replacements (which win over the
+  // Ordered: native/vanilla defaults, then caller replacements (which win over the
   // defaults), then instance bindings (which win over everything).
   const replacements: LayerNode.Replacements = [
+    Form.node.replace(Form.locationNode),
     ...(options.discovery === false ? vanillaReplacements : []),
     ...(options.replacements ?? []),
     Location.node.replace(Location.boundNode(ref)),

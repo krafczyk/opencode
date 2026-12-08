@@ -7,7 +7,7 @@ import { Node } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import type { Services, Error } from "../instance.js"
 
-/** Selects Session capabilities; implementations own caching and lifetime. */
+/** Selects Session capabilities; implementations own caching and lifetime. Native default/private Location graphs share the service-map lifecycle; an exact guarded reload closes even retained borrowers before constructing replacements. Borrowing is not a closure receipt. */
 export interface Interface {
   readonly provide: (
     session: Session.Info,
