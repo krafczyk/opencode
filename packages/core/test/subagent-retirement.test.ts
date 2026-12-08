@@ -13,6 +13,7 @@ import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionInboxTable } from "@opencode/core/session/sql"
+import { NativeResources } from "@opencode/core/session/native-resources"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { Tool } from "@opencode/core/tool"
 import { Global } from "@opencode/util/global"
@@ -310,96 +311,154 @@ describe("exact native subagent retirement", () => {
     }),
   )
 
-  trackedIt.live("tracks ordinary native descendant closure after the root's final answer", () =>
-    Effect.gen(function* () {
-      const fixture = yield* trackedFixture
-      yield* fixture.install(fixture.binding("attempt-1"))
-      const closing = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined))
-      const resources = yield* Job.Service
-      yield* fixture.tools.transform((editor) => {
-        editor.add({
-          name: "descendant_resource",
-          description: "Descendant native resource",
-          options: { codemode: false },
-          input: Schema.Struct({}),
-          execute: (_, context) =>
-            Effect.gen(function* () {
-              yield* resources.start({
-                id: `${context.sessionID}-resource`,
-                type: "test",
-                run: Effect.addFinalizer(() =>
-                  Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(release))),
-                ).pipe(Effect.as("native descendant output")),
-              })
-              return { content: "descendant retained" }
-            }),
+  for (const mode of ["complete", "cancel"] as const)
+    trackedIt.live(`tracks ordinary native descendant closure after the root's final answer (${mode})`, () =>
+      Effect.gen(function* () {
+        const fixture = yield* trackedFixture
+        yield* fixture.install(fixture.binding("attempt-1"))
+        const closing = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const inherited = yield* Deferred.make<NativeResources.Owner>()
+        yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined))
+        const resources = yield* Job.Service
+        yield* fixture.tools.transform((editor) => {
+          editor.add({
+            name: "descendant_resource",
+            description: "Descendant native resource",
+            options: { codemode: false },
+            input: Schema.Struct({}),
+            execute: (_, context) =>
+              Effect.gen(function* () {
+                const owner = yield* Effect.serviceOption(NativeResources.Service)
+                if (owner._tag === "None") return yield* Effect.die("Missing inherited native owner")
+                yield* Deferred.succeed(inherited, owner.value)
+                yield* resources.start({
+                  id: `${context.sessionID}-resource`,
+                  type: "test",
+                  run: Effect.addFinalizer(() =>
+                    Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(release))),
+                  ).pipe(Effect.as("native descendant output")),
+                })
+                if (mode === "cancel") yield* Deferred.await(release)
+                return { content: "descendant retained" }
+              }),
+          })
+          editor.add({
+            name: "spawn_descendant",
+            description: "Use native background subagent",
+            options: { codemode: false },
+            input: Schema.Struct({}),
+            execute: (_, context) =>
+              Effect.gen(function* () {
+                const result = yield* context.tool.call("subagent", {
+                  agent: "reviewer",
+                  description: "descendant",
+                  prompt: "native descendant input",
+                })
+                const child = Schema.decodeUnknownSync(Schema.Struct({ sessionID: Session.ID }))(result.output)
+                yield* Deferred.await(closing)
+                if (mode === "complete")
+                  yield* fixture.sessions.context(child.sessionID).pipe(
+                    Effect.repeat({
+                      until: (messages) =>
+                        messages.some(
+                          (message) =>
+                            message.type === "assistant" &&
+                            message.time.completed !== undefined &&
+                            message.content.some((part) => part.type === "text" && part.text === "descendant final"),
+                        ),
+                    }),
+                    Effect.timeout("2 seconds"),
+                  )
+                return { content: "native descendant working" }
+              }).pipe(Effect.mapError((error) => new Tool.Error({ message: "Descendant fixture failed", error }))),
+          })
         })
-        editor.add({
-          name: "spawn_descendant",
-          description: "Use native background subagent",
-          options: { codemode: false },
-          input: Schema.Struct({}),
-          execute: (_, context) =>
-            Effect.gen(function* () {
-              const result = yield* context.tool.call("subagent", {
-                agent: "reviewer",
-                description: "descendant",
-                prompt: "native descendant input",
-              })
-              const child = Schema.decodeUnknownSync(Schema.Struct({ sessionID: Session.ID }))(result.output)
-              yield* Deferred.await(closing)
-              yield* fixture.sessions.context(child.sessionID).pipe(
-                Effect.repeat({
-                  until: (messages) =>
-                    messages.some(
-                      (message) =>
-                        message.type === "assistant" &&
-                        message.time.completed !== undefined &&
-                        message.content.some((part) => part.type === "text" && part.text === "descendant final"),
-                    ),
-                }),
-                Effect.timeout("2 seconds"),
-              )
-              return { content: "native descendant working" }
-            }).pipe(Effect.mapError((error) => new Tool.Error({ message: "Descendant fixture failed", error }))),
-        })
-      })
-      const llm = yield* TestLLM.Test
-      yield* llm.push(
-        TestLLM.toolCall("spawn", "spawn_descendant", {}),
-        TestLLM.toolCall("held-descendant", "descendant_resource", {}),
-        TestLLM.text("descendant final", "descendant-final"),
-        TestLLM.text("root final while descendant closing", "root-final"),
-      )
-      yield* fixture.call()
-      yield* Deferred.await(closing)
-      const receipt = yield* fixture.subagents.reconcile(fixture.correlation())
-      if (receipt.state === "unknown") return yield* Effect.die("Native root receipt missing")
-      yield* fixture.sessions.context(receipt.reference.childSessionID).pipe(
-        Effect.repeat({
-          until: (messages) =>
-            messages.some(
-              (message) =>
-                message.type === "assistant" &&
-                message.time.completed !== undefined &&
-                message.content.some(
-                  (part) => part.type === "text" && part.text === "root final while descendant closing",
-                ),
+        const llm = yield* TestLLM.Test
+        yield* llm.push(
+          TestLLM.toolCall("spawn", "spawn_descendant", {}),
+          TestLLM.toolCall("held-descendant", "descendant_resource", {}),
+          ...(mode === "complete"
+            ? [
+                TestLLM.text("descendant final", "descendant-final"),
+                TestLLM.text("root final while descendant closing", "root-final"),
+              ]
+            : [
+                TestLLM.text("root final while descendant closing", "root-final"),
+                TestLLM.text("descendant final", "descendant-final"),
+              ]),
+        )
+        yield* fixture.call()
+        yield* Deferred.await(closing)
+        const receipt = yield* fixture.subagents.reconcile(fixture.correlation())
+        if (receipt.state === "unknown") return yield* Effect.die("Native root receipt missing")
+        yield* fixture.sessions.context(receipt.reference.childSessionID).pipe(
+          Effect.repeat({
+            until: (messages) =>
+              messages.some(
+                (message) =>
+                  message.type === "assistant" &&
+                  message.time.completed !== undefined &&
+                  message.content.some(
+                    (part) => part.type === "text" && part.text === "root final while descendant closing",
+                  ),
+              ),
+          }),
+          Effect.timeout("2 seconds"),
+        )
+        expect(yield* fixture.subagents.retire(receipt.reference)).toEqual({ state: "unsettled" })
+        const descendants = (yield* fixture.sessions.list({ parentID: receipt.reference.childSessionID })).data
+        expect(descendants).toHaveLength(1)
+        expect(yield* llm.requests()).toHaveLength(mode === "complete" ? 4 : 3)
+        const executions = yield* SessionExecution.Service
+        const cancellation =
+          mode === "cancel"
+            ? yield* resources
+                .cancel(receipt.reference.childSessionID)
+                .pipe(Effect.forkChild({ startImmediately: true }))
+            : undefined
+        if (cancellation) {
+          const owner = yield* Deferred.await(inherited)
+          yield* Effect.sync(owner.stopped).pipe(
+            Effect.repeat({ until: (stopped) => stopped }),
+            Effect.timeout("2 seconds"),
+          )
+          expect(cancellation.pollUnsafe()).toBeUndefined()
+          expect(yield* fixture.subagents.retire(receipt.reference)).toEqual({ state: "unsettled" })
+        }
+        yield* Deferred.succeed(release, undefined)
+        if (cancellation) yield* Fiber.join(cancellation)
+        yield* trackedSettled(fixture.subagents, receipt.reference)
+        yield* executions.awaitIdle(receipt.reference.childSessionID)
+        yield* executions.awaitIdle(fixture.parent.id)
+        if (cancellation) {
+          expect(yield* fixture.sessions.inbox(receipt.reference.childSessionID)).toMatchObject([
+            {
+              type: "synthetic",
+              payload: { metadata: { source: "subagent", childID: descendants[0].id, state: "completed" } },
+            },
+          ])
+          expect(
+            (yield* fixture.sessions.context(receipt.reference.childSessionID)).filter(
+              (message) => message.type === "assistant",
             ),
-        }),
-        Effect.timeout("2 seconds"),
-      )
-      expect(yield* fixture.subagents.retire(receipt.reference)).toEqual({ state: "unsettled" })
-      const descendants = (yield* fixture.sessions.list({ parentID: receipt.reference.childSessionID })).data
-      expect(descendants).toHaveLength(1)
-      expect(yield* llm.requests()).toHaveLength(4)
-      yield* Deferred.succeed(release, undefined)
-      yield* trackedSettled(fixture.subagents, receipt.reference)
-      expect(yield* fixture.subagents.retire(receipt.reference)).toEqual({ state: "retired" })
-    }),
-  )
+          ).toHaveLength(2)
+          yield* fixture.sessions.userPrompt({
+            sessionID: receipt.reference.childSessionID,
+            text: "new direct input after cancellation",
+          })
+          yield* executions.awaitIdle(receipt.reference.childSessionID)
+          yield* executions.awaitIdle(fixture.parent.id)
+          expect(yield* fixture.sessions.inbox(receipt.reference.childSessionID)).toEqual([])
+          expect(
+            (yield* fixture.sessions.context(receipt.reference.childSessionID)).filter(
+              (message) => message.type === "user",
+            ),
+          ).toMatchObject([{ id: receipt.reference.inputMessageID }, { text: "new direct input after cancellation" }])
+        }
+        expect(yield* fixture.subagents.retire(receipt.reference)).toEqual({ state: "retired" })
+      }),
+    )
 
   trackedIt.live("recreated host cannot reconstruct consumed authority from native history", () =>
     Effect.gen(function* () {

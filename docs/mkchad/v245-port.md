@@ -357,6 +357,24 @@ Its failed assertions and incomplete teardown evidence are excluded, not treated
 as passes or exact closure proof. Corrected progress-policy repetitions and all
 coordinator commands above have complete receipts. No live service was touched.
 
+### CE midpoint review follow-up
+
+The U1–U7 source review completed ten lenses with four independently validated
+P2/P3 findings; no P0/P1 finding was reported. Cross-model corroboration was
+unavailable under the documented OpenCode host-attestation boundary. The review
+artifacts are task-local under `ce-code-review/ce-foundations-20261207`; remaining
+plan units were outside its implementation-completeness claim.
+
+Finding #1 is corrected: inherited native resource ownership now covers
+coordinator lifecycle hooks and descendant-report delivery as well as the drain.
+A cancelled tracked root retains the descendant's durable completion notice but
+does not automatically restart; new direct user input still runs normally.
+`fresh-ce-review-root-cancel-red-ordered` first exposed the consumed notice after
+an unwanted restart. Both descendant modes passed ten repetitions, and
+`ce-review-root-authoritative` passes 125 affected cases across nine files; Core
+typecheck also passes (`fresh-ce-review-root-types-final`). Other review findings
+remain pending follow-up, not implicitly fixed.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
