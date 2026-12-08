@@ -146,7 +146,8 @@ const candidate = process.env.MKCHAD_PACKAGE_TARBALL
 test.skipIf(!candidate)(
   "installed direct candidate serves embedded web, native plugin, provider and explicit PTY TUI",
   async () => {
-    await using fixture = await createFixture(`/tmp/mkchad-v1/opencode-v2-port/u3/installed-${randomUUID()}`)
+    const task = process.env.MKCHAD_FIXTURE_TEST_ROOT ?? "/tmp/mkchad-v1/opencode-v2-port/u3"
+    await using fixture = await createFixture(`${task}/installed-${randomUUID()}`)
     const install = path.join(fixture.root, "install")
     await fs.mkdir(install)
     const npm = fixture.spawn([
