@@ -120,6 +120,104 @@ const it = testEffect(
 )
 
 describe("LocationActivity eviction", () => {
+  it.effect("keeps a global Form without an active Session until answered", () =>
+    Effect.gen(function* () {
+      const map = yield* LocationServiceMap.Service
+      const execution = yield* SessionExecution.Service
+      const ref = Location.Ref.make({ directory: AbsolutePath.make("/global-form") })
+      const idle = Location.Ref.make({ directory: AbsolutePath.make("/idle-form") })
+      const context = yield* map.contextEffect(ref).pipe(Effect.scoped)
+      const forms = Context.get(context, Form.Service)
+      const form = yield* forms
+        .create({ sessionID: "global", title: "Approval", fields: [{ key: "approve", type: "boolean" }] })
+        .pipe(Effect.provide(context))
+      yield* Location.Service.pipe(Effect.provide(map.get(idle)), Effect.scoped)
+
+      yield* TestClock.adjust("149 minutes")
+      expect(yield* execution.active).toEqual(new Set())
+      expect(yield* map.keys).toEqual([ref])
+      expect(yield* forms.state(form.id)).toEqual({ status: "pending" })
+      yield* forms.reply({ id: form.id, answer: { approve: true } }).pipe(Effect.provide(context))
+      expect(yield* forms.state(form.id)).toEqual({ status: "answered", answer: { approve: true } })
+      yield* TestClock.adjust("59 minutes")
+      expect(yield* map.keys).toEqual([ref])
+      yield* TestClock.adjust("2 minutes")
+      expect(yield* map.keys).toEqual([])
+    }),
+  )
+
+  it.effect("keeps idle cross-Location ancestors of a child question until answered", () =>
+    Effect.gen(function* () {
+      const db = (yield* Database.Service).db
+      const bus = yield* Bus.Service
+      const map = yield* LocationServiceMap.Service
+      const execution = yield* SessionExecution.Service
+      const child = {
+        id: Session.ID.make("ses_ancestor_child"),
+        ref: Location.Ref.make({ directory: AbsolutePath.make("/ancestor-child") }),
+      }
+      const chain = [
+        ...["root", "parent"].map((name) => ({
+          id: Session.ID.make(`ses_ancestor_${name}`),
+          ref: Location.Ref.make({ directory: AbsolutePath.make(`/ancestor-${name}`) }),
+        })),
+        child,
+      ]
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: Project.ID.global, worktree: child.ref.directory, sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      yield* db
+        .insert(SessionTable)
+        .values(
+          chain.map((item, index) => ({
+            id: item.id,
+            parent_id: chain[index - 1]?.id,
+            project_id: Project.ID.global,
+            slug: "ancestor",
+            directory: item.ref.directory,
+            title: "Child question",
+            version: "test",
+          })),
+        )
+        .run()
+        .pipe(Effect.orDie)
+      yield* Effect.forEach(chain, (item) => Location.Service.pipe(Effect.provide(map.get(item.ref)), Effect.scoped))
+      const created = yield* Deferred.make<Form.Info>()
+      const unsubscribe = yield* bus.listen((event) => {
+        if (event.type !== Form.Event.Created.type) return Effect.void
+        const form = Schema.decodeUnknownSync(Form.Event.Created.data)(event.data).form
+        return form.sessionID === child.id ? Deferred.succeed(created, form) : Effect.void
+      })
+      yield* Effect.addFinalizer(() => unsubscribe)
+      const running = yield* execution.resume(child.id).pipe(Effect.exit, Effect.forkScoped)
+      const form = yield* Effect.raceFirst(
+        Deferred.await(created),
+        Fiber.join(running).pipe(Effect.flatMap((exit) => Effect.die(exit))),
+      )
+      const context = yield* map.contextEffect(child.ref).pipe(Effect.scoped)
+      const forms = Context.get(context, Form.Service)
+      yield* Effect.addFinalizer(() => forms.cancel(form.id).pipe(Effect.ignore))
+      const idle = Location.Ref.make({ directory: AbsolutePath.make("/ancestor-idle") })
+      yield* Location.Service.pipe(Effect.provide(map.get(idle)), Effect.scoped)
+
+      yield* TestClock.adjust("149 minutes")
+      // Only the child drains; ancestor retention must not rely on active parent executions or Jobs.
+      expect(Array.from(yield* execution.active)).toEqual([child.id])
+      expect(yield* map.keys).toEqual(chain.map((item) => item.ref))
+      expect(yield* forms.state(form.id)).toEqual({ status: "pending" })
+      yield* forms.reply({ id: form.id, answer: { runtime: "continue" } }).pipe(Effect.provide(context))
+      expect((yield* Fiber.join(running))._tag).toBe("Success")
+      expect(yield* execution.active).toEqual(new Set())
+      expect(yield* forms.list()).toEqual([])
+      yield* TestClock.adjust("59 minutes")
+      expect(yield* map.keys).toEqual(chain.map((item) => item.ref))
+      yield* TestClock.adjust("3 minutes")
+      expect(yield* map.keys).toEqual([])
+    }),
+  )
+
   for (const count of [1, 2]) {
     it.effect(`keeps a location with ${count} executions waiting on a question until they go idle`, () =>
       Effect.gen(function* () {
