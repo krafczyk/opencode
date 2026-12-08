@@ -8,6 +8,7 @@ import type {
 } from "@opencode/client/promise"
 import { Option, Schema } from "effect"
 import { createMemo, mapArray } from "solid-js"
+import { childTool, mkchadChild } from "@opencode/client/solid"
 
 // `started` is when the work began running: the latest call's run time, the child session's creation, or the shell's
 // start.
@@ -49,6 +50,10 @@ const decodeCall = Schema.decodeUnknownOption(
 // Tool input and metadata are open JSON, so a field of the wrong type reads as absent.
 const text = (value: JsonValue | undefined) => Option.getOrUndefined(decodeString(value))
 
+/** Derive live background tasks and blocking calls from native inventory callbacks and per-message facts.
+ * CE aliases contribute observed child labels only; native Session/Job state still decides activity. Returns
+ * reactive accessors without dispatching work, clearing history or changing the upstream reporting lifecycle.
+ */
 export function createSessionBackground(input: {
   sessionID: () => string | undefined
   messages: (id: string) => SessionMessageInfo[]
@@ -261,8 +266,17 @@ function messageFacts(message: SessionMessageInfo) {
       return jobID ? [[jobID, firstLine(text(part.state.input.code))]] : []
     }),
     calls: message.content.flatMap((part): [string, SubagentCall][] => {
-      if (part.type !== "tool" || part.name !== "subagent" || part.state.status === "streaming") return []
-      const sessionID = text(part.state.metadata?.sessionID)
+      if (part.type !== "tool" || !childTool(part.name) || part.state.status === "streaming") return []
+
+      const child = mkchadChild({
+        tool: part.name,
+        input: part.state.input,
+        metadata: part.state.metadata ?? {},
+        status: part.state.status,
+        toolCallID: part.id,
+      })
+
+      const sessionID = child.sessionID
 
       if (!sessionID) return []
 
@@ -270,8 +284,10 @@ function messageFacts(message: SessionMessageInfo) {
         [
           sessionID,
           {
-            label: text(part.state.input.description),
-            agent: text(part.state.input.agent),
+            label: child.ce
+              ? [child.role, child.instance, text(part.state.input.description)].filter(Boolean).join(" · ")
+              : text(part.state.input.description),
+            agent: child.role,
             started: part.time.ran ?? part.time.created,
           },
         ],

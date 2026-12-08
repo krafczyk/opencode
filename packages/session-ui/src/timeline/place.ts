@@ -1,5 +1,6 @@
 import type { SessionMessageAssistant, SessionMessageInfo } from "@opencode/client/promise"
 import { untrack } from "solid-js"
+import { childTool } from "@opencode/client/solid"
 import { timelineNoticeRequired, type TimelineDetail, type TimelinePlacement } from "./detail"
 import { placeFactOf, scriptChangePaths, scriptFilePartID, type Fact, type PlaceFact } from "./facts"
 
@@ -31,7 +32,7 @@ export type Place = {
   opens?: boolean
 }
 
-/** The detail setting that shows or hides a fact. */
+/** The detail setting that shows or hides a fact; released delegation aliases share native subagent placement. */
 export function categoryOf(fact: Fact | Placeable): keyof TimelineDetail | undefined {
   if (fact.kind === "thought") return "thinking"
 
@@ -45,7 +46,7 @@ export function categoryOf(fact: Fact | Placeable): keyof TimelineDetail | undef
 
   if (fact.mode === "edit") return "edit"
 
-  if (fact.name === "subagent") return "subagents"
+  if (childTool(fact.name)) return "subagents"
 
   return "tools"
 }

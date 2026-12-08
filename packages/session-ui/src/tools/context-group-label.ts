@@ -1,4 +1,5 @@
 import type { UiI18n } from "@opencode/ui/context/i18n"
+import { childTool } from "@opencode/client/solid"
 import { factsOf, summarize, withoutFallbacks, type FactPart, type Summary } from "../timeline/facts"
 import type { ContextGroupPart } from "./tool-renderer"
 
@@ -16,6 +17,8 @@ export function webSearchProviderLabel(provider: string | undefined, i18n: UiI18
 
 // Context group labels name each tool once; detailed subtitles belong to the tool rows.
 function toolTitle(tool: Summary["toolNames"][number], i18n: UiI18n) {
+  if (childTool(tool.tool)) return i18n.t("ui.tool.agent.default")
+
   switch (tool.tool) {
     case "read":
       return i18n.t("ui.tool.read")
@@ -31,8 +34,6 @@ function toolTitle(tool: Summary["toolNames"][number], i18n: UiI18n) {
       return i18n.t("ui.tool.webfetch")
     case "websearch":
       return webSearchProviderLabel(tool.provider, i18n)
-    case "subagent":
-      return i18n.t("ui.tool.agent.default")
     case "shell":
       return i18n.t("ui.tool.shell")
     case "execute":

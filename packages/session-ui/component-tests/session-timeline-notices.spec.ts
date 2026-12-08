@@ -1,5 +1,43 @@
 import { expect, test } from "../../lab/playwright/test"
 
+test("CE children reuse native cards and notices without invented targets or focus loss", async ({ mount, page }) => {
+  const timeline = await mount("current-session-timeline-rows--child-presentation")
+
+  await expect(timeline.getByText("Delegating agent…", { exact: true })).toBeVisible()
+  await timeline.getByRole("button", { name: "running", exact: true }).click()
+
+  const child = timeline
+    .locator('a[href="#ses_ce_child"]')
+    .filter({ has: page.locator('[data-component="task-tool-card"]') })
+
+  await expect(child).toContainText("ce-work.review · one")
+  await expect(child).toContainText("Running")
+  await expect(timeline.locator('a[href="#ses_ordinary"]')).toContainText("Ordinary child")
+  await expect(timeline.locator('a[href="#ses_alias"]')).toContainText("Native alias")
+  await expect(timeline.locator('a[href="#ses_unrelated"]')).toHaveCount(0)
+  await expect(timeline.getByText("ce-work.missing · two", { exact: true })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath("ce-children-running.png") })
+  await timeline.getByRole("button", { name: "Load older history", exact: true }).click()
+  await expect(timeline.getByText("Loaded older history", { exact: true })).toBeVisible()
+  await child.focus()
+  // The fixture changes the same native row in place, without moving keyboard focus to its control button.
+  await timeline.getByRole("button", { name: "completed", exact: true }).evaluate((button) => {
+    if (button instanceof HTMLButtonElement) button.click()
+  })
+  await expect(child).toContainText("Completed")
+  await expect(child).toBeFocused()
+  await expect(timeline.getByText("Loaded older history", { exact: true })).toBeVisible()
+  const notice = timeline.locator('[data-slot="session-timeline-notice"]').filter({ hasText: "Inspect child" })
+  await expect(notice).toBeVisible()
+  await timeline.getByRole("button", { name: "cancelled", exact: true }).click()
+  await expect(child).toContainText("Cancelled")
+  await expect(notice).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath("ce-children-cancelled.png") })
+  await timeline.getByRole("button", { name: "error", exact: true }).click()
+  await expect(timeline.getByText("ce-work.review · one", { exact: true })).toBeVisible()
+  await expect(notice).toBeVisible()
+})
+
 // Moved from packages/app/e2e/regression/session-timeline-notices.spec.ts
 test("renders the moved location notice as a timeline divider", async ({ mount, page }) => {
   const directory = `/Users/usrnk1/Developer/opencode/${"nested-directory/".repeat(24)}session`

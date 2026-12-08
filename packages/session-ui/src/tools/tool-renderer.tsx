@@ -1,4 +1,5 @@
 // Current Session tool presentation grouped by visual family.
+import { childTool, mkchadChild } from "@opencode/client/solid"
 import {
   type Accessor,
   Component,
@@ -1603,6 +1604,10 @@ function ToolFileAccordion(props: {
   )
 }
 
+/** Render native tools, including delegation aliases, with optional decoded child navigation and safe error cards.
+ * Props carry native input/progress/result facts; absent CE identity never guesses a child. Navigation follows an
+ * explicit reader action through the host's callbacks/links; rendering itself performs no execution or mutation.
+ */
 export function ToolDisplay(
   props: ToolProps & {
     id: string
@@ -1619,24 +1624,29 @@ export function ToolDisplay(
   if (props.tool === "todowrite") return null
   const hideQuestion = () => props.tool === "question" && (props.status === "streaming" || props.status === "running")
 
-  const taskId = createMemo(() => {
-    if (props.tool !== "subagent") return undefined
-
-    return toolMetadata(props.metadata).sessionID || undefined
-  })
+  const child = createMemo(() => (childTool(props.tool) ? mkchadChild({ ...props, toolCallID: props.id }) : undefined))
+  const taskId = () => child()?.sessionID
 
   const taskHref = createMemo(() => sessionLink(taskId(), data.sessionHref))
 
   const taskSubtitle = createMemo(() => {
-    if (props.tool !== "subagent") return undefined
+    if (!childTool(props.tool)) return undefined
 
     return toolInput(props.input).description || taskId()
   })
 
   const errorSubtitle = createMemo(() => toolErrorSubtitle(props, i18n))
   const error = createMemo(() => toolDisplayError(props))
+
+  const errorTitle = createMemo(() => {
+    if (child()?.ce)
+      return [child()?.role, child()?.instance].filter(Boolean).join(" · ") || i18n.t("ui.tool.agent.default")
+
+    if (props.tool === "websearch") return webSearchProviderLabel(toolMetadata(props.metadata).provider, i18n)
+  })
+
   const stopped = createMemo(() => stoppedShell({ ...props, metadata: toolMetadata(props.metadata) }))
-  const render = createMemo(() => ToolRegistry.render(props.tool) ?? GenericTool)
+  const render = createMemo(() => ToolRegistry.render(childTool(props.tool) ? "subagent" : props.tool) ?? GenericTool)
 
   return (
     <Show when={!hideQuestion()}>
@@ -1672,11 +1682,7 @@ export function ToolDisplay(
                 <ToolErrorCard
                   tool={props.tool}
                   error={error()}
-                  title={
-                    props.tool === "websearch"
-                      ? webSearchProviderLabel(toolMetadata(props.metadata).provider, i18n)
-                      : undefined
-                  }
+                  title={errorTitle()}
                   defaultOpen={props.defaultOpen}
                   open={props.open}
                   onOpenChange={props.onOpenChange}
@@ -2026,12 +2032,28 @@ ToolRegistry.register({
 
     const input = createMemo(() => toolInput(props.input))
     const metadata = createMemo(() => toolMetadata(props.metadata))
+    const child = createMemo(() => mkchadChild({ ...props, toolCallID: props.id }))
 
     const childSessionId = createMemo(
-      () => metadata().sessionID || taskSession(input().description, data.sessionID, data.store.session),
+      () =>
+        child().sessionID ||
+        (child().ce ? undefined : taskSession(input().description, data.sessionID, data.store.session)),
     )
 
-    const title = createMemo(() => taskAgentName(input().agent, data.store.agent) ?? i18n.t("ui.tool.agent.default"))
+    const title = createMemo(() =>
+      child().ce
+        ? [child().role, child().instance].filter(Boolean).join(" · ") || i18n.t("ui.tool.agent.default")
+        : (taskAgentName(input().agent, data.store.agent) ?? i18n.t("ui.tool.agent.default")),
+    )
+
+    const presentation = createMemo(() =>
+      mkchadChild({
+        ...props,
+        toolCallID: props.id,
+        running: !!childSessionId() && (data.store.session_status[childSessionId()!]?.type ?? "idle") !== "idle",
+        outcome: data.store.session.find((session) => session.id === childSessionId())?.outcome,
+      }),
+    )
 
     const run = createMemo((state: SubagentRunState) => {
       const id = childSessionId()
@@ -2081,9 +2103,14 @@ ToolRegistry.register({
               <Show when={view().running}>
                 <SessionProgressIndicatorV2 />
               </Show>
-              <span data-component="task-tool-title">{title()}</span>
+              <span data-component="task-tool-title">
+                <bdi classList={{ "normal-case": child().ce }}>{title()}</bdi>
+              </span>
               <Show when={subtitle()}>
                 <span data-slot="basic-tool-tool-subtitle">{subtitle()}</span>
+              </Show>
+              <Show when={child().ce}>
+                <span data-slot="basic-tool-tool-subtitle">{i18n.t(`ui.tool.ce.${presentation().status}`)}</span>
               </Show>
             </div>
             <Show when={clickable()}>

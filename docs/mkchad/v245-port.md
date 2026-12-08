@@ -675,6 +675,43 @@ no full upstream suite or repeated neighboring suite was run. No public API chan
 so client regeneration was unnecessary. U16–U20, final integrated qualification,
 physical Android and compiled x64/ARM64 installed evidence remain incomplete.
 
+### Shared child presentation and selected TUI controls
+
+U16 adds one browser-safe Client projection for native delegation aliases and CE
+producer child facts. Web/TUI cards and App background tasks reuse their native
+owners; absent or malformed CE identity never invents a navigation target from
+request arguments, titles or answer text. Live native activity/outcomes determine
+visible status, not a retained background `running` marker. Labels and completed
+cards are display facts, never serving or resource-settlement receipts.
+
+The TUI command palette now offers human-confirmed selected controls through the
+existing reconciliation adapter; `session.mkchad.controls` is configurable and
+unbound by default. Native outcome distinctions, observation bounds and original
+target repair are preserved without mutation retry. Integration exposed unstable
+media API wrappers in the TUI data context: each accessor call changed identity,
+so U14's ownership fence rejected that same client's reads. Memoizing the wrapper
+until its underlying API changes restores mounted reads without changing media
+semantics. Late original-cache repair now starts after selection changes but
+cannot route or publish feedback to a new target.
+
+The alias behavior first failed in `u16-child-red`; controlled native-dispatch,
+background-filter and late-repair guard removals failed in `u16-card-negative`,
+`u16-background-negative` and `u16-late-repair-negative`, then were restored before
+green verification. Fixture, typing and loader failures are separately classified
+in task-local `u16-handoff.md`, which indexes all 47 worker command receipts.
+
+Coordinator `ce-u16-authoritative-client`, `-tui`, `-background`, `-projection` and
+`-components` pass 92 distinct focused cases: 26 additions and 66 retained immediate
+neighbors. The real TUI keeper hydrates and answers a running grandchild's question
+and permission with only its parent selected, using unchanged upstream family/
+request owners. The existing notice component suite proves native/CE card wiring,
+visible outcomes, retained older history and focused-card identity; its screenshots
+were inspected. This is not a touch/whole-app virtualization or installed claim.
+All five affected package typechecks and scoped GUI/non-GUI lint pass under the
+corresponding `ce-u16-authoritative-*` receipts; child teardown is complete.
+No public HTTP contract changed. Strobe remains waived; U17–U20, physical Android,
+separate inactivity-retention cases and compiled/installed qualification remain open.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
@@ -686,7 +723,7 @@ stance or permission for deployment. Exact release-scoped comparison found:
 |---|---|---|
 | `039f9671e6` | Empty legacy revert diff and literal retired-tool denial preservation | Carry into U18 Bun migration/history verification; not yet ported or qualified. |
 | `424542f7c7` | Newer ChatGPT models retain catalog context/input capacity | Upstream 2.4.5's OpenAI model transform no longer applies the blanket capacity override; preserve that newer implementation and eligibility policy. Targeted capacity regression verification remains pending. |
-| `1241eb8bf2` | Live pending interactions survive older read snapshots; parent-only clients hydrate descendant requests | U14 adapts snapshot-race protection, including global Forms, with native history retained. U15 qualifies parent-only nested question/permission hydration and exact replies using unchanged upstream web request-tree logic; TUI integration remains U16 work. |
+| `1241eb8bf2` | Live pending interactions survive older read snapshots; parent-only clients hydrate descendant requests | U14 adapts snapshot-race protection, including global Forms, with native history retained. U15/U16 qualify parent-only nested question/permission hydration and exact replies using unchanged upstream web/TUI request-tree owners. |
 | `470a74c535` | Human-input waits survive inactivity sweeps, including cross-Location ancestor retention | Upstream 2.4.5 retains active execution and running background-Job Locations. U3 proves tracked question/permission waits; global Forms and cross-Location ancestor cases still need explicit disposition and verification. |
 
 `f3446f99bd` merges the stop-recovery change and documents the combined release;

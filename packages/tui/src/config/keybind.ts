@@ -122,6 +122,7 @@ export const Definitions = {
   "session.find": keybind("<leader>f,super+f", "Find in session"),
   "session.media.view": keybind("<leader>i", "View session media"),
   "session.fork": keybind("none", "Fork session from message"),
+  "session.mkchad.controls": keybind("none", "Inspect and control the selected Session"),
   "session.rename": keybind("ctrl+r", "Rename session"),
   "session.delete": keybind("ctrl+d", "Delete session"),
   // Retain shipped configuration names; session sharing was removed.

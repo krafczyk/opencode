@@ -58,7 +58,9 @@ export function createMkchadReconciliation(input: {
          * completed confirms only those reads; a lost mutation receipt remains unknown. No automatic retry occurs.
          */
         async reconcile(options?: { location?: LocationRef }): Promise<MkchadReconcileOutcome> {
-          if (!current()) return { type: "stale", sessionID }
+          // A late dispatched control may have committed after its UI closed. Repair only its original API/cache;
+          // current() below still prevents routing or feedback after selection/activation/disposal changes.
+          if (input.api() !== client) return { type: "stale", sessionID }
           const expectedLocation = options?.location && { ...options.location }
           return input.data.session
             .reconcile(sessionID, { after })
