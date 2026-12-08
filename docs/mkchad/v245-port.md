@@ -579,6 +579,15 @@ the documented deadline. The staged client check passes
 (`ce-u13-authoritative-generated`). This replaces Location Scopes only, never an app/server/daemon process.
 Shared Client/UI reconciliation and compiled/installed qualification remain pending.
 
+The U11–U13 simplification pass found no reuse issue and applied one efficiency
+guard: ordinary Job closure skips ancestry pruning when no ancestry exists.
+Two suggestions were not applied: Bus positional-hook restructuring did not
+justify retouching publication ordering, and registered-root SQL narrowing needed
+platform containment/tie-equivalence evidence beyond this pass. All 88 affected
+cases, Core typecheck and focused lint pass (`ce-u11-u13-simplify-tests`,
+`ce-u11-u13-simplify-types`, `ce-u11-u13-simplify-lint`). No authorization,
+validation, failure-retention or exact closure check was removed.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
