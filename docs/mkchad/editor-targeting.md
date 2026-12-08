@@ -2,8 +2,8 @@
 
 The Server relays an operation to **one registered active UI surface**. It does
 not select the first/latest tab by directory, edit a draft itself, submit a prompt,
-execute a native command, or start provider work. TUI mounting/execution integration
-is a separate port unit; this contract alone does not make a TUI consume actions.
+execute a native command, or start provider work. An explicitly paired TUI consumes
+the relay through its actual mounted native surface; the Server remains relay-only.
 
 ## Identity and lifetime
 
@@ -38,15 +38,15 @@ The released classification is retained: all are POST at
 `/api/mkchad/editor/<operation>`, OpenAPI `mkchadEditor.<operation>`, available as
 `client.mkchadEditor.<operation>` in generated Promise and Effect clients.
 
-| Operation  | JSON input                    | Result / effect                                                             |
-| ---------- | ----------------------------- | --------------------------------------------------------------------------- |
-| `register` | `{ registration }`            | `ready` plus target, or `refused`; allocates a lease only                      |
-| `resolve`  | `{ targetID? , launchID? }`    | `ready` plus target, `target-required`, `stale`, or `refused`; observational    |
-| `action`   | `{ id, target, action, ttlMs }` | Reserves one exact invocation; `accepted` is not UI completion                 |
-| `claim`    | `{ target }`                  | `{ state: "ready" \| "stale", actions }`; at most one action; renews live lease |
-| `ack`      | `{ id, target, state }`        | Settles only an exact claimed invocation with a completion state              |
-| `status`   | `{ id, target }`               | Observes retained outcome without dispatching work                           |
-| `close`    | `{ target }`                  | Idempotent exact invalidation; never closes a Session/service                 |
+| Operation  | JSON input                      | Result / effect                                                                 |
+| ---------- | ------------------------------- | ------------------------------------------------------------------------------- |
+| `register` | `{ registration }`              | `ready` plus target, or `refused`; allocates a lease only                       |
+| `resolve`  | `{ targetID? , launchID? }`     | `ready` plus target, `target-required`, `stale`, or `refused`; observational    |
+| `action`   | `{ id, target, action, ttlMs }` | Reserves one exact invocation; `accepted` is not UI completion                  |
+| `claim`    | `{ target }`                    | `{ state: "ready" \| "stale", actions }`; at most one action; renews live lease |
+| `ack`      | `{ id, target, state }`         | Settles only an exact claimed invocation with a completion state                |
+| `status`   | `{ id, target }`                | Observes retained outcome without dispatching work                              |
+| `close`    | `{ target }`                    | Idempotent exact invalidation; never closes a Session/service                   |
 
 The closed action set is:
 
@@ -58,10 +58,51 @@ The closed action set is:
 - `{ type: "selection", sessionID }`: navigate to a canonical Session in the
   same Location/project; cross-placement selection refuses.
 
-The consuming UI must refuse append/submit without an editable mounted composer,
+The consuming TUI refuses append/submit without an editable mounted composer,
 check its actual target at the action boundary, and honor the remaining deadline.
 Claimed actions carry `expiresAt` in server Unix milliseconds. The relay does not
 implement these UI actions and has no direct-prompt fallback.
+
+## Pairing the native TUI
+
+Start with `opencode --server <explicit-url> --session <existing-id>
+--editor-launch <owning-launch-id>` (one command line). The launch ID must satisfy
+the correlation schema. Missing explicit server/Session targeting, or a Session
+that does not exist, fails rather than starting an implicit service or creating a
+Session for pairing. Normal, unpaired TUI launches do not register editor targets.
+
+The active keyed Session UI owns registration, not the process's first tab. A
+Session switch, placement change, composer remount, permission/Form replacement
+or disposal revokes the captured target immediately and rotates tab/generation.
+Replacement registration follows the predecessor's bounded execution/ack/close
+tail. Permission and Form surfaces accept only reachable native commands, never
+composer append/submit. Selection freshly loads and checks the destination's
+native placement before navigation. Append does not move a project or Session.
+
+Submission uses the real composer, preserving native attachments, model/agent
+selection, request identity and queue/steer delivery. Editor submission waits for
+native admission, not provider completion; native commands acknowledge dispatch
+only. Delayed selection/admission rechecks the mounted target and deadline. Lost
+register/claim/ack responses stop that generation, display recovery guidance, and
+never replay mutation. Already admitted work is not cancelled by UI disposal.
+
+## Trusted child placement
+
+Host-selected `SubagentChild.directory`, `environment`, `files`, `agents` and
+`resolveReferences` are trusted binding inputs, never model arguments or metadata.
+Directory selection validates an existing local directory and uses native parent
+external-directory approval. Relative references resolve there, not at a prior
+Location or inherited parent cwd. Explicit attachments keep native missing-file,
+URI, size and normalization failures; unknown mentions remain literal. A missing
+explicit file may leave the native empty failed child, but admits no input.
+
+A continuation must already match the selected directory before agent/model or
+environment mutation, progress or admission. New-child environment overlays merge
+the parent snapshot; continuation overlays merge its own snapshot, using defined
+ambient values only when the selected snapshot is absent. Maps are independent:
+neither parent nor `process.env` is replaced. Exact scratch temporary-key leases
+and their execution view/restoration remain separately owned by native resources.
+No directory allocation/deletion or new cleanup authority is introduced.
 
 ## Outcomes, failures and recovery
 

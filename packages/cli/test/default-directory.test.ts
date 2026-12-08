@@ -4,6 +4,17 @@ import os from "node:os"
 import path from "node:path"
 
 describe("default command directory", () => {
+  test.each([
+    { args: ["--editor-launch", "fixture-launch", "--session", "ses_fixture"] },
+    { args: ["--editor-launch", "fixture-launch", "--server", "http://127.0.0.1:1"] },
+  ])("editor pairing refuses incomplete explicit targeting before service resolution (%j)", async (input) => {
+    const result = await cli(input.args)
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout + result.stderr).toContain(
+      "--editor-launch requires explicit --server and an existing --session",
+    )
+    expect(result.stdout + result.stderr).not.toContain("Starting background server")
+  })
   test("shows help instead of ENOENT for a missing directory", async () => {
     const result = await cli(["missing-directory-not-a-command"])
 
@@ -29,7 +40,7 @@ describe("default command directory", () => {
   })
 })
 
-async function cli(args: string[]) {
+async function cli(args: readonly string[]) {
   const child = Bun.spawn([process.execPath, "run", path.join(import.meta.dir, "../src/index.ts"), ...args], {
     cwd: path.join(import.meta.dir, ".."),
     env: process.env,

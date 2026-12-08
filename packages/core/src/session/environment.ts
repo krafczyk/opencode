@@ -22,6 +22,13 @@ export interface Interface {
   readonly getForExecution: (sessionID: SessionSchema.ID) => Effect.Effect<Variables | undefined>
   /** Replace the complete snapshot with a detached map. Scratch finalizers preserve unrelated/newer explicit values. */
   readonly set: (sessionID: SessionSchema.ID, variables: Variables) => Effect.Effect<void>
+  /** Merge a trusted overlay into a new child's inherited parent snapshot, or a continuation's own snapshot, falling back to defined ambient values. Detaches maps and never mutates parent/global state. New-child leased temporary keys retain their unscoped baseline; exact native preparation separately inherits scratch. No I/O or typed failure. */
+  readonly overlay: (input: {
+    readonly sessionID: SessionSchema.ID
+    readonly parentID: SessionSchema.ID
+    readonly newChild: boolean
+    readonly variables: Variables
+  }) => Effect.Effect<void>
   /** Remove a snapshot. A scratch finalizer never recreates an explicitly cleared snapshot. */
   readonly clear: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /** Read the exact native generation retaining this Session's temporary keys, including failed closure. Used only to refuse incompatible native child dispatch; it grants no execution/cleanup authority. */
@@ -83,6 +90,17 @@ const layer = Layer.sync(Service, () => {
     set: (sessionID, variables) =>
       Effect.sync(() => {
         environments.set(sessionID, { ...variables })
+      }),
+    overlay: (input) =>
+      Effect.sync(() => {
+        const source = input.newChild ? input.parentID : input.sessionID
+        const current = environments.get(source) ?? ambient()
+        const lease = input.newChild ? leases.get(source) : undefined
+        const baseline = lease?.overlays.find((overlay) => overlay.sessionID === source)
+        environments.set(input.sessionID, {
+          ...(lease && baseline ? restoreTemporaryKeys(current, lease, baseline.previous) : current),
+          ...input.variables,
+        })
       }),
     clear: (sessionID) =>
       Effect.sync(() => {

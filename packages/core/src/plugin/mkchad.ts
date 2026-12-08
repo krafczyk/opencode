@@ -14,7 +14,7 @@ const EnvironmentInput = Schema.Struct({
   variables: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
 
-/** Compose host-local access from native owners. Session is required; optional subagents and hooks expose tracking/rule/scratch flags and projection respectively, absent otherwise. Native tracking validates/detaches bindings and owns execution; unsupported preparation fields refuse. Settled completed output is projected only from its retained exact assistant ID, never history scans; missing output fails. Environment writes replace the full detached snapshot, without acquiring leases or cleanup ownership. Malformed/unknown Session inputs fail. Bind activation lifetime separately with scoped(). */
+/** Compose host-local access from native owners. Session is required; optional subagents and hooks expose tracking/rule/scratch flags and projection respectively, absent otherwise. Native tracking validates/detaches trusted child placement/environment/reference bindings and owns execution; unknown fields refuse. Settled completed output is projected only from its retained exact assistant ID, never history scans; missing output fails. Environment writes replace the full detached snapshot, without acquiring leases or cleanup ownership. Malformed/unknown Session inputs fail. Bind activation lifetime separately with scoped(). */
 export function make(
   sessions: Session.Interface,
   subagents?: SubagentJob.Interface,

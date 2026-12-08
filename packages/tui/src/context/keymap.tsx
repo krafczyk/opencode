@@ -28,6 +28,7 @@ import {
 import { useConfig } from "../config"
 import { TuiKeybind } from "../config/keybind"
 import { resolveInteractivity, useInteractivity } from "./interactivity"
+import type { EditorInvocation } from "../mkchad-editor"
 
 declare module "@opentui/keymap" {
   interface Command {
@@ -58,7 +59,8 @@ const Context = createContext<{
   readonly keymap: OpenTuiKeymap
   readonly config: KeymapConfig
   readonly mode: Mode
-  readonly dispatch: (id: string, input?: string) => void
+  readonly dispatch: (id: string, input?: string, editor?: EditorInvocation) => void
+  readonly invocation: () => EditorInvocation | undefined
   readonly input: (id: string) => string | undefined
 }>()
 
@@ -67,10 +69,10 @@ function Provider(props: ParentProps<{ config?: KeymapConfig }>) {
   const config: KeymapConfig = props.config ?? useConfig().data
   const keymap = createDefaultOpenTuiKeymap(renderer)
   const mode = createMode(keymap)
-  let invocation: { readonly id: string; readonly input?: string } | undefined
-  const dispatch = (id: string, input?: string) => {
+  let invocation: { readonly id: string; readonly input?: string; readonly editor?: EditorInvocation } | undefined
+  const dispatch = (id: string, input?: string, editor?: EditorInvocation) => {
     const previous = invocation
-    invocation = { id, input }
+    invocation = { id, input, editor }
     try {
       keymap.dispatchCommand(id)
     } finally {
@@ -120,6 +122,7 @@ function Provider(props: ParentProps<{ config?: KeymapConfig }>) {
           config,
           mode,
           dispatch,
+          invocation: () => invocation?.editor,
           input: (id) => (invocation?.id === id ? invocation.input : undefined),
         }}
       >
@@ -185,8 +188,10 @@ function TextareaBindings() {
 export type { KeymapCommand, KeymapLayer } from "@opencode/plugin/tui/context"
 
 export interface Keymap {
-  /** Dispatches a reachable command by ID. */
-  dispatch(id: string, input?: string): void
+  /** Dispatch a reachable native command by ID with optional slash input. A private editor invocation is captured synchronously for delayed composer fencing, not authorization. Returns dispatch only, not asynchronous command/model completion; native command errors retain their native handling. */
+  dispatch(id: string, input?: string, editor?: EditorInvocation): void
+  /** Capture the private editor fence synchronously during dispatch; absent for ordinary keyboard commands. Does not grant authority. */
+  invocation(): EditorInvocation | undefined
   /** Controls mutually exclusive OpenCode input modes. */
   readonly mode: {
     /** Returns the active mode. */
@@ -206,9 +211,10 @@ function use(): Keymap {
   const leader = value.config.keybinds.get("leader")?.[0]?.key
   const isLeader = leader ? value.keymap.createKeyMatcher(leader) : () => false
   return {
-    dispatch(id, input) {
-      value.dispatch(id, input)
+    dispatch(id, input, editor) {
+      value.dispatch(id, input, editor)
     },
+    invocation: value.invocation,
     mode: {
       current: value.mode.current,
       push: (mode, active) => {

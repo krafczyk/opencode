@@ -104,7 +104,15 @@ type CreateBaseInput = {
   cwd?: Environment.Place
 }
 type CreateInput = CreateBaseInput &
-  ({ location: Location.Ref; parentID?: never } | { parentID: SessionSchema.ID; location?: never })
+  (
+    | { location: Location.Ref; parentID?: never; childLocation?: never }
+    | {
+        parentID: SessionSchema.ID
+        location?: never
+        /** Trusted native leaf-selected placement, validated/authorized before creation. Does not move the parent. */
+        childLocation?: Location.Ref
+      }
+  )
 
 type CompactInput = Parameters<Session.Handle["compact"]>[0] & { sessionID: SessionSchema.ID }
 
@@ -149,6 +157,7 @@ export interface Interface {
     },
     InvalidListCursorError
   >
+  /** Create or adopt an exact Session ID. A child inherits parent metadata/permissions and placement unless a trusted native leaf supplies childLocation; callers own directory validation/approval. Returns authoritative Session state, fails for a missing parent, and publishes creation without admitting work. */
   readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError>
   readonly fork: (
     input: ForkInput,
@@ -159,6 +168,13 @@ export interface Interface {
     readonly sessionID: SessionSchema.ID
     readonly variables?: SessionEnvironment.Variables
   }) => Effect.Effect<SessionEnvironment.Variables | undefined, NotFoundError>
+  /** Merge trusted variables into an existing child's inherited/new or continuing/own snapshot. Validates both Sessions before writing; unknown IDs fail NotFoundError. Native scratch inheritance stays separate; no parent/global mutation, persistence or execution occurs. */
+  readonly overlayEnvironment: (input: {
+    readonly sessionID: SessionSchema.ID
+    readonly parentID: SessionSchema.ID
+    readonly newChild: boolean
+    readonly variables: SessionEnvironment.Variables
+  }) => Effect.Effect<void, NotFoundError>
   readonly view: (input: { sessionID: SessionSchema.ID; idle: number }) => Effect.Effect<void, NotFoundError>
   readonly remove: (sessionID: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   readonly messages: (
@@ -418,7 +434,9 @@ const layer = Layer.effect(
         if (recorded) return recorded
         const parent = input.parentID ? yield* store.get(input.parentID) : undefined
         if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
-        const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
+        const location = input.childLocation
+          ? LocationServiceMap.canonical(input.childLocation)
+          : (parent?.location ?? (input.location && LocationServiceMap.canonical(input.location)))
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
         const project = yield* projects.resolve(location.directory)
@@ -474,7 +492,9 @@ const layer = Layer.effect(
               )
             if (projected.type === "existing") return projected.session
             const inherited =
-              input.cwd === undefined && input.parentID ? yield* SessionCwd.read(db, input.parentID) : undefined
+              input.cwd === undefined && input.parentID && input.childLocation === undefined
+                ? yield* SessionCwd.read(db, input.parentID)
+                : undefined
             const cwd = input.cwd ?? inherited
             if (cwd) yield* SessionCwd.write(db, sessionID, cwd)
             // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
@@ -543,6 +563,11 @@ const layer = Layer.effect(
         yield* result.get(input.sessionID)
         if (input.variables !== undefined) yield* environments.set(input.sessionID, input.variables)
         return yield* environments.get(input.sessionID)
+      }),
+      overlayEnvironment: Effect.fn("Session.overlayEnvironment")(function* (input) {
+        yield* result.get(input.sessionID)
+        yield* result.get(input.parentID)
+        yield* environments.overlay(input)
       }),
       view: (input) => sessions.forSession(input.sessionID).view(input),
       remove: Effect.fn("Session.remove")(function* (sessionID) {

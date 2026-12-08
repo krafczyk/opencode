@@ -133,7 +133,14 @@ for (const api of ["effect", "promise"] as const)
           )
           yield* installPublic(
             fixture,
-            { ...fixture.binding("reference-attempt"), child: { resolveReferences: true } },
+            {
+              ...fixture.binding("reference-attempt"),
+              child: {
+                directory: fixture.parent.location.directory,
+                environment: { U9_PUBLIC_OVERLAY: api },
+                resolveReferences: true,
+              },
+            },
             api,
           )
           yield* fixture.tools.transform((editor) =>
@@ -188,6 +195,7 @@ for (const api of ["effect", "promise"] as const)
           expect(children).toHaveLength(1)
           if (receipt.state === "unknown") return yield* Effect.die("Missing native reference")
           yield* trackedSettled(fixture.subagents, receipt.reference)
+          expect((yield* fixture.sessions.environment({ sessionID: children[0].id }))?.U9_PUBLIC_OVERLAY).toBe(api)
           const messages = yield* fixture.sessions.context(children[0].id)
           const user = messages.find((message) => message.type === "user")
           if (user?.type !== "user") return yield* Effect.die("Missing native user")
@@ -319,8 +327,8 @@ for (const change of ["unload", "direct", "synthetic"] as const)
 for (const api of ["effect", "promise"] as const)
   for (const codemode of [false, true])
     for (const [label, invalid] of [
-      ["unsupported environment", { child: { permissions: [], environment: { UNSUPPORTED: "true" } } }],
-      ["unsupported directory", { child: { permissions: [], directory: "/unsupported" } }],
+      ["malformed environment", { child: { permissions: [], environment: { INVALID: 1 } } }],
+      ["malformed directory", { child: { permissions: [], directory: 1 } }],
       ["unsupported location", { child: { permissions: [], location: { directory: "/unsupported" } } }],
       ["empty request ID", { requestID: "" }],
       ["non-JSON request", { request: { invalid: undefined } }],

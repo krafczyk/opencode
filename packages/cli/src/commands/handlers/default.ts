@@ -4,7 +4,7 @@ import { run } from "@opencode/tui"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
 import { Config } from "../../config"
-import { Context, Effect, FileSystem, Option, Queue, Schedule, Semaphore } from "effect"
+import { Context, Effect, FileSystem, Option, Queue, Schedule, Schema, Semaphore } from "effect"
 import { CliError } from "effect/cli"
 import { ServerConnection } from "../../services/server-connection"
 import { Updater } from "../../services/updater"
@@ -16,11 +16,18 @@ import { Service } from "@opencode/client/effect/service"
 import { OpenCode } from "@opencode/client/promise"
 import { findSession } from "../../session-target"
 import { errorMessage } from "../../util/error"
+import { MkchadEditor } from "@opencode/schema/mkchad-editor"
 
 export default Runtime.handler(Commands, (input) =>
   Effect.gen(function* () {
     const requestedDirectory = Option.getOrUndefined(input.directory)
     const requestedServer = Option.getOrUndefined(input.server)
+    const editorLaunchID = Option.getOrUndefined(input.editorLaunch)
+    if (editorLaunchID !== undefined) {
+      yield* Schema.decodeUnknownEffect(MkchadEditor.Correlation)(editorLaunchID)
+      if (!requestedServer || Option.isNone(input.session))
+        return yield* Effect.fail(new Error("--editor-launch requires explicit --server and an existing --session"))
+    }
     if (requestedDirectory !== undefined) {
       const isDirectory = yield* FileSystem.FileSystem.pipe(
         Effect.flatMap((fileSystem) => fileSystem.stat(requestedDirectory)),
@@ -74,6 +81,10 @@ export default Runtime.handler(Commands, (input) =>
         catch: (cause) => new Error(errorMessage(cause)),
       })) !== undefined
     const updater = yield* Updater.Service
+    if (editorLaunchID !== undefined && !sessionExists)
+      return yield* Effect.fail(
+        new Error("--editor-launch requires an existing Session; create it through the native API first"),
+      )
     let installing: string | undefined
     let latest: Updater.RunResult | undefined
     const installListeners = new Set<(version: string) => void>()
@@ -131,6 +142,7 @@ export default Runtime.handler(Commands, (input) =>
         newSessionID: sessionExists ? undefined : session,
         prompt: Option.getOrUndefined(input.prompt),
         auto: input.auto || input.yolo || input.dangerouslySkipPermissions,
+        editorLaunchID,
       },
       config: {
         path: config.path,

@@ -423,6 +423,35 @@ the canonical staged check passes (`ce-u8-authoritative-generated`). No generate
 file was hand-edited. This is source relay coverage, not mounted UI or installed
 candidate qualification.
 
+### Mounted TUI targeting and child placement
+
+U9 connects explicit `--editor-launch` pairing to actual keyed TUI Session,
+composer, permission and Form lifetimes. Pairing requires an explicit server and
+existing Session. Append edits only; explicit submission observes native admission;
+reachable native commands report dispatch, not asynchronous completion. Surface
+replacement, Session move, expiry and response loss revoke the captured generation
+without replay. Delayed composer preparation rechecks the private target fence
+immediately before admission. No generic experiment infrastructure was changed.
+
+Trusted child bindings now carry selected native directory, typed files/agents
+and independent environment overlays. New children inherit the effective parent
+snapshot; continuations overlay their own snapshot and must already match the
+selected directory. Parent cwd cannot redirect reference materialization. Scratch
+keys remain separately scoped and restore the persistent overlay baseline.
+
+Native Core/TUI baselines passed before edits (`fresh-ce-u9-core-characterize`,
+`fresh-ce-u9-tui-characterize`); retained placement fields and mounted registration
+first failed in `fresh-ce-u9-placement-red` and `fresh-ce-u9-tui-red`. A continuing
+scratch regression exposed overwritten temporary keys before ordering correction;
+the delayed-admission negative control fails when its final fence is removed.
+Coordinator `ce-u9-authoritative-core` passes 239 cases with the exact installed CE
+source consumer; `ce-u9-authoritative-tui` passes all four renderer/native-neighbor
+cases ten times; `ce-u9-authoritative-cli` passes four cases. Nine placement cases
+also pass ten repetitions. Core/TUI/CLI/Plugin typechecks and focused lint pass;
+command receipts are indexed in the task-local `u9-command-index-final.json`.
+No public HTTP change or regeneration was needed. Installed/compiled TUI behavior
+and broader controls remain unqualified pending later units.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
