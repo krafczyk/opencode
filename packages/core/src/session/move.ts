@@ -82,19 +82,15 @@ const layer = Layer.effect(
     })
 
     const resolveDestination = Effect.fn("SessionMove.resolveDestination")(function* (
-      session: Session.Info,
-      input: Parameters<Interface["move"]>[0],
+      location: Location.Ref,
     ) {
-      // Resolved like a tool's path: `~`, `~/` and, on Windows, `~\` expand to the home directory.
-      const directory = AbsolutePath.make(
-        FileAccess.resolvePath(session.location.directory, input.directory.trim(), global.home),
-      )
+      const directory = location.directory
       const info = yield* fs.stat(directory).pipe(Effect.orElseSucceed(() => undefined))
       if (!info) return yield* new DestinationNotFoundError({ directory })
       if (info.type !== "Directory") return yield* new DestinationNotDirectoryError({ directory })
       const project = yield* projects.resolve(directory)
       const destination: SessionInbox.MovePayload = {
-        location: Location.Ref.make({ directory, workspaceID: input.workspaceID }),
+        location,
         projectID: project.id,
         subpath: RelativePath.make(path.relative(project.directory, directory).replaceAll("\\", "/")),
       }
@@ -128,6 +124,7 @@ const layer = Layer.effect(
     const service: Interface = Service.of({
       move: Effect.fn("SessionMove.move")(function* (input) {
         const session = yield* get(input.sessionID)
+        // Resolve tool-style home/relative paths once before reserving inbound placement.
         const destinationRef = Location.Ref.make({
           directory: AbsolutePath.make(
             FileAccess.resolvePath(session.location.directory, input.directory.trim(), global.home),
@@ -137,7 +134,7 @@ const layer = Layer.effect(
         return yield* MkChadAdmission.make(database.db).work(
           { sessionID: input.sessionID, destination: destinationRef },
           Effect.gen(function* () {
-            const destination = yield* resolveDestination(session, input)
+            const destination = yield* resolveDestination(destinationRef)
             // Probe outside the inbox lock so cancellation remains available during initialization.
             const unavailable = yield* sourceUnavailable(session)
             // An idle Session applies the move directly; only an active execution needs the inbox handoff.

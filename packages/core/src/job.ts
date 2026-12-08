@@ -956,10 +956,8 @@ export const make = Effect.gen(function* () {
     activeCount: (sessionID, background = []) =>
       Effect.sync(() => {
         const resources = [...state.resources].filter((job) => matchesSession(job, sessionID))
-        return (
-          resources.length +
-          background.filter((id) => !resources.some((job) => job.observation.notificationID === id)).length
-        )
+        const notifications = new Set(resources.map((job) => job.observation.notificationID))
+        return resources.length + background.filter((id) => !notifications.has(id)).length
       }),
     get,
     start,
