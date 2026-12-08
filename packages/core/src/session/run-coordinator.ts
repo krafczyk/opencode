@@ -92,6 +92,8 @@ type Execution<E, Reason> = {
  * than granting settlement or stranding an observer indefinitely. The tracked root
  * waits its native resource gates before checking the doorbell; inherited descendant
  * execution/resource gates are retained by that same attempt without another executor.
+ * Inherited ownership covers lifecycle hooks and report delivery too, so notifications
+ * from a stopped attempt cannot restart its root; external admissions stay independent.
  * Different keys run concurrently; same-key work is serialized/coalesced. No
  * durable ownership or process-restart receipt is created.
  */
@@ -168,37 +170,36 @@ export const make = <Key, E, Reason = never>(options: {
       // failing self-waking executions from growing the stack across successor starts.
       // Drains start one tick after wake; callers observe progress through events or run.
       let resources: Scope.Closeable | undefined
-      execution.owner = fork(
-        Effect.yieldNow.pipe(
-          Effect.andThen(Effect.uninterruptible(options.started?.(key) ?? Effect.void)),
-          Effect.andThen(
-            Effect.gen(function* () {
-              const resourceScope = yield* Scope.make()
-              resources = resourceScope
-              const drain = loop(key, execution, force, continued)
-              const owned = decorate ? decorate(drain, execution.generation) : drain
-              yield* (
-                nativeOwner ? owned.pipe(Effect.provideService(NativeResources.Service, nativeOwner)) : owned
-              ).pipe(Effect.provideService(Scope.Scope, resourceScope))
-            }),
-          ),
-          Effect.onExit((exit) =>
-            // Cancellation can beat the initial yield, before any drain resources exist.
-            Effect.gen(function* () {
-              const closed = yield* (resources ? Scope.close(resources, exit) : Effect.void).pipe(Effect.exit)
-              yield* Deferred.done(execution.resources, closed)
-              return yield* closed
-            }).pipe(Effect.uninterruptible),
-          ),
-          Effect.onExit((exit) =>
-            Effect.sync(() => {
-              execution.owner = undefined
-            }).pipe(Effect.andThen(options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void)),
-          ),
-          Effect.onExit((exit) => Effect.sync(() => settle(key, execution, exit))),
-          Effect.exit,
-          Effect.asVoid,
+      const lifecycle = Effect.yieldNow.pipe(
+        Effect.andThen(Effect.uninterruptible(options.started?.(key) ?? Effect.void)),
+        Effect.andThen(
+          Effect.gen(function* () {
+            const resourceScope = yield* Scope.make()
+            resources = resourceScope
+            const drain = loop(key, execution, force, continued)
+            const owned = decorate ? decorate(drain, execution.generation) : drain
+            yield* owned.pipe(Effect.provideService(Scope.Scope, resourceScope))
+          }),
         ),
+        Effect.onExit((exit) =>
+          // Cancellation can beat the initial yield, before any drain resources exist.
+          Effect.gen(function* () {
+            const closed = yield* (resources ? Scope.close(resources, exit) : Effect.void).pipe(Effect.exit)
+            yield* Deferred.done(execution.resources, closed)
+            return yield* closed
+          }).pipe(Effect.uninterruptible),
+        ),
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            execution.owner = undefined
+          }).pipe(Effect.andThen(options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void)),
+        ),
+        Effect.onExit((exit) => Effect.sync(() => settle(key, execution, exit))),
+        Effect.exit,
+        Effect.asVoid,
+      )
+      execution.owner = fork(
+        nativeOwner ? lifecycle.pipe(Effect.provideService(NativeResources.Service, nativeOwner)) : lifecycle,
       )
       return execution
     }
