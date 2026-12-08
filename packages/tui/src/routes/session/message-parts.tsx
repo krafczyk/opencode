@@ -18,6 +18,7 @@ import { canonicalToolName } from "../../util/tool-display"
 import { useSessionLinks } from "../../ui/session-link"
 import { useInlineMath } from "../../ui/inline-math"
 import { useFindHighlight } from "./find-view"
+import { childTool } from "@opencode/client/solid"
 
 export const INLINE_TOOL_ICON_WIDTH = 2
 
@@ -38,7 +39,9 @@ const toolDisplays = new Set([
   "skill",
 ])
 
+/** Select a native renderer family from the tool name; known child aliases share subagent cards, others stay generic. */
 export function toolDisplay(tool: string) {
+  if (childTool(tool)) return "subagent"
   const normalized = canonicalToolName(tool)
   return toolDisplays.has(normalized) ? normalized : "generic"
 }

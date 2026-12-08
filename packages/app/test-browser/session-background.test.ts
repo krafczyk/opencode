@@ -62,6 +62,40 @@ const notification = (id: string, metadata: Record<string, string>) => ({
 })
 
 describe("createSessionBackground", () => {
+  test("names a live CE child from the shared native progress projection", () => {
+    createRoot((dispose) => {
+      const background = createSessionBackground({
+        sessionID: () => "root",
+        messages: () => [
+          assistant("ce_launch", [
+            tool(
+              "ce_call",
+              "ce_task",
+              {
+                sessionID: "ses_ce_label",
+                role: "ce-work.review",
+                instance: "native-instance",
+              },
+              { role: "ce-work.impl", instance: "requested-instance", description: "Inspect native child" },
+            ),
+          ]),
+        ],
+        sessions: () => [session("ses_ce_label")],
+        status: () => "running",
+        shells: () => [],
+      })
+
+      expect(background.tasks()).toMatchObject([
+        {
+          sessionID: "ses_ce_label",
+          label: "ce-work.review · native-instance · Inspect native child",
+          agent: "ce-work.review",
+        },
+      ])
+      dispose()
+    })
+  })
+
   // A history page shifts every message's index; the messages already loaded did not change.
   test("reads only the messages of a history page that lands", () => {
     createRoot((dispose) => {
@@ -382,9 +416,7 @@ describe("createSessionBackground", () => {
       setStore("messages", [
         assistant("current", [tool("script-part", "execute", { jobID: "cm_script" }, { code: "await build()" })]),
       ])
-      expect(background.scripts()).toEqual([
-        { id: "cm_script", type: "script", label: "await build()", started: 11 },
-      ])
+      expect(background.scripts()).toEqual([{ id: "cm_script", type: "script", label: "await build()", started: 11 }])
       dispose()
     })
   })

@@ -12,6 +12,9 @@ import { SessionTimeline } from "./session-timeline"
 import { CommentCard, commentCardTarget } from "../message/comment-card"
 import type { ReasoningMode } from "./projection"
 import { CurrentSessionProviders, CurrentSessionTimelineLab } from "../lab/current-session-lab"
+import { DataProvider } from "../context/data"
+import { labDocument, labTool } from "../lab/current-session-scenarios"
+import { timelinePresets } from "./detail"
 import {
   CURRENT_SESSION_ID,
   LAB_MODEL,
@@ -58,6 +61,131 @@ export const AgentThinking = {
   render: (args: { mode: ReasoningMode; reasoning: string; tool: boolean; text: string }) => (
     <AgentReasoningLab {...args} />
   ),
+}
+
+export const ChildPresentation = { render: () => <ChildPresentationLab /> }
+
+function ChildPresentationLab() {
+  const [state, setState] = createStore<{
+    phase: "pending" | "running" | "completed" | "error" | "cancelled"
+    older: boolean
+  }>({ phase: "pending", older: false })
+
+  const document = createMemo(() => {
+    const status = (
+      {
+        pending: "streaming",
+        running: "running",
+        error: "error",
+        completed: "completed",
+        cancelled: "completed",
+      } as const
+    )[state.phase]
+
+    const base = labDocument(
+      [
+        labTool(
+          "ce_observed",
+          "ce_task",
+          status,
+          { role: "ce-work.impl", instance: "one", description: "Inspect child" },
+          {
+            raw: "",
+            output: "Native child answer",
+            metadata: { sessionID: "ses_ce_child", role: "ce-work.review", instance: "one", status: "running" },
+          },
+        ),
+        labTool(
+          "ordinary",
+          "subagent",
+          "completed",
+          { agent: "review", description: "Ordinary child" },
+          { metadata: { sessionID: "ses_ordinary" } },
+        ),
+        labTool(
+          "legacy_alias",
+          "task",
+          "completed",
+          { agent: "review", description: "Native alias" },
+          { metadata: { sessionID: "ses_alias" } },
+        ),
+        labTool(
+          "ce_absent",
+          "ce_task",
+          "completed",
+          { role: "ce-work.missing", instance: "two", description: "Missing child", sessionID: "ses_unrelated" },
+          { metadata: { sessionID: 42, sessionId: {} } },
+        ),
+      ],
+      state.phase === "pending" || state.phase === "running",
+    )
+
+    return {
+      ...base,
+      messages: [
+        ...(state.older
+          ? [{ id: "msg_older_child", type: "user" as const, text: "Loaded older history", time: { created: 1 } }]
+          : []),
+        ...base.messages,
+        ...(state.phase === "pending" || state.phase === "running"
+          ? []
+          : [
+              {
+                id: "msg_native_report",
+                type: "synthetic" as const,
+                text: "Native child report",
+                description: "Inspect child",
+                metadata: {
+                  source: "subagent",
+                  state: state.phase === "error" ? "error" : state.phase,
+                  childID: "ses_ce_child",
+                  agent: "review",
+                },
+                time: { created: LAB_TIME + 100_000 },
+              },
+            ]),
+      ],
+    }
+  })
+
+  return (
+    <section class="p-6">
+      <div class="flex gap-3">
+        <For each={["pending", "running", "completed", "error", "cancelled"] as const}>
+          {(phase) => <button onClick={() => setState("phase", phase)}>{phase}</button>}
+        </For>
+        <button onClick={() => setState("older", true)}>Load older history</button>
+      </div>
+      <DataProvider
+        directory="/fixture"
+        sessionID={document().sessionID}
+        onSessionHref={(id) => `#${id}`}
+        data={{
+          session: [
+            {
+              id: "ses_ce_child",
+              parentID: document().sessionID,
+              title: "Not a source of child identity",
+              outcome: (
+                {
+                  pending: undefined,
+                  running: undefined,
+                  completed: undefined,
+                  cancelled: "interrupted",
+                  error: "failed",
+                } as const
+              )[state.phase],
+              time: { created: 1, updated: 2 },
+            },
+          ],
+          session_status: { ses_ce_child: { type: state.phase === "running" ? "busy" : "idle" } },
+          session_diff: {},
+        }}
+      >
+        <SessionTimeline document={document()} timelineDetail={timelinePresets[2].value} />
+      </DataProvider>
+    </section>
+  )
 }
 
 export const StreamingReasoningAndText = {

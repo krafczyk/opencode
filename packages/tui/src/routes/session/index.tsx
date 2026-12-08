@@ -98,6 +98,9 @@ import { collapseShellOutput, collapseToolOutput } from "../../util/collapse-too
 import { Keymap, type KeymapCommand } from "../../context/keymap"
 import { usePathFormatter } from "../../context/path-format"
 import { startEditorBridge } from "../../mkchad-editor"
+import { mkchadChild } from "@opencode/client/solid"
+import { createMkchadControls } from "../../mkchad-controls"
+import { DialogMkchadControls } from "./dialog-mkchad-controls"
 import { MkchadEditor } from "@opencode/schema/mkchad-editor"
 import { Schema } from "effect"
 import { AbsolutePath } from "@opencode/schema/schema"
@@ -152,7 +155,12 @@ const BACKGROUND_TOOL_HINT_DELAY = 3_000
 const TRANSCRIPT_TAIL_ROWS = 40
 const TRANSCRIPT_BACKFILL_CHUNK = 60
 
-/** Render the keyed native Session surface. Explicit editor-owned launches register only the mounted composer/permission/Form lifetime; replacement/disposal revokes targeting immediately. Editing never navigates or submits. Native command dispatch and explicit submission retain their existing owners; relay failure stops without replay. */
+/** Render the keyed native Session surface and human-confirmed selected controls using route/layout props.
+ * Explicit editor-owned launches register only the mounted composer/permission/Form lifetime; replacement/disposal
+ * revokes targeting immediately. Editing never navigates or submits. Native command dispatch and explicit submission
+ * retain their existing owners; relay failure stops without replay. Scoped controls capture the original Session/API,
+ * keep bounded failure/uncertainty feedback and repair through the shared Client without retrying mutations.
+ */
 export function Session(props: {
   scrollRef?: (scroll: ScrollBoxRenderable | undefined) => void
   verticalTabsWidth: number
@@ -301,6 +309,15 @@ export function Session(props: {
     })
   })
   const editor = useEditorContext()
+  const controls = createMkchadControls({
+    data,
+    api: () => client.api,
+    selected: () => route.sessionID,
+    route: (location) => {
+      currentLocation.set(location)
+      editor.reconnect(location.directory)
+    },
+  })
   const [rowsSynced, setRowsSynced] = createSignal(false)
   const rows = createSessionRows(
     () => route.sessionID,
@@ -742,6 +759,9 @@ export function Session(props: {
     current.submit()
   })
   const dialog = useDialog()
+  onCleanup(() => {
+    if (dialog.stack.some((item) => item.key === controls)) dialog.clear()
+  })
   const storage = useStorage()
   const [goUpsell, updateGoUpsell] = storage.store<{ lastSeenAt?: number; dontShow?: boolean }>("go-upsell", {
     initial: {},
@@ -1304,6 +1324,29 @@ export function Session(props: {
           setFindFocus((count) => count + 1)
         })
       },
+    },
+    {
+      title: "Selected Session controls",
+      id: "session.mkchad.controls",
+      group: "Session",
+      run: () =>
+        dialog.replace(() => (
+          <DialogSelect
+            title="Selected Session controls"
+            options={[
+              { title: "Inspect selected Session", value: "inspect" as const },
+              { title: "Resync selected Session (read-only)", value: "resync" as const },
+              { title: "Reload selected Session context…", value: "context" as const },
+              { title: "Change selected Session directory…", value: "directory" as const },
+              { title: "Reload exact Location…", value: "location" as const },
+            ]}
+            onSelect={(option) => {
+              dialog.clear()
+              controls.open(option.value)
+              dialog.replace(() => <DialogMkchadControls controls={controls} />, controls.cancel, { key: controls })
+            }}
+          />
+        )),
     },
     {
       title: "Fork session",
@@ -3591,12 +3634,28 @@ function WebSearch(props: ToolProps) {
 function Subagent(props: ToolProps) {
   const { navigate } = useRoute()
   const data = useData()
-  const sessionID = createMemo(
-    () =>
-      stringValue(props.metadata.sessionID) ??
-      stringValue(props.metadata.sessionId) ??
-      // A failed continuation may name an unrelated session, such as the parent itself.
-      (props.part.state.status === "error" ? undefined : stringValue(props.input.sessionID)),
+  const child = createMemo(() =>
+    mkchadChild({
+      tool: props.tool,
+      input: props.input,
+      metadata: props.metadata,
+      status: props.part.state.status,
+      toolCallID: props.part.id,
+    }),
+  )
+  const sessionID = () =>
+    child().sessionID ??
+    (!child().ce && props.part.state.status !== "error" ? stringValue(props.input.sessionID) : undefined)
+  const presentation = createMemo(() =>
+    mkchadChild({
+      tool: props.tool,
+      input: props.input,
+      metadata: props.metadata,
+      status: props.part.state.status,
+      toolCallID: props.part.id,
+      running: !!sessionID() && data.session.status(sessionID()!) === "running",
+      outcome: sessionID() ? data.session.get(sessionID()!)?.outcome : undefined,
+    }),
   )
   const description = createMemo(() => stringValue(props.input.description))
   const continuation = createMemo(() => Boolean(stringValue(props.input.sessionID)))
@@ -3614,12 +3673,15 @@ function Subagent(props: ToolProps) {
       complete={description()}
       pending="Delegating…"
       part={props.part}
+      status={child().ce ? <StatusBadge>{presentation().status}</StatusBadge> : undefined}
       onClick={() => {
         const id = sessionID()
         if (id) navigate({ type: "session", sessionID: id })
       }}
     >
-      {`${continuation() ? "Continue subagent" : `${Locale.titlecase(stringValue(props.input.agent) ?? stringValue(props.input.subagent_type) ?? "General")} Subagent`} — ${description() ?? "Subagent"}${model() ? ` · ${model()}` : ""}`}
+      {child().ce
+        ? `${[child().role, child().instance].filter(Boolean).join(" · ") || "CE task"} — ${description() ?? sessionID() ?? "CE task"}`
+        : `${continuation() ? "Continue subagent" : `${Locale.titlecase(stringValue(props.input.agent) ?? stringValue(props.input.subagent_type) ?? "General")} Subagent`} — ${description() ?? "Subagent"}${model() ? ` · ${model()}` : ""}`}
     </InlineTool>
   )
 }

@@ -11,6 +11,7 @@ test.each([
   "location-failure",
   "selected",
   "selected-back",
+  "selected-before-repair",
   "api",
   "disposed",
   "activation",
@@ -105,8 +106,10 @@ test.each([
     const mutation = target.client.session.reloadContext({ sessionID: target.sessionID })
     if (mode === "response-loss") await expect(mutation).rejects.toThrow("Transport")
     else expect((await mutation).type).toBe("idle_complete")
+    if (mode === "selected-before-repair") setup.select("ses_other")
+    if (mode === "selected-before-repair") metadata.resolve(Response.json({ data: { ...info, title: "Refreshed" } }))
     const repair = target.reconcile(mode === "moved-metadata" ? undefined : { location: { directory: "/original" } })
-    await metadataStarted.promise
+    if (mode !== "selected-before-repair") await metadataStarted.promise
     if (mode === "selected" || mode === "selected-back") setup.select("ses_other")
     if (mode === "selected-back") setup.select(info.id)
     if (mode === "api") setup.setClient(successor)
@@ -160,6 +163,7 @@ test.each([
     expect(requests.some((request) => request.includes("/api/session/ses_other"))).toBe(false)
     expect(requests.some((request) => request.includes("location[directory]=/default"))).toBe(false)
     expect(setup.data.session.get("ses_other")?.title).toBe("Untouched")
+    if (mode === "selected-before-repair") expect(setup.data.session.get(info.id)?.title).toBe("Refreshed")
     if (mode === "api" || mode === "deleted-reused")
       expect(setup.data.session.get(info.id)?.title).toBe(mode === "api" ? undefined : "Replacement")
     if (mode !== "deleted-reused") expect(setup.data.session.message.get(info.id, "msg_kept")).toBe(originalMessage)

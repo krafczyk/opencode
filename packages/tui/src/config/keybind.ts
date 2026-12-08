@@ -121,6 +121,7 @@ export const Definitions = {
   "session.timeline": keybind("<leader>g", "Show session timeline"),
   "session.find": keybind("<leader>f,super+f", "Find in session"),
   "session.fork": keybind("none", "Fork session from message"),
+  "session.mkchad.controls": keybind("none", "Inspect and control the selected Session"),
   "session.rename": keybind("ctrl+r", "Rename session"),
   "session.delete": keybind("ctrl+d", "Delete session"),
   // Retain shipped configuration names; session sharing was removed.

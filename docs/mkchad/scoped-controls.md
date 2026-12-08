@@ -273,3 +273,39 @@ the requested directory confirms current placement, not the earlier operation;
 a later refresh showing different placement revokes that observation. Keyboard
 confirmation and dismissal return focus to the menu opener without scrolling
 history. No app, server or daemon process restart is performed.
+
+## TUI selected controls
+
+In the command palette, choose **Selected Session controls** for inspection,
+read-only resync, context reload, directory change or exact-Location reload.
+`session.mkchad.controls` is an optional CLI keybinding (unbound by default).
+Inspection displays the captured Session, placement, project, known directories,
+counts and native activity observations. These observations are not an idle lease.
+Context and Location mutations require a separate confirmation; entering and
+submitting a directory confirms that destination against the displayed source.
+No command here submits a prompt, invokes a model tool or restarts a process.
+
+The native five-second context-quiescence and ten-second total Location bounds
+are unchanged. Local reads wait at most ten seconds and mutation observation at
+most fifteen. Native refusals, pre-reset/precommit failures, idle/interrupted
+context completion and Location recovery failure remain distinct. Response loss
+stays uncertain even if a later read succeeds. Close or Escape removes feedback,
+not dispatched service-owned work. A bounded late result may repair the original
+Session cache through its captured API, including after selection changes; it
+cannot route or publish feedback to the new selection. API replacement prevents
+cross-owner repair. Native dialogs restore the previous input focus on dismissal.
+
+## Shared child presentation
+
+Native `subagent`/`task` calls and CE's `ce_task` alias share the native child-card
+renderers. CE cards show producer role/instance labels and native visible activity
+or outcome. A stored background call's `running` marker is not current activity,
+and a completed card is not a serving or resource-settlement receipt.
+
+Only a child ID from native producer progress/result metadata supplies a CE
+navigation target, with the released `sessionId` spelling accepted for migrated
+history. Missing or malformed optional facts never infer a child from a title,
+answer text or requested continuation ID. Native background reports and ordinary
+subagent behavior retain their upstream owners. Child updates do not clear loaded
+history or move focus; the existing timeline virtualization/focus-rescue path is
+unchanged. Touch navigation and physical-device qualification remain separate.

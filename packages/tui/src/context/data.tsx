@@ -1,7 +1,7 @@
 import { createData } from "@opencode/client/solid"
 import { withMediaRefs, type LocationRef } from "@opencode/client"
 import type { Plugin } from "@opencode/plugin/tui"
-import { createEffect, on } from "solid-js"
+import { createEffect, createMemo, on } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createSimpleContext } from "./helper"
 import { useClient } from "./client"
@@ -10,14 +10,23 @@ import { useConfig } from "../config"
 export { locationKey } from "@opencode/client/solid"
 export type { FormWithLocation } from "@opencode/client/solid"
 
+/** Location-scoped native data context. Media-enabled reads retain one wrapper per API owner so stale-result
+ * fencing can distinguish reconnection replacement from another read through the same live client.
+ */
 export const { use: useData, provider: DataProvider, context: DataContext } = createSimpleContext({
   name: "Data",
   init: (props: { directory: string }) => {
     const client = useClient()
     const config = useConfig()
+    // Reconciliation fences by API identity. Keep the media wrapper stable until reconnect replaces its API owner.
+    const api = createMemo(() => {
+      client.connection.status()
+      return client.api
+    })
+    const media = createMemo(() => withMediaRefs(api()))
     const data = createData({
       // Only the transcript store reads stored media as `media:<hash>` refs; plugins and other callers keep inline bytes.
-      api: () => withMediaRefs(client.api),
+      api: media,
       event: client.event,
       connection: client.connection,
       directory: props.directory,
