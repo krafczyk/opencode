@@ -147,6 +147,9 @@ describe("OpenAIPlugin", () => {
           catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-6-astra"), (model) => {
             model.limit = { context: 1_050_000, input: 922_000, output: 128_000 }
           })
+          catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-6.1-sol"), (model) => {
+            model.limit = { context: 1_050_000, input: 922_000, output: 128_000 }
+          })
           catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-5.10"), (model) => {
             model.limit = { context: 1_050_000, input: 922_000, output: 128_000 }
           })
@@ -222,8 +225,11 @@ describe("OpenAIPlugin", () => {
         expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.4"))).enabled).toBe(false)
         expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.6"))).enabled).toBe(false)
         expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-4.1"))).enabled).toBe(false)
-        expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-6-astra"))).enabled).toBe(true)
-        expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.10"))).enabled).toBe(true)
+        for (const id of ["gpt-6-astra", "gpt-6.1-sol", "gpt-5.10"]) {
+          const model = required(yield* models.get(Provider.ID.openai, Model.ID.make(id)))
+          expect(model.enabled).toBe(true)
+          expect(model.limit).toEqual({ context: 1_050_000, input: 922_000, output: 128_000 })
+        }
         expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5"))).enabled).toBe(false)
         expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-5.04-astra"))).enabled).toBe(false)
         expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-4.99"))).enabled).toBe(false)

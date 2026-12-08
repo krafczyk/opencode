@@ -1,13 +1,17 @@
+/** Server-owned inactivity eviction, retaining active work, pending human input and its Session ancestors. */
 export * as LocationActivity from "./location-activity.js"
 
 import { Clock, Context, Duration, Effect, Layer, Option, Queue, Schema } from "effect"
 import type { Document } from "@opencode/schema/config"
+import { Session } from "@opencode/schema/session"
 import { Bus } from "./bus.js"
 import { Config } from "./config.js"
+import { Form } from "./form.js"
 import { Job } from "./job.js"
 import { Location } from "./location.js"
 import { LocationLifecycle } from "./location-lifecycle.js"
 import { LocationServiceMap } from "./location-service-map.js"
+import { Permission } from "./permission.js"
 import { SessionEvent } from "./session/event.js"
 import { SessionExecution } from "./session/execution.js"
 import { SessionStore } from "./session/store.js"
@@ -15,8 +19,16 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 
 const isSessionEvent = Schema.is(SessionEvent.Durable)
 
+/** Scoped observer marker; its layer owns the activity subscription and eviction worker. */
 export class Service extends Context.Service<Service, {}>()("@opencode/LocationActivity") {}
 
+/**
+ * Observe Session/interaction activity and evict idle cached Locations. Options override
+ * the default 60-minute lifetime and one-minute sweep; per-Location config still applies.
+ * Pending Forms/permissions retain their Location and cached Session ancestors, even
+ * without active drains. Explicit shutdown/interruption remains native-owned. The layer
+ * returns an observer marker; disposal stops observation, and worker defects are not retried.
+ */
 export function layer(options: { readonly timeToLive?: Duration.Input; readonly sweepInterval?: Duration.Input } = {}) {
   return Layer.effect(
     Service,
@@ -83,7 +95,16 @@ export function layer(options: { readonly timeToLive?: Duration.Input; readonly 
         )
 
       const unsubscribe = yield* bus.listen((event) => {
-        if (!isSessionEvent(event) || !event.location) return Effect.void
+        if (
+          !isSessionEvent(event) &&
+          event.type !== Form.Event.Created.type &&
+          event.type !== Form.Event.Replied.type &&
+          event.type !== Form.Event.Cancelled.type &&
+          event.type !== Permission.Event.Asked.type &&
+          event.type !== Permission.Event.Replied.type
+        )
+          return Effect.void
+        if (!event.location) return Effect.void
         const location = LocationServiceMap.canonical(event.location)
         return locations.has(location).pipe(Effect.flatMap((active) => (active ? touch(location) : Effect.void)))
       })
@@ -105,6 +126,35 @@ export function layer(options: { readonly timeToLive?: Duration.Input; readonly 
             Effect.map((timeout) => timeout !== false && entry.touchedAt + Duration.toMillis(timeout) <= now),
           ),
         )
+        const occupied = new Set<string>()
+        const waiting = new Set<Session.ID>()
+        yield* Effect.forEach(refs, (ref) =>
+          Effect.gen(function* () {
+            const contexts = yield* locations.cachedContexts(ref)
+            for (const context of contexts) {
+              const forms = Context.getOption(context, Form.Service)
+              const permission = Context.getOption(context, Permission.Service)
+              const owners = [
+                ...(Option.isSome(forms) ? (yield* forms.value.list()).map((form) => form.sessionID) : []),
+                ...(Option.isSome(permission)
+                  ? (yield* permission.value.list()).map((request) => request.sessionID)
+                  : []),
+              ]
+              if (owners.length === 0) continue
+              occupied.add(key(ref))
+              for (const id of owners) if (Schema.is(Session.ID)(id)) waiting.add(id)
+            }
+          }).pipe(Effect.scoped),
+        )
+        // A child can await input after its ancestors have gone idle in other Locations.
+        for (const id of waiting) {
+          const session = yield* sessions.get(id)
+          if (!session) continue
+          occupied.add(key(session.location))
+          if (session.parentID) waiting.add(session.parentID)
+        }
+        // Human waiting time does not consume the next inactivity window, including for idle ancestors.
+        yield* Effect.forEach(refs, (ref) => (occupied.has(key(ref)) ? touch(ref) : Effect.void), { discard: true })
         if (expired.length === 0) return
         // Waiting on a question, a long tool call, or a background job emits no durable activity.
         const owners = [
@@ -113,11 +163,9 @@ export function layer(options: { readonly timeToLive?: Duration.Input; readonly 
             recovery.kind === "subagent" ? [recovery.childSessionID, recovery.parentSessionID] : [recovery.sessionID],
           ),
         ]
-        const occupied = new Set(
-          (yield* Effect.forEach(owners, (sessionID) => sessions.get(sessionID))).flatMap((session) =>
-            session ? [key(session.location)] : [],
-          ),
-        )
+        for (const session of yield* Effect.forEach(owners, (sessionID) => sessions.get(sessionID))) {
+          if (session) occupied.add(key(session.location))
+        }
         yield* Effect.forEach(
           expired,
           (entry) =>
@@ -154,6 +202,7 @@ export function layer(options: { readonly timeToLive?: Duration.Input; readonly 
   )
 }
 
+/** Global observer dependencies; interactions are read from cached default/private Location instances. */
 export const node = makeGlobalNode({
   service: Service,
   layer: layer(),

@@ -820,6 +820,32 @@ skip-helper bypass was attempted. U20 must distinguish these build prerequisites
 and unrun installed/device/architecture gates from passing source/dry evidence;
 no release suffix, deployment policy or full-parity claim is selected here.
 
+### Remaining additional-input source qualification
+
+The bounded U20 source follow-up characterizes `424542f7c7` at the existing OpenAI
+catalog test: newer model context/input/output limits remain catalog-owned. The
+newer upstream provider has no blanket capacity override, so no provider behavior,
+eligibility, authentication or compaction policy was changed.
+
+For `470a74c535`, active-drain and running-Job retention alone missed global Forms
+and idle ancestors in other Locations. Two owning TestClock regressions failed
+before the current activity observer was adapted. Sweeps now retain pending
+native Form/permission owners and their cached durable Session ancestors, refreshing
+the post-answer inactivity window without booting absent graphs or reinstating the
+old execution-cancelling sweeper. Located interaction events also touch the cached
+owner. Explicit interruption/shutdown and existing configuration remain unchanged.
+
+Coordinator `ce-u20-authoritative-source` passes 27 focused cases, including the
+two additions and directly affected existing retention/Form/catalog owners; 40
+unselected cases are not counted. Core typecheck and scoped oxlint/Effect rules
+pass (`ce-u20-authoritative-types`, `-lint`). Two untouched provider-test AST
+diagnostics were separately confirmed against HEAD and left outside this change.
+The existing tracked TestClock warning is not claimed as diagnosed. Task-local
+`u20-source-handoff.md` indexes all source receipts, failed exploratory probes and
+the eight-group release-delta correspondence. No further missing retained runtime
+source group was identified by that bounded correspondence; it is not independent
+final review or installed qualification. U20 remains incomplete.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
@@ -830,22 +856,24 @@ stance or permission for deployment. Exact release-scoped comparison found:
 | Commit | Contract | Current disposition / remaining verification |
 |---|---|---|
 | `039f9671e6` | Empty legacy revert diff and literal retired-tool denial preservation | U18 ports and qualifies both at the managed Bun importer, retaining raw-source checks, literal denial ordering and unsupported-state refusal. Installed migration remains unqualified. |
-| `424542f7c7` | Newer ChatGPT models retain catalog context/input capacity | Upstream 2.4.5's OpenAI model transform no longer applies the blanket capacity override; preserve that newer implementation and eligibility policy. Targeted capacity regression verification remains pending. |
+| `424542f7c7` | Newer ChatGPT models retain catalog context/input capacity | Upstream 2.4.5's OpenAI transform has no blanket override. The U20 source follow-up strengthens the existing catalog characterization for newer models while leaving implementation and eligibility unchanged; actual provider capacity is not measured. |
 | `1241eb8bf2` | Live pending interactions survive older read snapshots; parent-only clients hydrate descendant requests | U14 adapts snapshot-race protection, including global Forms, with native history retained. U15/U16 qualify parent-only nested question/permission hydration and exact replies using unchanged upstream web/TUI request-tree owners. |
-| `470a74c535` | Human-input waits survive inactivity sweeps, including cross-Location ancestor retention | Upstream 2.4.5 retains active execution and running background-Job Locations. U3 proves tracked question/permission waits; global Forms and cross-Location ancestor cases still need explicit disposition and verification. |
+| `470a74c535` | Human-input waits survive inactivity sweeps, including cross-Location ancestor retention | U3 proves tracked question/permission waits. The U20 source follow-up ports and verifies missing global-Form and cached cross-Location ancestor retention at the current activity owner, preserving subsequent inactivity grace and native shutdown semantics. Installed retention remains unqualified. |
 
 `f3446f99bd` merges the stop-recovery change and documents the combined release;
 its release suffix/publication is not adopted for the candidate.
 
-### Remaining execution port
+### Historical abandoned adaptation
 
 The attempted large CE patch encountered substantial changes in native background
 subagents, Job recovery, Shell daemon ownership and inbox services. Its unverified
 adaptation was saved outside the repository as a task-local patch and removed
-from the working source. Port those contracts in smaller verified units; do not
-restore old Core files wholesale. Submission/delivery ownership above is now
-ported independently; full CE runtime, editor/control, migration and installed
-integration parity are not yet claimed.
+from the working source. Its retained runtime contracts were subsequently adapted
+in the smaller committed units documented above; the abandoned patch is not an
+implementation input to restore. Current source, focused evidence and explicit
+additional-input dispositions supersede that historical source-work stop.
+Independent final review and compiled/installed/device qualification remain
+separate unfinished gates; source correspondence does not establish full parity.
 
 The [completion plan](../plans/2026-12-07-001-feat-complete-mkchad-v245-port-plan.md)
 defines the remaining implementation units and isolated qualification gates. It

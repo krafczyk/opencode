@@ -115,3 +115,33 @@ and native runtime checks remain unrun here. Static ARM64 ELF metadata or a
 cross-build is not ARM64 runtime parity; compatible hardware execution is separate.
 Physical Android/touch qualification also remains separate. Do not claim release
 readiness or full parity from U19's fixtures.
+
+## Bounded U20 source follow-up
+
+The additional `424542f7c7` model-limit contract is retained by upstream 2.4.5's
+OpenAI transform, which no longer lowers catalog capacity. The existing catalog
+keeper now checks context/input/output limits for GPT-6 Astra, GPT-6.1 Sol and
+GPT-5.10 under synthetic ChatGPT authentication. Eligibility, authentication and
+compaction policy are unchanged; this is not real-provider capacity evidence.
+
+The additional `470a74c535` inactivity contract needed a bounded adaptation:
+pending native Forms/permissions now retain their cached Location and the owning
+Session's cached ancestors across Locations, including when ancestors are idle.
+Global Forms retain their Location without requiring an active Session. Waiting
+does not consume the inactivity window; settlement restores ordinary idle eviction.
+The newer active-execution/background-Job retention, configurable idle timeout,
+default/private instance ownership and explicit interruption/shutdown are preserved.
+Unlocated standalone Forms have no Location to retain. Pending input is not made
+durable across process restart.
+
+Two new TestClock cases exercise global Form retention/answer/idle eviction and
+a waiting child with idle parent/grandparent Locations. They supplement, rather
+than duplicate, the existing tracked question/permission waits, Client snapshot
+races and web/TUI descendant hydration. Receipts and bounded source-group
+dispositions are indexed in the task-local `u20-source-handoff.md`.
+
+These source checks do not complete U20. No real candidate was built or installed;
+installed capability/embedded-web evidence, ARM64 runtime execution, physical
+Android/touch selection and coordinator-owned final integrated checks/review remain
+open. Strobe/provisioning/calibration/benchmarking is explicitly waived for strobe;
+no performance claim or missing-prerequisite download is implied.
