@@ -206,6 +206,7 @@ describe("contract hygiene", () => {
       Session.ListAnchor,
       Session.ListCursor,
       Session.ListFilter,
+      Session.ExpectedPlacement,
       Session.Revert,
       SessionInbox.Delivery,
       SessionInbox.UserPayload,

@@ -9,8 +9,15 @@ import { Instance } from "../instance/service.js"
 import { Plugin } from "../plugin/service.js"
 import { Database } from "../database/database.js"
 import { MkChadAdmission } from "./mkchad-admission.js"
+import type { SessionSubmission } from "./submission.js"
+import type { NotFoundError } from "./error.js"
 
-/** Execute the named native command in its Session's instance after reserving fresh placement. Input carries prompt attachments/delivery and optional host continuation. Conflicting controls fail InProgress before activation/interpolation/callback; native command/location errors propagate. The claim ends on callback exit, not provider completion. */
+/** Execute the named native command in its Session's instance after reserving fresh placement.
+ * Input carries attachments/delivery and optional host continuation. Optional validate rechecks
+ * captured placement after activation, before callback dispatch; its failures propagate without
+ * invoking the callback. Controls fail InProgress before preparation; native command/location
+ * errors propagate. The claim ends on callback exit, not provider completion.
+ */
 export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   session: Session.Info
   command: string
@@ -20,12 +27,14 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   skills?: PromptInput.Prompt["skills"]
   delivery?: SessionInbox.Delivery
   submission?: Command.Invocation["submission"]
+  validate?: Effect.Effect<void, SessionSubmission.Conflict | NotFoundError>
 }) {
   const instances = yield* Instance.Service
   const database = yield* Database.Service
   yield* Effect.gen(function* () {
     yield* Plugin.awaitActivation
     const commands = yield* Command.Service
+    if (input.validate) yield* input.validate
     yield* commands.execute({
       name: input.command,
       invocation: {

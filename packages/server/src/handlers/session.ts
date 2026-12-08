@@ -15,6 +15,7 @@ import { SessionMediaInboxResponse } from "@opencode/protocol/groups/session"
 import { Api } from "../api"
 import { wantsMediaRefs } from "../media-uri"
 import { controlInProgress, mkchadControls } from "./mkchad-controls"
+import { InternalSessionInput } from "../session-origin"
 import {
   ConflictError,
   CommandExecutionError,
@@ -349,85 +350,85 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.prompt",
         Effect.fnUntraced(function* (ctx) {
+          const prompt = (yield* InternalSessionInput) ? session.prompt : session.userPrompt
           return {
-            data: yield* session
-              .userPrompt({
-                sessionID: ctx.params.sessionID,
-                id: ctx.payload.id,
-                text: ctx.payload.text,
-                files: ctx.payload.files,
-                agents: ctx.payload.agents,
-                skills: ctx.payload.skills,
-                metadata: ctx.payload.metadata,
-                delivery: ctx.payload.delivery,
-                resume: ctx.payload.resume,
-                request: ctx.payload.request,
-              })
-              .pipe(
-                Effect.catchTag("Session.SubmissionConflict", () =>
-                  Effect.fail(new ConflictError({ message: "Submission ownership conflict or unavailable" })),
-                ),
-                Effect.catchTag("MkChadControls.InProgress", controlInProgress),
-                Effect.catchTag("Session.NotFoundError", missingSession),
-                Effect.catchTag("Session.ClosedError", closedSession),
-                Effect.catchTag("Session.PromptConflictError", (error) =>
-                  Effect.fail(
-                    new ConflictError({
-                      message: `Prompt message ID conflicts with an existing durable record: ${error.messageID}`,
-                      resource: error.messageID,
-                    }),
-                  ),
-                ),
-                Effect.catchTag("Session.AttachmentError", (error) =>
-                  Effect.fail(new InvalidRequestError({ message: error.message, field: "files" })),
-                ),
-                Effect.catchTag("Session.SkillNotFoundError", (error) =>
-                  Effect.fail(new InvalidRequestError({ message: `Skill not found: ${error.skill}`, field: "skills" })),
-                ),
-                Effect.catchTag("Skill.LoadError", skillLoadFailed),
-                locationErrors,
+            data: yield* prompt({
+              sessionID: ctx.params.sessionID,
+              id: ctx.payload.id,
+              text: ctx.payload.text,
+              files: ctx.payload.files,
+              agents: ctx.payload.agents,
+              skills: ctx.payload.skills,
+              metadata: ctx.payload.metadata,
+              delivery: ctx.payload.delivery,
+              resume: ctx.payload.resume,
+              request: ctx.payload.request,
+              expectedPlacement: ctx.payload.expectedPlacement,
+            }).pipe(
+              Effect.catchTag("Session.SubmissionConflict", () =>
+                Effect.fail(new ConflictError({ message: "Submission ownership conflict or unavailable" })),
               ),
+              Effect.catchTag("MkChadControls.InProgress", controlInProgress),
+              Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.ClosedError", closedSession),
+              Effect.catchTag("Session.PromptConflictError", (error) =>
+                Effect.fail(
+                  new ConflictError({
+                    message: `Prompt message ID conflicts with an existing durable record: ${error.messageID}`,
+                    resource: error.messageID,
+                  }),
+                ),
+              ),
+              Effect.catchTag("Session.AttachmentError", (error) =>
+                Effect.fail(new InvalidRequestError({ message: error.message, field: "files" })),
+              ),
+              Effect.catchTag("Session.SkillNotFoundError", (error) =>
+                Effect.fail(new InvalidRequestError({ message: `Skill not found: ${error.skill}`, field: "skills" })),
+              ),
+              Effect.catchTag("Skill.LoadError", skillLoadFailed),
+              locationErrors,
+            ),
           }
         }),
       )
       .handle(
         "session.command",
         Effect.fnUntraced(function* (ctx) {
-          yield* session
-            .userCommand({
-              sessionID: ctx.params.sessionID,
-              command: ctx.payload.name,
-              text: ctx.payload.text,
-              files: ctx.payload.files,
-              agents: ctx.payload.agents,
-              skills: ctx.payload.skills,
-              delivery: ctx.payload.delivery,
-              request: ctx.payload.request,
-            })
-            .pipe(
-              Effect.catchTag("Session.SubmissionConflict", () =>
-                Effect.fail(new ConflictError({ message: "Submission ownership conflict or unavailable" })),
+          const command = (yield* InternalSessionInput) ? session.command : session.userCommand
+          yield* command({
+            sessionID: ctx.params.sessionID,
+            command: ctx.payload.name,
+            text: ctx.payload.text,
+            files: ctx.payload.files,
+            agents: ctx.payload.agents,
+            skills: ctx.payload.skills,
+            delivery: ctx.payload.delivery,
+            request: ctx.payload.request,
+            expectedPlacement: ctx.payload.expectedPlacement,
+          }).pipe(
+            Effect.catchTag("Session.SubmissionConflict", () =>
+              Effect.fail(new ConflictError({ message: "Submission ownership conflict or unavailable" })),
+            ),
+            Effect.catchTag("Session.NotFoundError", missingSession),
+            Effect.catchTag("Command.NotFoundError", (error) =>
+              Effect.fail(
+                new CommandNotFoundError({
+                  command: error.command,
+                  message: error.message,
+                }),
               ),
-              Effect.catchTag("Session.NotFoundError", missingSession),
-              Effect.catchTag("Command.NotFoundError", (error) =>
-                Effect.fail(
-                  new CommandNotFoundError({
-                    command: error.command,
-                    message: error.message,
-                  }),
-                ),
+            ),
+            Effect.catchTag("MkChadControls.InProgress", controlInProgress),
+            Effect.catchTag("Command.ExecutionError", (error) =>
+              Effect.fail(
+                new CommandExecutionError({
+                  command: error.command,
+                  message: error.message,
+                }),
               ),
-              Effect.catchTag("MkChadControls.InProgress", controlInProgress),
-              Effect.catchTag("Command.ExecutionError", (error) =>
-                Effect.fail(
-                  new CommandExecutionError({
-                    command: error.command,
-                    message: error.message,
-                  }),
-                ),
-              ),
-              locationErrors,
-            )
+            ),
+            locationErrors,
+          )
           return HttpApiSchema.NoContent.make()
         }),
       )
@@ -465,6 +466,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               metadata: ctx.payload.metadata,
               delivery: ctx.payload.delivery,
               resume: ctx.payload.resume,
+              expectedPlacement: ctx.payload.expectedPlacement,
             })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
@@ -485,8 +487,16 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.shell",
         Effect.fnUntraced(function* (ctx) {
           yield* session
-            .shell({ sessionID: ctx.params.sessionID, id: ctx.payload.id, command: ctx.payload.command })
+            .shell({
+              sessionID: ctx.params.sessionID,
+              id: ctx.payload.id,
+              command: ctx.payload.command,
+              expectedPlacement: ctx.payload.expectedPlacement,
+            })
             .pipe(
+              Effect.catchTag("Session.SubmissionConflict", () =>
+                Effect.fail(new ConflictError({ message: "Submission ownership conflict or unavailable" })),
+              ),
               Effect.catchTag("Session.NotFoundError", missingSession),
               Effect.catchTag("Session.ClosedError", closedSession),
               Effect.catchTag("Session.ShellStartError", (error) =>

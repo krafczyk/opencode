@@ -1508,7 +1508,11 @@ export function Prompt(props: PromptProps) {
       move.startSubmit()
       const send = () => {
         assertTarget()
-        return client.api.session.shell({ sessionID: target, command: inputText })
+        return client.api.session.shell({
+          sessionID: target,
+          command: inputText,
+          expectedPlacement: invocation?.expectedPlacement,
+        })
       }
       const sent = (newSession ? newSession.gate.then(send) : send()).catch((error) => {
         if (invocation) {
@@ -1528,6 +1532,7 @@ export function Prompt(props: PromptProps) {
         return client.api.session.command({
           sessionID: target,
           name: slashHead.name,
+          expectedPlacement: invocation?.expectedPlacement,
           text: slashHead.arguments,
           files: promptFilesForServer(kept?.files ?? entry.files, localServer, promptMediaDirectory(paths.state)),
           agents: entry.agents,
@@ -1564,6 +1569,7 @@ export function Prompt(props: PromptProps) {
           return client.api.session.synthetic({
             sessionID: target,
             text: formatEditorContext(pendingEditorSelection),
+            expectedPlacement: invocation?.expectedPlacement,
             resume: false,
           })
         }
@@ -1580,6 +1586,7 @@ export function Prompt(props: PromptProps) {
         .prompt({
           sessionID: target,
           text: inputText,
+          expectedPlacement: invocation?.expectedPlacement,
           files: promptFilesForServer(kept?.files ?? entry.files, localServer, promptMediaDirectory(paths.state)),
           agents: entry.agents,
           skills: entry.skills?.length ? entry.skills : undefined,

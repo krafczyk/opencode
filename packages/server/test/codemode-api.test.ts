@@ -6,10 +6,13 @@ import { CodeModeTool } from "@opencode/core/codemode/tool"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Permission } from "@opencode/core/permission"
+import { Session } from "@opencode/core/session"
+import { SessionInbox } from "@opencode/core/session/inbox"
+import { Plugin } from "@opencode/core/plugin"
+import { Command } from "@opencode/core/command"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Tool } from "@opencode/core/tool"
 import { Agent } from "@opencode/schema/agent"
-import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
@@ -40,7 +43,10 @@ it.live("sends Code Mode opencode:// requests to the server's own router with th
       handler(
         new Request("http://opencode.local/api/session", {
           method: "POST",
-          headers: { "content-type": "application/json", authorization: `Basic ${btoa("opencode:secret")}` },
+          headers: {
+            "content-type": "application/json",
+            authorization: `Basic ${btoa("opencode:secret")}`,
+          },
           // opencode:// asks as the opencode api command, so the session allows it without a prompt.
           body: JSON.stringify({
             location: { directory },
@@ -51,6 +57,39 @@ it.live("sends Code Mode opencode:// requests to the server's own router with th
     )
     const parent = Schema.decodeUnknownSync(Schema.Struct({ data: Session.Info }))(created).data
     const locations = Context.get(app, LocationServiceMap.Service)
+    const sessions = Context.get(app, Session.Service)
+    const inbox = yield* SessionInbox.make().pipe(Effect.provideContext(app))
+    const native = yield* locations.contextEffect(parent.location)
+    yield* Context.get(native, Plugin.Service).awaitActivation
+    const continuations: boolean[] = []
+    yield* Context.get(native, Command.Service).transform((editor) =>
+      editor.add({
+        name: "origin-probe",
+        execute: (input) => {
+          continuations.push(!!input.submission)
+          const expanded = { sessionID: input.sessionID, text: input.prompt.text, resume: false }
+          return input.submission ? input.submission.prompt(expanded) : sessions.prompt(expanded).pipe(Effect.asVoid)
+        },
+      }),
+    )
+    const external = (route: string, body: unknown) =>
+      Effect.promise(() =>
+        handler(
+          new Request(`http://opencode.local/api/session/${parent.id}/${route}`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Basic ${btoa("opencode:secret")}`,
+              "x-opencode-origin": "internal",
+            },
+            body: JSON.stringify(body),
+          }),
+        ),
+      )
+    expect((yield* external("prompt", { text: "human baseline", resume: false })).status).toBe(200)
+    yield* inbox.promote(parent.id, "steer")
+    const direct = (yield* sessions.delivery(parent.id)).direct
+    expect(direct.generation).toBe(1)
     const result = yield* Effect.gen(function* () {
       const permission = yield* Permission.Service
       const api = Context.make(CodeModeApi.Service, Context.get(app, CodeModeApi.Service)).pipe(
@@ -71,7 +110,15 @@ it.live("sends Code Mode opencode:// requests to the server's own router with th
               headers: { "content-type": "application/json" },
               body: JSON.stringify({ title: "child", parentID: (await (await fetch("opencode:///api/session/current")).json()).data.id }),
             })).json()
-            return [info.version, location.directory, child.data.title, child.data.parentID]`,
+             const prompt = await fetch("opencode:///api/session/current/prompt", {
+               method: "POST", headers: { "content-type": "application/json", "x-opencode-origin": "direct" },
+               body: JSON.stringify({ text: "model prompt", resume: false, origin: "direct" }),
+             })
+             const command = await fetch("opencode:///api/session/current/command", {
+               method: "POST", headers: { "content-type": "application/json" },
+               body: JSON.stringify({ name: "origin-probe", text: "model command", origin: "direct" }),
+             })
+             return [info.version, location.directory, child.data.title, child.data.parentID, prompt.status, command.status]`,
         },
         {
           sessionID: parent.id,
@@ -85,6 +132,15 @@ it.live("sends Code Mode opencode:// requests to the server's own router with th
     }).pipe(Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(directory) }))))
 
     expect(result.output.error, result.output.output).toBeUndefined()
-    expect(JSON.parse(result.output.output)).toEqual(["test-version", directory, "child", parent.id])
+    expect(JSON.parse(result.output.output)).toEqual(["test-version", directory, "child", parent.id, 200, 204])
+    yield* inbox.promote(parent.id, "steer")
+    expect((yield* sessions.delivery(parent.id)).batch.map((item) => item.origin)).toEqual(["internal", "internal"])
+    expect((yield* sessions.delivery(parent.id)).direct).toEqual(direct)
+    expect(continuations).toEqual([false])
+    expect((yield* external("command", { name: "origin-probe", text: "human command" })).status).toBe(204)
+    yield* inbox.promote(parent.id, "steer")
+    expect((yield* sessions.delivery(parent.id)).batch[0]?.origin).toBe("direct")
+    expect((yield* sessions.delivery(parent.id)).direct.generation).toBe(direct.generation + 1)
+    expect(continuations).toEqual([false, true])
   }),
 )

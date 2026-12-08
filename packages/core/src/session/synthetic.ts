@@ -6,7 +6,12 @@ import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
 import type { SessionSchema } from "./schema.js"
 import type { SessionStore } from "./store.js"
+import { SessionSubmission } from "./submission.js"
 
+/** Build native synthetic admission. Optional captured placement refuses stale new work
+ * under serialization; durable-ID replay keeps its first payload. Returns admitted input,
+ * optionally wakes execution, and propagates missing Session/identity/placement conflicts.
+ */
 export const make = (
   store: SessionStore.Interface,
   inbox: SessionInbox.Interface,
@@ -20,6 +25,7 @@ export const make = (
     metadata?: Record<string, unknown>
     delivery?: SessionInbox.Delivery
     resume?: boolean
+    expectedPlacement?: SessionSchema.ExpectedPlacement
   }) {
     const sessionID = input.sessionID
     const get = store
@@ -28,8 +34,22 @@ export const make = (
     const admitted = yield* inbox.serialized(
       sessionID,
       Effect.gen(function* () {
-        yield* get
+        const session = yield* get
         const id = input.id ?? SessionMessage.ID.create()
+        if (input.expectedPlacement) {
+          const existing = yield* inbox
+            .reconcile({ id, sessionID, type: "synthetic", delivery: input.delivery ?? "steer" })
+            .pipe(
+              Effect.catchTag(
+                "SessionInbox.LifecycleConflict",
+                () => new SyntheticConflictError({ sessionID, inputID: id }),
+              ),
+            )
+          if (existing) return existing
+          yield* SessionSubmission.checkPlacement(session, input.expectedPlacement).pipe(
+            Effect.catchTag("Session.SubmissionConflict", () => new SyntheticConflictError({ sessionID, inputID: id })),
+          )
+        }
         const admitted = yield* inbox
           .admit({
             id,

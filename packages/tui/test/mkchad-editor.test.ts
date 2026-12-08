@@ -135,6 +135,9 @@ test("mounted native composer consumes exact edit, submit and command actions wi
     expect(mutations).toEqual([])
     expect(await deliver("submit", { type: "submit" })).toMatchObject({ state: "completed" })
     expect(mutations.filter((item) => item.type === "prompt")).toHaveLength(1)
+    expect(mutations.find((item) => item.type === "prompt")?.body).toMatchObject({
+      expectedPlacement: { projectID: "project", directory },
+    })
     expect(await deliver("edit-queue", { type: "append", text: "queued draft" })).toMatchObject({ state: "completed" })
     expect(await deliver("queue", { type: "command", command: "prompt.queue" })).toMatchObject({
       state: "acknowledged",
@@ -143,6 +146,7 @@ test("mounted native composer consumes exact edit, submit and command actions wi
     expect(mutations.filter((item) => item.type === "prompt")[1]?.body).toMatchObject({
       text: "queued draft",
       delivery: "queue",
+      expectedPlacement: { projectID: "project", directory },
     })
     expect(await deliver("unknown-command", { type: "command", command: "not.registered" })).toMatchObject({
       state: "refused",

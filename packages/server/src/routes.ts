@@ -77,6 +77,7 @@ import { formLocationLayer } from "./middleware/form-location"
 import { sessionLocationLayer } from "./middleware/session-location"
 import { ServerInfo } from "./server-info"
 import { REDACTED_URL_PARAMS } from "./request-tracing"
+import { InternalSessionInput } from "./session-origin"
 import type { EmbeddedRoutesOptions, ServerOptions } from "./options"
 
 const applicationServiceNodes = [
@@ -285,7 +286,7 @@ function makeRoutes(
           Effect.sync(() => {
             internal = Context.get(context, HttpRouter.HttpRouter)
               .asHttpEffect()
-              .pipe(HttpEffect.toWebHandlerWith(context))
+              .pipe(Effect.provideService(InternalSessionInput, true), HttpEffect.toWebHandlerWith(context))
           }),
         ),
       )

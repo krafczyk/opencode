@@ -24,6 +24,22 @@ export class Conflict extends Schema.TaggedError<Conflict>()("Session.Submission
   message: Schema.String,
 }) {}
 
+/** Compare optional captured project/directory with freshly loaded implicit-local placement
+ * under native admission serialization, including after awaited preparation. Returns
+ * void or payload-free Conflict; omission follows Session identity. No side effects or authority.
+ */
+export function checkPlacement(
+  session: SessionSchema.Info,
+  expected?: SessionSchema.ExpectedPlacement,
+): Effect.Effect<void, Conflict> {
+  return expected &&
+    (session.projectID !== expected.projectID ||
+      session.location.directory !== expected.directory ||
+      session.location.workspaceID !== undefined)
+    ? Effect.fail(conflict())
+    : Effect.void
+}
+
 /** Explicit host call context; never decoded from wire input or inherited by a plugin/child call. Optional epoch and active predicate fence command expansions before and after preparation, independently of strict retry identity. */
 export interface Admission {
   readonly origin: "direct" | "internal"

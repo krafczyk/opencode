@@ -58,13 +58,23 @@ write-ahead recovery claims and native Job ownership remain separate.
 
 A control closes admission before waiting for earlier claims (at most five seconds).
 Earlier claimed nested work can finish; new overlapping work refuses
-`MkChadControls.InProgress`. Public affected actions map it to the existing HTTP 409
-conflict contract, without ownership tokens. Native execution registration also
+`MkChadControls.InProgress`. Public affected actions retain HTTP 400 with
+`{ _tag: "InvalidRequestError", kind: "control_in_progress", message: "MkChad <scope> control in progress" }`
+(`scope` is `session` or `location`), without ownership tokens. Genuine durable-ID
+and strict-submission conflicts remain HTTP 409. Native execution registration also
 refuses before starting; advisory wakes may be ignored without deleting durable
 work. The owning operation releases its control/claim on success,
 failure or interruption. For Location reload, that owner is the service worker,
 not its submitting request (see below). Completion reporters retain durable outbox work when
 admission refuses rather than blocking resource settlement behind the control.
+
+Authenticated external prompt/command submissions retain direct-user provenance
+on root Sessions. Model-authored Code Mode `opencode://` calls use the same native
+authentication, permission and API-access checks, but a private host router context
+marks their prompt/command admission internal. Caller JSON, metadata and headers
+cannot supply this context or direct authority. Synthetic input and Shell completion
+notifications remain internal; none of these model/internal inputs advance the
+latest direct-bearing delivery generation. This does not restrict existing API access.
 
 ## Selected context reload
 

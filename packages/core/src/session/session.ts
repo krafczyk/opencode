@@ -48,6 +48,9 @@ type PromptRequest = SessionPrompt.Input & {
  * under an overlapping process-local control. Claims span preparation through
  * registration, never model/process completion waits. Missing identity and native
  * conflicts keep their original errors; failures/interruption release admission.
+ * Optional expectedPlacement targets new prompt/synthetic/Shell input at fresh
+ * implicit-local project/directory before preparation and final admission/dispatch.
+ * Stale placement fails conflict; durable inbox replay retains first admission.
  */
 export const make = Effect.fn("Session.make")(function* () {
   const bus = yield* Bus.Service
@@ -202,6 +205,7 @@ export const make = Effect.fn("Session.make")(function* () {
                   delivery: input.delivery ?? "steer",
                 })
                 if (existing && host?.strict) return yield* SessionSubmission.conflict()
+                if (!existing) yield* SessionSubmission.checkPlacement(session, input.expectedPlacement)
                 if (!existing) yield* submissions.reserveMessage(messageID, host)
                 return { session, epoch, existing }
               }),
@@ -237,6 +241,7 @@ export const make = Effect.fn("Session.make")(function* () {
                     if (host?.strict) return yield* SessionSubmission.conflict()
                     return existing
                   }
+                  yield* SessionSubmission.checkPlacement(session, input.expectedPlacement)
                   if (session.revert) yield* SessionRevert.commit(bus, session)
                   const admitted = yield* admission.admit({ id: messageID, sessionID, item })
                   submissions.admitted(
@@ -264,19 +269,30 @@ export const make = Effect.fn("Session.make")(function* () {
   )
   const shell = Effect.fn("Session.shell")(function* (
     sessionID: SessionSchema.ID,
-    input: { id?: SessionMessage.ID; command: string },
+    input: { id?: SessionMessage.ID; command: string; expectedPlacement?: SessionSchema.ExpectedPlacement },
   ) {
-    const session = yield* get(sessionID)
+    const session = yield* admission.serialized(
+      sessionID,
+      get(sessionID).pipe(Effect.tap((session) => SessionSubmission.checkPlacement(session, input.expectedPlacement))),
+    )
     yield* requireOpen(session)
     // The server owns completion recording even if the submitting client disconnects.
     const running = yield* Effect.gen(function* () {
       const started = yield* controls.work(
         { sessionID },
         Effect.gen(function* () {
-          const started = yield* SessionShell.start({ session, command: input.command }).pipe(
+          const started = yield* SessionShell.start({
+            session,
+            command: input.command,
+            expectedPlacement: input.expectedPlacement,
+          }).pipe(
             Effect.provideService(Instance.Service, instances),
+            Effect.provideService(SessionStore.Service, store),
+            Effect.provideService(SessionInbox.Service, admission),
             Effect.tapError((error) =>
-              error._tag === "MkChadControls.InProgress"
+              error._tag === "MkChadControls.InProgress" ||
+              error._tag === "Session.SubmissionConflict" ||
+              error._tag === "Session.NotFoundError"
                 ? Effect.void
                 : synthetic(sessionID, {
                     text: `User shell command failed to start:\n${input.command}\n\n${error.message}`,
@@ -289,7 +305,9 @@ export const make = Effect.fn("Session.make")(function* () {
                   ),
             ),
             Effect.mapError((error) =>
-              error._tag === "MkChadControls.InProgress"
+              error._tag === "MkChadControls.InProgress" ||
+              error._tag === "Session.SubmissionConflict" ||
+              error._tag === "Session.NotFoundError"
                 ? error
                 : new ShellStartError({ sessionID, message: error.message }),
             ),

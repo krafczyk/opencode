@@ -886,6 +886,23 @@ scoped lint/Effect rules and formatting pass in `review-scratch-*` receipts. No
 closure policy or consumer ownership changed. The old installed artifact predates
 this runtime correction; its evidence is not transferred to the new source.
 
+Review follow-up #2/#8/#9 restores the released HTTP400
+`InvalidRequestError(kind=control_in_progress)` while genuine durable identity
+conflicts remain 409. Code Mode's host-owned in-process router now supplies internal
+input provenance without trusting request JSON/headers; external authenticated
+user input remains direct. Optional `Session.ExpectedPlacement` again travels
+through Schema, Protocol, generated clients and captured editor prompt/command/
+synthetic/Shell paths. Fresh placement checks bracket preparation and final
+admission/dispatch, while native durable-ID retries retain first admission.
+Owning HTTP, delayed-preparation and mounted-editor assertions fail before their
+corrections. Coordinator `ce-review-admission-core`, `-http`, `-tui` pass 64 cases;
+worker direct schema/protocol/client neighbors bring the unit to 137 distinct
+cases. Six affected typechecks and exact-path lint/Effect rules pass. Canonical
+generation twice produces identical bytes; its precommit stability check reports
+the expected uncommitted output diff, not a green receipt. The postcommit check
+must establish clean generated stability. Full commands and limitations are in
+task-local `review-admission-handoff.md`. No authorization policy expanded.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through

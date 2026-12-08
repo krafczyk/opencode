@@ -420,6 +420,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
               "Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409.",
           }),
           ...PromptInput.Prompt.fields,
+          expectedPlacement: Session.ExpectedPlacement.pipe(optional),
           metadata: Schema.Record(Schema.String, Schema.Unknown)
             .annotate({
               description: "Stored on the message. The model doesn't see it.",
@@ -444,7 +445,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             identifier: "session.prompt",
             summary: "Send message",
             description:
-              "Send authenticated user input and start the agent unless resume is false. Returns once queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or session.execution.* events, then read GET /api/session/:sessionID/message. Optional request binds a bounded strict identity to the exact original session/payload/delivery; identical retries reuse admission, conflicts or unknown retry=true return 409. Ownership is host-local, not JSON origin metadata; restart refuses retained identities.",
+              "Send authenticated user input and start the agent unless resume is false. Returns once queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or session.execution.* events, then read GET /api/session/:sessionID/message. Optional request binds a bounded strict identity to the exact original session/payload/delivery; identical retries reuse admission, conflicts or unknown retry=true return 409. Optional expectedPlacement checks fresh implicit-local project/directory before preparation and final admission; stale new input returns 409, omission follows the Session ID and durable-ID retries retain first admission. Overlapping scoped controls return 400 InvalidRequestError with kind=control_in_progress. Origin is host-owned: model-authored Code Mode router input remains internal regardless of JSON or headers. Restart refuses retained identities.",
           }),
         ),
     )
@@ -454,6 +455,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         payload: Schema.Struct({
           name: Schema.String,
           ...PromptInput.Prompt.fields,
+          expectedPlacement: Session.ExpectedPlacement.pipe(optional),
           text: PromptInput.Prompt.fields.text.annotate({
             description: "The command's arguments.",
           }),
@@ -472,7 +474,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             identifier: "session.command",
             summary: "Run command",
             description:
-              "Execute an authenticated user command callback. Most commands send a prompt, returning before the agent finishes. Optional request binds a bounded strict identity before callback execution; identical retries reuse its result without repeated side effects, conflicts/unknown retries return 409. Expansion provenance requires the explicit one-use callback continuation; children remain internal. Restart refuses retained identities.",
+              "Execute an authenticated user command callback. Most commands send a prompt, returning before the agent finishes. Optional request binds a bounded strict identity before callback execution; identical retries reuse its result without repeated side effects, conflicts/unknown retries return 409. Optional expectedPlacement checks fresh implicit-local project/directory before preparation and callback dispatch, and through direct prompt expansion; stale placement returns 409, omission follows the Session ID. Overlapping scoped controls return 400 InvalidRequestError with kind=control_in_progress. Expansion provenance requires the explicit one-use callback continuation; children and model-authored Code Mode router calls remain internal. Restart refuses retained identities.",
           }),
         ),
     )
@@ -507,6 +509,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           description: Schema.String.pipe(Schema.optional).annotate({
             description: "Short label shown in the transcript instead of the full text.",
           }),
+          expectedPlacement: Session.ExpectedPlacement.pipe(optional),
           metadata: Schema.Record(Schema.String, Schema.Unknown)
             .annotate({
               description: "Stored on the message. The model doesn't see it.",
@@ -525,7 +528,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           identifier: "session.synthetic",
           summary: "Add synthetic message",
           description:
-            "Add a message the model reads as user input but the user didn't type, such as a notification. Starts the agent unless resume is false or the session has a staged revert.",
+            "Add internal input the user didn't type, such as a notification. Starts the agent unless resume is false or the session has a staged revert. Optional expectedPlacement checks fresh implicit-local project/directory at native admission; stale new input returns 409, omission follows the Session ID and durable-ID retries retain first admission. Overlapping scoped controls return 400 InvalidRequestError with kind=control_in_progress.",
         }),
       ),
     )
@@ -535,6 +538,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         payload: Schema.Struct({
           id: SessionMessage.ID.pipe(Schema.optional),
           command: Schema.String,
+          expectedPlacement: Session.ExpectedPlacement.pipe(optional),
         }),
         success: HttpApiSchema.NoContent,
         error: [ConflictError, SessionNotFoundError, ServiceUnavailableError],
@@ -545,7 +549,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
             identifier: "session.shell",
             summary: "Run shell command",
             description:
-              "Execute one shell command in the session's working directory. Emits a shell.started event before execution and a shell.ended event with the merged output after.",
+              "Execute one shell command in the session's working directory. Emits shell.started and shell.ended events with merged output; completion notifications remain internal input. Optional expectedPlacement checks fresh implicit-local project/directory before preparation and after Shell hooks immediately before process dispatch; stale placement returns 409 without spawning, omission follows the Session ID. Overlapping scoped controls return 400 InvalidRequestError with kind=control_in_progress. Already dispatched work retains its original Shell owner across later moves.",
           }),
         ),
     )

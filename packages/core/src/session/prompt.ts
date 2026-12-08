@@ -22,6 +22,9 @@ import { SessionStored } from "./stored.js"
 // Image types the resizer can decode; others such as HEIC and AVIF go to the provider unchanged.
 const RESIZABLE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"])
 
+/** Native prompt data. Optional expectedPlacement targets fresh implicit-local admission,
+ * not authority; the Session owner checks it before/after preparation, leaving durable-ID replay intact.
+ */
 export type Input = {
   text: string
   files?: PromptInput.Prompt["files"]
@@ -29,6 +32,7 @@ export type Input = {
   skills?: PromptInput.Prompt["skills"]
   metadata?: Record<string, unknown>
   delivery?: SessionInbox.Delivery
+  expectedPlacement?: Session.ExpectedPlacement
 }
 
 export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {

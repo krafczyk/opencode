@@ -411,9 +411,13 @@ it.live(
           body: JSON.stringify({ text: "must not admit", resume: false }),
         }),
       )
-      expect(response.status).toBe(409)
+      expect(response.status).toBe(400)
       const conflict = yield* Effect.promise(() => response.json())
-      expect(conflict).toEqual({ _tag: "ConflictError", message: "session control in progress" })
+      expect(conflict).toEqual({
+        _tag: "InvalidRequestError",
+        kind: "control_in_progress",
+        message: "MkChad session control in progress",
+      })
       expect(yield* Context.get(context, Session.Service).inbox(selected.id)).toEqual([])
       yield* Fiber.interrupt(control)
       expect((yield* client.session.inspect({ sessionID: selected.id })).control.control).toBe("none")
