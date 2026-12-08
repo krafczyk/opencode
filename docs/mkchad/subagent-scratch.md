@@ -28,9 +28,12 @@ generation sees its overlay. Independent direct resumes remain admitted normally
 but their Shells see the unscoped temporary baseline, not an earlier attempt's
 active or failed-closure overlay. This view preserves current unrelated values,
 new explicit temporary values and explicit snapshot clearing; it never mutates the
-shared snapshot, closes resources or releases a lease. Nested scratch uses the
-unscoped ancestor baseline, not its temporary directory. An originally persistent
-alias to that directory remains an alias, not a fabricated release.
+shared snapshot, closes resources or releases a lease. Nested scratch restores
+each explicitly defined new-child `environment.TMPDIR`, `TMP` or `TEMP` value
+(including an empty string) before falling back to the unscoped ancestor baseline,
+not its temporary directory. Continuations restore their own persistent overlay.
+A persistent value equal to the child's scratch directory remains an alias and
+reports `retained`, never a fabricated release.
 
 `SessionEnvironment.get()` and `Session.environment` remain observational current
 snapshots, including active/retained overlays. They are neither execution views

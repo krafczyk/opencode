@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { Context, Effect } from "effect"
+import { Context, Effect, Exit, Scope } from "effect"
 import path from "node:path"
 import { Agent } from "@opencode/core/agent"
 import { Plugin } from "@opencode/core/plugin"
@@ -160,6 +160,75 @@ trackedIt.live("matching continuation overlays its own snapshot rather than the 
     expect(yield* environments.get(child.id)).toEqual({ OWN: "child", SAME: "after" })
   }),
 )
+
+for (const alias of [false, true])
+  trackedIt.live(`nested scratch preserves explicit child temporary baselines (alias=${alias})`, () =>
+    Effect.gen(function* () {
+      const fixture = yield* trackedFixture
+      const parentScratch = yield* tmpdirScoped()
+      const scratch = yield* tmpdirScoped()
+      const environments = yield* SessionEnvironment.Service
+      const baseline = { INHERITED: "parent", TMPDIR: "parent-dir", TMP: "parent-tmp", TEMP: "parent-temp" }
+      yield* fixture.sessions.environment({ sessionID: fixture.parent.id, variables: baseline })
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const parentLease = yield* environments
+        .scratch({
+          sessionID: fixture.parent.id,
+          parentID: fixture.parent.id,
+          newChild: false,
+          directory: parentScratch.path,
+          generation: "parent-scratch",
+          closed: Effect.void,
+        })
+        .pipe(Scope.provide(scope))
+      const persistent = {
+        CHILD: "persistent",
+        TMPDIR: alias ? scratch.path : "child-dir",
+        TMP: "",
+        TEMP: "child-temp",
+      }
+      yield* fixture.install({
+        ...fixture.binding("attempt-1"),
+        child: { environment: persistent, scratch: { directory: scratch.path } },
+      })
+      expect(
+        (yield* fixture.call("call-tracked", {}, (update) =>
+          Effect.gen(function* () {
+            const child = (yield* fixture.sessions.list({ parentID: fixture.parent.id })).data.find(
+              (child) => child.id === update.sessionID,
+            )
+            if (!child) return yield* Effect.die(new Error("Missing nested scratch child"))
+            expect(yield* environments.get(child.id)).toEqual({
+              INHERITED: "parent",
+              CHILD: "persistent",
+              TMPDIR: scratch.path,
+              TMP: scratch.path,
+              TEMP: scratch.path,
+            })
+            expect(yield* fixture.sessions.inbox(child.id)).toEqual([])
+          }).pipe(Effect.orDie),
+        )).status,
+      ).toBe("completed")
+      const receipt = yield* fixture.subagents.reconcile(fixture.correlation())
+      if (receipt.state === "unknown") return yield* Effect.die(new Error("Missing nested scratch receipt"))
+      expect(yield* trackedSettled(fixture.subagents, receipt.reference)).toMatchObject({
+        scratch: { environment: alias ? "retained" : "released" },
+      })
+      expect(yield* environments.get(receipt.reference.childSessionID)).toEqual({ INHERITED: "parent", ...persistent })
+      expect(yield* parentLease.state).toBe("active")
+      expect(yield* environments.get(fixture.parent.id)).toEqual({
+        ...baseline,
+        TMPDIR: parentScratch.path,
+        TMP: parentScratch.path,
+        TEMP: parentScratch.path,
+      })
+      yield* Scope.close(scope, Exit.void)
+      expect(yield* parentLease.state).toBe("released")
+      expect(yield* environments.get(fixture.parent.id)).toEqual(baseline)
+      expect(yield* environments.get(receipt.reference.childSessionID)).toEqual({ INHERITED: "parent", ...persistent })
+    }),
+  )
 
 for (const continuing of [false, true])
   trackedIt.live(

@@ -398,6 +398,7 @@ const make = Effect.gen(function* () {
                       sessionID: childID,
                       parentID: recovery.parentSessionID,
                       newChild,
+                      persistent: claim.binding.child?.environment,
                       directory: scratch.directory,
                       generation,
                       closed: Deferred.await(childClosed).pipe(Effect.andThen(resources.await)),

@@ -33,11 +33,20 @@ export interface Interface {
   readonly clear: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /** Read the exact native generation retaining this Session's temporary keys, including failed closure. Used only to refuse incompatible native child dispatch; it grants no execution/cleanup authority. */
   readonly scratchGeneration: (sessionID: SessionSchema.ID) => Effect.Effect<string | undefined>
-  /** Acquire TMPDIR/TMP/TEMP in the exact child Scope before admission. New children inherit the parent's effective snapshot but restore its unscoped temp values; continuations use their own snapshot or ambient values. Overlapping leases defect before mutation. Finalization awaits the exact native closure gate, restoring only owned keys on success; failed/interrupted closure retains overlays and facts. No directory I/O occurs. */
+  /**
+   * Acquire TMPDIR/TMP/TEMP in the caller's exact child Scope before admission.
+   * @param input Session/parent IDs select snapshots; newChild selects parent inheritance rather than the continuation's own snapshot or ambient values.
+   * Defined persistent temp keys take precedence over unscoped ancestor values for new children only; continuations already carry their persistent overlay.
+   * Directory supplies the temporary value, generation fences execution views, and closed is the exact native resource-closure gate awaited by finalization.
+   * @returns An observational lease whose state becomes released only after successful closure and restoration leaves no persistent directory alias; otherwise retained.
+   * Overlapping leases defect before mutation; there are no typed failures. Finalization restores only still-owned keys on successful closure and retains overlays on failed/interrupted closure.
+   * Mutates only the Session snapshot and lease facts; performs no directory I/O or process.env mutation.
+   */
   readonly scratch: (input: {
     readonly sessionID: SessionSchema.ID
     readonly parentID: SessionSchema.ID
     readonly newChild: boolean
+    readonly persistent?: Variables
     readonly directory: string
     readonly generation: string
     readonly closed: Effect.Effect<void>
@@ -113,7 +122,14 @@ const layer = Layer.sync(Service, () => {
       const ancestor = input.newChild ? leases.get(input.parentID) : undefined
       const baseline = ancestor?.overlays.find((overlay) => overlay.sessionID === input.parentID)?.previous
       const previous = Object.fromEntries(
-        keys.map((key) => [key, ancestor && parent[key] === ancestor.directory ? baseline?.[key] : current[key]]),
+        keys.map((key) => [
+          key,
+          input.newChild && input.persistent?.[key] !== undefined
+            ? input.persistent[key]
+            : ancestor && parent[key] === ancestor.directory
+              ? baseline?.[key]
+              : current[key],
+        ]),
       )
       const lease: Lease = { directory: input.directory, generation: input.generation, overlays: [] }
       let state: "active" | "released" | "retained" = "active"
