@@ -30,9 +30,12 @@ identity. See [exact artifacts and limits](release-qualification.md#corrected-so
 qualification are unavailable. Desktop touch emulation is not Android evidence.
 Strobe is explicitly waived; exact upstream Back scroll restoration is outside
 the agreed port scope. Deployment DB/channel policy remains issue 1; no live
-data, service, deployed tool, release pin or parent gitlink changed. No push,
-publication or deployment occurred. Evidence below is chronological: earlier
-unbuilt/unqualified checkpoints are historical, not the current x64 status.
+data, service, deployed tool, release pin or parent gitlink changed. The later
+operator-authorized branch/tag push and `.1` publication recovery are recorded in
+[release qualification](release-qualification.md#published-1-recovery-2026-12-09);
+the original Actions run remains failed. No deployment occurred. Evidence below is
+chronological: earlier unbuilt/unqualified checkpoints are historical, not the
+current x64 status.
 
 ## Functional groups
 

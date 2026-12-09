@@ -121,10 +121,60 @@ The release source-branch policy accepts independent versioned fork branches:
 - Tag identity is rechecked after approval and before/after publication. A complete
   draft and downloaded checksum evidence precede publication; published identity,
   complete assets and immutability are checked afterward. No clobber path is added.
+- Draft creation uses the existing verified tag, without an explicit `--target`
+  commit. Supplying `target_commitish` can trigger GitHub's workflow-write check
+  when the release commit differs from the default branch's workflow files;
+  `GITHUB_TOKEN` cannot acquire that permission. Omitting this redundant argument
+  retains `--verify-tag` and all explicit tag/commit checks without widening token
+  permissions. The actual draft shell has offline argument/refusal regression
+  coverage in `packages/cli/test/mkchad-release-workflow.test.ts`.
 
 These remote gates were retained, not exercised or newly certified locally. No
 GitHub credential/API access, release mutation, tag push or workflow trigger was
 used for U19.
+
+### Published `.1` recovery (2026-12-09)
+
+The operator subsequently authorized release and explicit publication recovery.
+Run [48234189790](https://github.com/krafczyk/opencode/actions/runs/48234189790)
+validated `c6744292fe73c4f536936f8a89e38c9f6984a4b5`, built both native packages,
+and passed the workflow's version/updater smoke checks. It failed only when draft
+creation returned HTTP 403 under `GITHUB_TOKEN`, despite `contents: write`.
+The redundant `--target` argument above was removed; tag verification, approval,
+immutable-release and asset/checksum gates were not weakened.
+
+The approved recovery reused artifacts 16252200871 (x64) and 16251127725 (ARM64),
+not a rebuild. Their downloaded ZIPs match the API-recorded SHA-256 digests. Exact
+tar member sets, managed version, ELF architecture and manifest binary checksums
+were independently verified without executing the downloaded binaries. The actual
+workflow asset/draft/publication shells then ran through the operator's existing
+GitHub CLI credential context. Both the complete draft and published assets were
+downloaded again and checked against the generated `SHA256SUMS` before acceptance.
+
+| Published package                            | SHA-256                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------ |
+| `opencode-ai-2.4.5-mkchad.1-linux-x64.tgz`   | `90e8da82f032304ae6083169869c81b28b0c38e95104bd6f910749ad0fee2907` |
+| `opencode-ai-2.4.5-mkchad.1-linux-arm64.tgz` | `dcfa507632c7b6b6c1d106cec4338ee7cc5e867b311d9e4ce537928e99ac69bc` |
+
+[Release 475741344](https://github.com/krafczyk/opencode/releases/tag/v2.4.5-mkchad.1)
+is published with `immutable: true`, the exact two packages and `SHA256SUMS`.
+Annotated tag object `298e4c87af4d290d82f5370195381244148d3de7` still peels to
+`c6744292fe73c4f536936f8a89e38c9f6984a4b5`; no tag was moved, deleted or recreated.
+The workflow repair is a later branch commit, not the release's build identity.
+
+The actual draft-shell regression fails before the fix, then passes all three
+cases (verified tag, changed tag, unavailable remote) ten consecutive times.
+The focused workflow/packager group passes 21 cases with the existing installed
+opt-in skipped. Canonical root check, workflow shell syntax and publication
+ShellCheck pass. Recovery evidence is retained task-locally under
+`/data1/matthew/mkchad-v1-v2/v245/release-recovery/`, with isolated verification
+receipts under `runs/release-publish-*`.
+
+The original Actions run remains failed; it was not rerun with a modified tag.
+Successful operator-authenticated publication does not claim a fresh hosted
+`GITHUB_TOKEN` run passed. Native ARM64 build/version/updater smoke is not full
+ARM64 capability parity, and physical Android/touch selection remains unqualified.
+No deployment, runtime pin, live database or DB/channel policy changed.
 
 ## Local U19 evidence and remaining gates
 

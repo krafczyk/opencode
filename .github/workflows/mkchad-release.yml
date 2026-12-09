@@ -295,13 +295,14 @@ jobs:
             echo "remote release tag no longer resolves to the verified commit"
             exit 1
           }
+          # The verified tag already binds the commit. An explicit --target SHA
+          # needlessly triggers GitHub's workflow-write permission check.
           gh release create "$TAG" \
             "${{ steps.assets.outputs.directory }}/${{ steps.assets.outputs.x64 }}" \
             "${{ steps.assets.outputs.directory }}/${{ steps.assets.outputs.arm64 }}" \
             "${{ steps.assets.outputs.directory }}/SHA256SUMS" \
             --draft \
             --title "$TAG" \
-            --target "$COMMIT" \
             --verify-tag \
             --repo "$GITHUB_REPOSITORY"
 
