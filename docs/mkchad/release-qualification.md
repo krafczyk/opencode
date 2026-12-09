@@ -55,6 +55,45 @@ validates the sidecar but cannot by itself prove its bytes are embedded. Existin
 tarballs cannot be replaced; atomic local publication fails on an existing asset
 and removes only its own staging directory.
 
+## Local test configuration
+
+Default CLI tests keep the portable manifest, archive, packaging and source
+provenance checks enabled. Task-bound fixture and updater qualification is skipped
+unless `MKCHAD_FIXTURE_TEST_ROOT` is explicitly set; the skipped suite names state
+that requirement. There is no historical machine-path fallback.
+
+The root must already exist, be absolute and canonical, and be beneath one of the
+task directories authorized by `script/mkchad/fixture.ts`. For this v2.4.5 task use
+the operator-approved `/data1/matthew/mkchad-v1-v2/v245/fixtures` (or an existing
+subdirectory). The harness creates exclusive children and retains their evidence;
+it does not provision missing parents or authorize arbitrary write roots.
+
+From `packages/cli`, through the approved isolated launcher:
+
+```sh
+env -u MKCHAD_FIXTURE_TEST_ROOT bun test --timeout 30000 \
+  test/mkchad-fixture.test.ts test/mkchad-update-refusal.test.ts \
+  test/package-mkchad-release.test.ts test/mkchad-provenance.test.ts test/app-archive.test.ts
+
+env MKCHAD_FIXTURE_TEST_ROOT=/data1/matthew/mkchad-v1-v2/v245/fixtures \
+  bun test --timeout 30000 test/mkchad-fixture.test.ts \
+  test/mkchad-update-refusal.test.ts test/package-mkchad-release.test.ts \
+  test/mkchad-provenance.test.ts test/app-archive.test.ts
+```
+
+Installed qualification is separately opt-in: `MKCHAD_FIXTURE_EXECUTABLE` selects
+the native executable test; `MKCHAD_PACKAGE_TARBALL` selects the offline install
+test. Both require the explicit approved root and full lowercase 40-character
+`MKCHAD_FIXTURE_COMMIT`/`MKCHAD_FIXTURE_TREE` build identities. The native test
+requires an existing executable artifact beneath an authorized task directory.
+The package test also requires `MKCHAD_PACKAGE_NODE` (executable Node binary) and
+`MKCHAD_PACKAGE_NPM` (readable npm CLI script). Artifact/tool paths must be absolute
+and accessible. Without both the task root and its artifact selector an installed
+test is skipped with those requirements in its name. Once both are set, incomplete
+prerequisites fail before fixture creation or installation rather than falling
+back. A skip is not installed evidence. These tests neither build an artifact nor
+establish that an older artifact qualifies newer source.
+
 ## Workflow smoke and publication boundaries
 
 The package step installs the local tarball into a runner-owned prefix with npm

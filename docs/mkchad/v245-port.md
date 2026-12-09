@@ -918,6 +918,20 @@ passes (`ce-review-admission-generated`). Task-local `review-client-handoff.md`
 retains setup failures separately from behavioral evidence. CLI-root finding #4
 is still open at this checkpoint; installed evidence still awaits rebuild.
 
+Review follow-up #4 removes historical machine-path fallbacks from CLI
+qualification tests. Explicit `MKCHAD_FIXTURE_TEST_ROOT` now gates task-bound
+fixture/updater checks; installed opt-ins additionally require explicit accessible
+artifacts/tool selectors and full build identities. Portable checks remain active;
+the fixture allowlist and runtime are unchanged. Coordinator
+`ce-review-fixture-default` passes 45 with 21 truthful skips; explicit-root
+`ce-review-fixture-explicit` passes 64 with two installed opt-ins skipped. Counts
+are overlapping, not additive. CLI typecheck, scoped lint and formatting pass in
+`review-fixture-*` receipts; task-local `review-fixture-handoff.md` records the
+unavailable-parent baseline and configuration probes. All ten validated final
+review findings now have source corrections and focused evidence. Final root
+gates, correction review and a rebuilt installed candidate remain unfinished;
+no platform/device/crash gate is silently waived by these corrections.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
