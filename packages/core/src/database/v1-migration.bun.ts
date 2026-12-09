@@ -457,14 +457,15 @@ export function transformSession(input: TransformInput): TransformResult {
       }
       if (item.value.role !== "assistant") return []
       const assistant = item.value
-      const parent = messages.find((candidate) => candidate.row.id === assistant.parentID)
-      const parentParts = parent ? (byMessage.get(parent.row.id)?.map((part) => part.value) ?? []) : []
-      if (
-        !input.mkchad &&
-        parentParts.some((part) => part.type === "subtask") &&
-        owned.some((part) => part.type === "tool" && part.tool === "task")
-      )
-        return []
+      if (!input.mkchad) {
+        const parent = messages.find((candidate) => candidate.row.id === assistant.parentID)
+        const parentParts = parent ? (byMessage.get(parent.row.id)?.map((part) => part.value) ?? []) : []
+        if (
+          parentParts.some((part) => part.type === "subtask") &&
+          owned.some((part) => part.type === "tool" && part.tool === "task")
+        )
+          return []
+      }
       const content = owned.flatMap((part): Array<Record<string, unknown>> => {
         if (part.type === "text")
           return [{ type: "text", text: part.text, ...(part.metadata ? { native: part.metadata } : {}) }]

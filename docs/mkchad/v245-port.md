@@ -932,6 +932,14 @@ review findings now have source corrections and focused evidence. Final root
 gates, correction review and a rebuilt installed candidate remain unfinished;
 no platform/device/crash gate is silently waived by these corrections.
 
+The final native/history/review-fix simplification pass applied one computation
+guard: managed Bun migration no longer scans all messages for an upstream-only
+parent-subtask suppression branch. Existing 47 importer cases, Core typecheck and
+scoped lint/Effect/format checks pass (`ce-final-simplify-migration`,
+`ce-final-core-types`, `ce-final-simplify-checks`). The tiny record-guard reuse
+suggestion was declined as unnecessary import churn; no quality rewrite was
+identified. Preservation, validation and error semantics are unchanged.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through
