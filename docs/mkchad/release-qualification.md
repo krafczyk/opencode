@@ -104,11 +104,16 @@ without `set -e` aborting before the diagnostic check. The source updater tests
 separately prove refusal before network/install detection; a matching string from
 a synthetic executable is not that proof.
 
-The workflow's retained release policy is unchanged:
+The release source-branch policy accepts independent versioned fork branches:
 
 - Only release/rehearsal tags are triggers. Their peeled commit must match the
-  checkout and be reachable from protected `mkchad` or `mkchad-v1`. The feature
-  branch is not made publishable by relaxing that policy.
+  checkout and be reachable from remote `mkchad`, `mkchad-v1`, or a branch matching
+  `mkchad-X.Y.Z` with three decimal numeric components, such as `mkchad-2.4.5`.
+  Versioned branches can retain an independent linear fork of their upstream tag;
+  merging the port into the older `mkchad` branch is not required. Similar names
+  with missing components, suffixes or nonnumeric components are not eligible.
+  The matching branch must be pushed before its release tag. Missing or unrelated
+  remote branches refuse publication; stale local tracking refs do not qualify.
 - Rehearsal tags cannot enter publication. Release publication requires the
   `mkchad-release` environment approval and repository immutable-release setting.
 - Both architecture assets and `SHA256SUMS` are required. Existing releases or
