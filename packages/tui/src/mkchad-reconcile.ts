@@ -13,6 +13,7 @@ export type MkchadReconcileOutcome = { readonly sessionID: string } & (
 /** Capture before control dispatch. Session/API replacement, selection away and back, or activation cleanup revoke
  * routing/feedback, not the original target's read. Reconciliation never dispatches or retries a mutation.
  * The optional explicit Location refreshes a Location control's original scope instead of the current default.
+ * Original Location invalidation/reads survive selection, activation or adapter cleanup while the API owner is unchanged.
  * Read errors retain cached history and return failed; target/placement changes return stale without routing.
  * Call inside a Solid owner; route is called only after native Session and exact Location reads succeed.
  */
@@ -65,7 +66,7 @@ export function createMkchadReconciliation(input: {
           return input.data.session
             .reconcile(sessionID, { after })
             .then(async (session) => {
-              if (!current()) return { type: "stale" as const, sessionID }
+              if (input.api() !== client) return { type: "stale" as const, sessionID }
               const location = { ...(expectedLocation ?? session.location) }
               input.data.location.invalidate(location)
               await input.data.location.sync(location)

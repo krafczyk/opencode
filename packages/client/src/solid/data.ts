@@ -527,7 +527,8 @@ export function createData(config: CreateDataInput) {
   // Job events that arrive while a tree's list is in flight, applied over its response: the latest info, or undefined
   // once settled.
   const jobUpdates = new Map<string, Map<string, JobInfo | undefined>>()
-  const pendingUpdates = new Map<string, Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>>()
+  type PendingUpdate = { id: string; item?: SessionInboxInfo | SessionInbox.Delivery } | { from: string }
+  const pendingUpdates = new Map<string, PendingUpdate[]>()
   const permissionUpdates = new Map<string, Map<string, PermissionRequest | undefined>>()
   const formUpdates = new Map<string, Map<string, FormWithLocation | undefined>>()
   // Global reads may be requested through an alias before the canonical directory is known. Keep event Locations
@@ -559,7 +560,7 @@ export function createData(config: CreateDataInput) {
 
   function removePending(sessionID: string, inboxID?: string) {
     if (!inboxID) return
-    pendingUpdates.get(sessionID)?.set(inboxID, undefined)
+    pendingUpdates.get(sessionID)?.push({ id: inboxID })
     if (store.session.pending[sessionID]?.some((item) => item.id === inboxID))
       setStore(
         "session",
@@ -621,7 +622,7 @@ export function createData(config: CreateDataInput) {
   function updatePending(sessionID: string, inboxID: string, delivery: SessionInbox.Delivery) {
     const index = store.session.pending[sessionID]?.findIndex((item) => item.id === inboxID) ?? -1
     const item = store.session.pending[sessionID]?.[index]
-    pendingUpdates.get(sessionID)?.set(inboxID, item ? { ...item, delivery } : delivery)
+    pendingUpdates.get(sessionID)?.push({ id: inboxID, item: item ? { ...item, delivery } : delivery })
     if (index < 0 || !item || item.delivery === delivery) return
     setStore("session", "pending", sessionID, index, { ...item, delivery })
   }
@@ -1224,7 +1225,7 @@ export function createData(config: CreateDataInput) {
           time: { created: event.created },
           ...event.data.item,
         }
-        pendingUpdates.get(item.sessionID)?.set(item.id, item)
+        pendingUpdates.get(item.sessionID)?.push({ id: item.id, item })
         admitLocal(item)
         if (event.data.item.type === "compaction") {
           const active = compacting.get(event.data.sessionID)
@@ -1547,6 +1548,7 @@ export function createData(config: CreateDataInput) {
         if (store.session.info[event.data.sessionID]) {
           setStore("session", "info", event.data.sessionID, "revert", undefined)
         }
+        pendingUpdates.get(event.data.sessionID)?.push({ from: event.data.to })
         // The projector also deletes inbox items enqueued at or after the boundary without a cancel event. Prompt IDs
         // minted by `ascending()` sort in admission order, so this hides those at once; other IDs (automation prompts
         // are `msg_aut_*`) do not, in either direction, so read the inbox again to settle what is left.
@@ -1971,6 +1973,7 @@ export function createData(config: CreateDataInput) {
       /** Force observational reads of the exact Session, inbox, interactions, activity and native transcript.
        * Waits for earlier fills, coalesces repairs, and retains adjoining loaded pages and their cursor. A distinct
        * local after token queues a fresh read after an earlier control attempt; it is never sent to the server.
+       * Live removals and retained-message changes win over older snapshots; later inbox admissions survive a revert.
        * Returns current metadata, including live placement. Rejects read failure, deletion, cleanup or API change.
        * Does not reset instructions, clear visible history, change routing, retry a mutation or infer its receipt.
        */
@@ -2099,7 +2102,7 @@ export function createData(config: CreateDataInput) {
           return sync.run(`session.pending:${sessionID}`, async () => {
             const client = api()
             const started = deletionEpoch
-            const updates = new Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>()
+            const updates: PendingUpdate[] = []
             pendingUpdates.set(sessionID, updates)
             try {
               const snapshot = await client.session.inbox
@@ -2109,12 +2112,18 @@ export function createData(config: CreateDataInput) {
               // Events can overtake this HTTP response on a remote connection.
               // Reconcile them before an older snapshot can resurrect delivered input.
               const current = new Map(snapshot.map((item) => [item.id, item]))
-              updates.forEach((item, id) => {
-                if (item === undefined) current.delete(id)
-                else if (typeof item === "string") {
-                  const existing = current.get(id)
-                  if (existing) current.set(id, { ...existing, delivery: item })
-                } else current.set(id, item)
+              updates.forEach((update) => {
+                if ("from" in update) {
+                  current.forEach((_item, id) => {
+                    if (id >= update.from) current.delete(id)
+                  })
+                  return
+                }
+                if (update.item === undefined) current.delete(update.id)
+                else if (typeof update.item === "string") {
+                  const existing = current.get(update.id)
+                  if (existing) current.set(update.id, { ...existing, delivery: update.item })
+                } else current.set(update.id, update.item)
               })
               const pending = [...current.values()]
               // A positive read acknowledges admission even when its SSE echo is delayed.
@@ -2429,14 +2438,12 @@ export function createData(config: CreateDataInput) {
               )
               if (!current()) return
             }
-            const fetched = read()
-              .map(stored)
-              .filter((item) => !repair?.removed?.has(item.id) && (!repair?.revert || item.id < repair.revert))
+            const snapshot = read().map(stored)
             // A kept message that was still running may have changed while its events were missed.
             const refreshed = new Map(
               (
                 await Promise.all(
-                  (before(history(), fetched) ?? []).filter(unsettled).map((item) =>
+                  (before(history(), snapshot) ?? []).filter(unsettled).map((item) =>
                     client.session.message
                       .get({ sessionID, messageID: item.id })
                       .then(stored)
@@ -2448,6 +2455,9 @@ export function createData(config: CreateDataInput) {
               ).flatMap((item) => (item ? [[item.id, item] as const] : [])),
             )
             if (!current()) return
+            const fetched = snapshot.filter(
+              (item) => !repair?.removed?.has(item.id) && (!repair?.revert || item.id < repair.revert),
+            )
             // Same protection as the pending sync: a re-fetch racing an
             // admission must not wipe its local transcript row.
             const ids = new Set(fetched.map((item) => item.id))
@@ -2463,8 +2473,12 @@ export function createData(config: CreateDataInput) {
             )
             // The pages the reader loaded stay when the fetched messages start inside them: the messages before
             // that point cannot have been removed, since a revert removes from its boundary to the end.
-            const kept = before(history(), fetched)?.map((item) => refreshed.get(item.id) ?? item)
             const live = new Map((store.session.message[sessionID] ?? []).map((item) => [item.id, item]))
+            const kept = before(history(), fetched)?.map((item) => {
+              const snapshot = refreshed.get(item.id)
+              if (!snapshot) return item
+              return previous ? liveMessage(previous.get(item.id), unwrap(item), snapshot) : snapshot
+            })
             const messages = [
               ...(kept ?? []),
               ...fetched.map((item) => {

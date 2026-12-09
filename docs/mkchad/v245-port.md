@@ -903,6 +903,21 @@ the expected uncommitted output diff, not a green receipt. The postcommit check
 must establish clean generated stability. Full commands and limitations are in
 task-local `review-admission-handoff.md`. No authorization policy expanded.
 
+Review follow-up #3/#5/#6/#7/#10 fixes ordered exact-target repair: mutation-loss/
+timeout observations require their own post-attempt read; final transcript
+publication reapplies removal fences after awaited older-message reads and merges
+their newer live tool state; inbox reads replay ordered revert removals without
+dropping later admissions. TUI original Location catalogs refresh after selection/
+adapter cleanup on the same API owner, while stale routing/feedback remains fenced.
+Five new owning regressions and strengthened existing cases expose the defects
+before correction. Coordinator `ce-review-client`, `-web`, `-tui` pass 148 distinct
+cases. Client/App/TUI Bun and pinned TypeScript checks, scoped lint and whitespace
+checks pass in `review-client-*` receipts. No new public HTTP contract or mutation
+retry was introduced. The admission follow-up's postcommit generated check now
+passes (`ce-review-admission-generated`). Task-local `review-client-handoff.md`
+retains setup failures separately from behavioral evidence. CLI-root finding #4
+is still open at this checkpoint; installed evidence still awaits rebuild.
+
 ### Additional 2.0 patch input
 
 The operator extended the port input to the newer `mkchad-v1-2` history through

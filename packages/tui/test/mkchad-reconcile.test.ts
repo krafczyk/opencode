@@ -14,6 +14,7 @@ test.each([
   "selected-before-repair",
   "api",
   "disposed",
+  "disposed-before-repair",
   "activation",
   "deleted-reused",
   "moved",
@@ -24,6 +25,7 @@ test.each([
   const location = Promise.withResolvers<Response>()
   const locationStarted = Promise.withResolvers<void>()
   const requests: string[] = []
+  let locationReads = 0
   const routing: string[] = []
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const info: SessionInfo = {
@@ -57,6 +59,7 @@ test.each([
       if (url.pathname === "/api/session/active") return Response.json({ data: {} })
       const ref = { directory: url.searchParams.get("location[directory]") ?? "/default" }
       if (url.pathname === "/api/location") {
+        if (++locationReads === 1) return Response.json({ directory: "/original", project: { id: "project" } })
         locationStarted.resolve()
         return location.promise
       }
@@ -86,18 +89,17 @@ test.each([
       },
     })
     data.session.remember(structuredClone(info))
-    data.session.remember({ ...info, id: "ses_other", title: "Untouched" })
-    const host = createMkchadReconciliation({
-      data,
-      api: client,
-      selected,
-      route: (ref) => routing.push(ref.directory),
-    })
-    return { dispose, data, host, select, setClient }
+    data.session.remember({ ...info, id: "ses_other", title: "Untouched", location: { directory: "/other" } })
+    const adapter = createRoot((disposeAdapter) => ({
+      host: createMkchadReconciliation({ data, api: client, selected, route: (ref) => routing.push(ref.directory) }),
+      disposeAdapter,
+    }))
+    return { dispose, data, ...adapter, select, setClient }
   })
   const emit = (details: OpenCodeEvent) => listeners.forEach((listener) => listener({ name: details.type, details }))
   try {
     await setup.data.session.message.sync(info.id)
+    await setup.data.location.sync(info.location)
     const originalMessage = setup.data.session.message.get(info.id, "msg_kept")
     let active = true
     const target = setup.host.captureSession(() => active)
@@ -108,12 +110,13 @@ test.each([
     else expect((await mutation).type).toBe("idle_complete")
     if (mode === "selected-before-repair") setup.select("ses_other")
     if (mode === "selected-before-repair") metadata.resolve(Response.json({ data: { ...info, title: "Refreshed" } }))
+    if (mode === "disposed-before-repair") setup.disposeAdapter()
     const repair = target.reconcile(mode === "moved-metadata" ? undefined : { location: { directory: "/original" } })
     if (mode !== "selected-before-repair") await metadataStarted.promise
     if (mode === "selected" || mode === "selected-back") setup.select("ses_other")
     if (mode === "selected-back") setup.select(info.id)
     if (mode === "api") setup.setClient(successor)
-    if (mode === "disposed") setup.dispose()
+    if (mode === "disposed") setup.disposeAdapter()
     if (mode === "activation") active = false
     if (mode === "moved-metadata")
       emit({
@@ -152,6 +155,7 @@ test.each([
           Response.json({ directory: mode === "moved-metadata" ? "/moved" : "/original", project: { id: "project" } }),
         )
     }
+    location.resolve(Response.json({ directory: "/original", project: { id: "project" } }))
     expect(await repair).toMatchObject({
       sessionID: info.id,
       type: routed ? "completed" : mode.endsWith("failure") ? "failed" : "stale",
@@ -162,6 +166,17 @@ test.each([
     ])
     expect(requests.some((request) => request.includes("/api/session/ses_other"))).toBe(false)
     expect(requests.some((request) => request.includes("location[directory]=/default"))).toBe(false)
+    expect(requests.some((request) => request.includes("location[directory]=/other"))).toBe(false)
+    const repairedLocation = mode !== "api" && mode !== "deleted-reused" && mode !== "read-failure"
+    expect(locationReads).toBe(repairedLocation ? 2 : 1)
+    expect(requests.filter((request) => request.startsWith("GET /api/agent?"))).toEqual(
+      repairedLocation && mode !== "location-failure"
+        ? [
+            "GET /api/agent?location[directory]=/original",
+            `GET /api/agent?location[directory]=${mode === "moved-metadata" ? "/moved" : "/original"}`,
+          ]
+        : ["GET /api/agent?location[directory]=/original"],
+    )
     expect(setup.data.session.get("ses_other")?.title).toBe("Untouched")
     if (mode === "selected-before-repair") expect(setup.data.session.get(info.id)?.title).toBe("Refreshed")
     if (mode === "api" || mode === "deleted-reused")
