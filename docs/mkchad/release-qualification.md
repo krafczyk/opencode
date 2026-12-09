@@ -188,6 +188,10 @@ no performance claim is implied.
 
 ## Bounded U20 compiled and installed Linux x64 evidence
 
+**Historical, superseded for corrected-source qualification.** This section retains
+the exact original `afbe09f5d2` evidence; it does not qualify subsequent runtime
+corrections. The new candidate and its independent identity are recorded below.
+
 The operator separately approved retrieval of required, already-pinned x64 builder
 payloads. The only newly retrieved payload was ripgrep 16.0.0
 `x86_64-unknown-linux-musl`, from the exact release URL in the existing resolver.
@@ -272,3 +276,107 @@ generated stability and independent final review remain coordinator-owned gates.
 Default database/channel policy issue 1 is unchanged: all databases here were
 explicit and synthetic. U20 remains incomplete; no deployment, publication,
 architecture parity, performance or full-port completion claim follows.
+
+## Corrected-source Linux x64 candidate qualification
+
+The corrected candidate was built once from clean branch `mkchad-2.4.5`, commit
+`3fd2dbb8fe66cc769f231f196928fe56918a0c4a`, tree
+`066777ff3839de08785666591280bb3518509c27`. Bun is the approved local 1.4.4,
+revision `38afee6c84fcf48c0edb2466aa4b27d287a59c30`. The checkout remained clean
+through all installed journeys and the pre-documentation audit; subsequent edits
+are documentation only. No later documentation commit is the build identity.
+`2.4.5-mkchad.0` remains a local fixture version, not a selected release.
+
+The actual builder used `OPENCODE_TARGET=linux-x64 --single --skip-install` and a
+new dedicated `build/final-x64-3fd2dbb8fe` output directory under the approved task
+root. Web and ripgrep were enabled. The already-cached pinned x64 payload was
+reused; no payload download, dependency/pin/tool change or ARM provisioning ran.
+Fixed in-tree ignored app/archive outputs were regenerated. Vite native-config,
+12 generated-CSS optimization and chunk-size warnings remain in the build log.
+The actual release packager produced a new tarball, installed by actual offline
+npm with lifecycle scripts, audit and funding disabled into a new synthetic prefix.
+
+| Corrected local artifact                  | SHA-256                                                            |
+| ----------------------------------------- | ------------------------------------------------------------------ |
+| Compiled and offline-installed executable | `1ef406a98bfd6bcc6243ac5935e836c64349afee1d2cef27a36e90acba0013ae` |
+| Web archive validation sidecar            | `1d16d0d3718356391e1c7bfaa6ff076fcd2acfc549b49cbaf3f01f22a95cea69` |
+| Direct-install x64 tarball                | `ef99b2026404c626137c3d380ff99f5e687d3a34ead347d20b6dcf393744cc4b` |
+
+Bounded checks against that installed executable pass:
+
+- Both installed opt-ins use explicit approved fixture roots and full artifact/
+  source/tool selectors: two distinct cases, 33 and 15 assertions respectively.
+  They cover authenticated owned-child readiness, explicit-server clients/TUI,
+  native plugin/provider execution and four managed-upgrade refusals. Filtered
+  cases are not passes; no source regression matrix is counted as installed proof.
+- Authenticated serving matches the actual archive's HTML and all 91 referenced
+  JavaScript/CSS assets byte-for-byte. HTML SHA-256 is
+  `b84163ad88a5452f297c2f8543ee30f155b0922895e2b2f178e43429a33401ed`.
+  This is embedded serving, not a mounted web-control journey.
+- The same approved read-only CE 3.20.0 consumer (main SHA-256
+  `289aca4d0a69552882ed33bffc90a44c1fc829ffcf74140a684eaaae4a83b5c1`)
+  performs real prepare/dispatch/native child Shell/observe/scratch cleanup/retire
+  in the compiled host. Native assistant serving is observed; physical-provider
+  identity remains unverified. The paired actual TUI/editor and generated client
+  exercise edit-only append, closed-target refusal, inspection, context/Location
+  reload, same-Project worktree movement and stale-source refusal.
+- A new post-move generated-client prompt carries old `expectedPlacement` plus a
+  nonexistent file reference. The installed API returns HTTP 409 `ConflictError`,
+  before preparation/admission; inbox and history remain unchanged. This narrow
+  check does not replace the source-owned full placement/origin/refusal matrix.
+- Both synthetic legacy/released-schema lineages migrate through the installed
+  Bun importer, preserve historical attachments/answers/compaction, compact,
+  gracefully reopen and continue from the checkpoint. A separate journey observes
+  automatic compaction at configured ceiling 50000 under synthetic prior usage
+  60000 and model context 200000. These remain synthetic lineage/usage fixtures.
+- **External owned-process death recovery:** a task-only supervisor retains the
+  actual `Bun.spawn` child handle for explicit `serve --service` in fresh synthetic
+  roots. This mode enables the existing boot recovery owner; no `opencode service`
+  command, live registration, PID rediscovery or production recovery seam is used.
+  The offline model is held after durable claim/admission and before response.
+  Only that newly launched child receives SIGKILL; proven exit precedes explicit
+  successor launch against the same synthetic DB. The claim survives death with
+  attempts 0, the held successor shows attempts 1 on the same claim/input, and
+  completion clears the claim and resets attempts. Completed warmup history stays
+  unchanged, original user IDs occur once, and exactly one restart notice and one
+  recovered answer are observed. This is one root-Session SIGKILL case, not a
+  parent/child recovery matrix, daemon failure, power-loss or exactly-once claim.
+
+Exact new paths, helper/tool/consumer/asset hashes, stable host replay commands,
+receipts and owned-child exit evidence are in
+`/data1/matthew/mkchad-v1-v2/v245/final-x64-handoff.md` and
+`final-x64-command-index.json`. Archived U20 receipts/artifacts were not replaced.
+The worker changed only this guide, leaving production code, tests, generated
+clients and plan untouched. The coordinator subsequently updated the evidence
+ledger and performed the independent reruns and final gates below.
+ARM64 execution, physical Android/touch selection, Windows/macOS, real-provider
+proof, mounted web controls and exhaustive native lifecycle/uncertainty/recovery
+matrices remain unrun here. Strobe/provision/calibrate/benchmark stays waived and
+excluded. Default DB/channel policy issue 1 is unchanged. U20/full parity and
+release/deployment readiness are not established by these bounded x64 results.
+
+### Coordinator closeout
+
+`host-final-x64-integrated`, `host-final-x64-history`,
+`host-final-x64-compaction`, `host-final-x64-recovery` and
+`host-final-x64-installed` independently pass against the exact corrected artifact
+above, each in new synthetic roots with verified child teardown. The recovery
+rerun again observes durable claim survival, one automatic attempt after proven
+owned SIGKILL, unchanged original inputs and successful claim release. No live
+service was restarted and no prompt was resubmitted to simulate recovery.
+
+Canonical `host-final-root-check`, full-port `host-final-gui-lint` and
+`host-final-generated` pass. Existing unrelated repository lint warnings remain;
+the changed-GUI gate is zero-problem. Eight focused browser keepers also pass
+against a freshly built fixture bundle: seven on a non-secure HTTP origin and the
+unchanged Clipboard API neighbor on its intended loopback origin. The initial
+combined browser receipt retains its one wrong-origin failure; it is not relabeled
+green. Source/browser and actual installed evidence remain distinct.
+
+All ten independently validated review findings have focused verified corrections.
+There is no second full-branch-review or cross-model corroboration claim. The
+known out-of-scope e2e typecheck diagnostics remain unresolved, not hidden by the
+canonical root check. Native ARM64 and physical Android/touch selection still lack
+the required qualification; U20/full parity remains open. Strobe is waived, not
+passed, and no publication, release suffix selection, deployment or DB-policy
+change is authorized by this closeout.

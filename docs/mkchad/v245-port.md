@@ -10,6 +10,30 @@ Live deployment, history, configuration, parent gitlinks and release pins remain
 unchanged. Historical `v2-port.md` evidence applies to its original source only;
 it is not qualification evidence for this branch.
 
+## Current closeout status
+
+Retained source contracts and the additional 2.0 patches are implemented at the
+current owners. All ten validated final-review P2 findings have verified local
+corrections; no P0/P1 was reported. Canonical root lint/typecheck, full-port GUI
+lint and generated-client stability pass on corrected source. Targeted suites and
+eight browser keepers pass in their appropriate origin environments; no full
+upstream test sweep or strobe benchmark was substituted for patch verification.
+
+The corrected compiled/installed Linux x64 candidate is built from clean
+`3fd2dbb8fe66cc769f231f196928fe56918a0c4a`, tree
+`066777ff3839de08785666591280bb3518509c27`. Coordinator-installed CE, editor,
+controls, matching web bytes, synthetic migration/compaction and external owned
+SIGKILL recovery journeys pass. Later documentation commits are not its build
+identity. See [exact artifacts and limits](release-qualification.md#corrected-source-linux-x64-candidate-qualification).
+
+**U20/full parity remains open:** native ARM64 and physical Android/touch-selection
+qualification are unavailable. Desktop touch emulation is not Android evidence.
+Strobe is explicitly waived; exact upstream Back scroll restoration is outside
+the agreed port scope. Deployment DB/channel policy remains issue 1; no live
+data, service, deployed tool, release pin or parent gitlink changed. No push,
+publication or deployment occurred. Evidence below is chronological: earlier
+unbuilt/unqualified checkpoints are historical, not the current x64 status.
+
 ## Functional groups
 
 1. Managed provenance, compiled-Bun packaging and upstream-update refusal.
@@ -59,7 +83,8 @@ MkChad-managed build; all latest/upgrade methods refuse before I/O.
 `packaging-upstream` passed the unchanged updater/upgrade/archive neighbors.
 `packaging-types` passed CLI typecheck. Fixture subprocesses use the executing Bun
 instead of the historical host path, and accept the approved task-local data roots.
-No package has yet been built or installed for this new upstream base.
+No package had been built or installed at that initial source checkpoint; later
+compiled qualification is recorded below.
 
 ### Authenticated readiness lifecycle
 
@@ -939,6 +964,54 @@ scoped lint/Effect/format checks pass (`ce-final-simplify-migration`,
 `ce-final-core-types`, `ce-final-simplify-checks`). The tiny record-guard reuse
 suggestion was declined as unnecessary import churn; no quality rewrite was
 identified. Preservation, validation and error semantics are unchanged.
+
+### Corrected candidate coordinator closeout
+
+The corrected artifact was compiled once from clean `3fd2dbb8fe66cc769f231f196928fe56918a0c4a`
+with the same pinned Bun/toolchain and cached x64 helper. Binary SHA-256:
+`1ef406a98bfd6bcc6243ac5935e836c64349afee1d2cef27a36e90acba0013ae`;
+tarball SHA-256:
+`ef99b2026404c626137c3d380ff99f5e687d3a34ead347d20b6dcf393744cc4b`.
+It supersedes the afbe09 artifact for corrected-source evidence; historical
+artifacts and failed probes remain retained. Task-local `final-x64-handoff.md`
+records paths, tool/helper/consumer/asset hashes and 13 successful worker receipts.
+
+Coordinator `host-final-x64-integrated`, `-history`, `-compaction`, `-recovery` and
+`-installed` all pass. These exercise actual CE 3.20.0 prepare/dispatch/observed
+native child Shell/scratch cleanup/retirement, authenticated matching HTML plus
+91 assets, real paired TUI/editor, scoped controls and stale expected-placement
+refusal, two synthetic Bun migration lineages, configured automatic compaction,
+manual compact/reopen/continue and actual offline install/updater refusal.
+The root-Session recovery journey SIGKILLs only a newly launched retained child
+handle after durable claim/delivery, proves exit, explicitly starts its successor
+against the same synthetic DB and observes automatic recovery without resubmission.
+This is not power-loss, child/Job crash-matrix or exactly-once external-effect proof.
+Synthetic `serve --service` is used only to activate existing boot recovery; there
+is no service discovery/replacement or live registration. All host receipts prove
+owned-child teardown.
+
+Final `host-final-root-check`, `host-final-gui-lint` and `host-final-generated`
+pass. Root lint retains unrelated baseline warnings; no claim of zero repository
+diagnostics is made. The full-port changed-GUI gate reports zero problems. A fresh
+fixture-enabled App build passes (`host-final-ui-build`), followed by seven
+plain-HTTP control/request/navigation keepers. An eighth unchanged clipboard/header
+neighbor failed on that deliberately non-secure origin because Clipboard API is
+absent; only that case was rerun on its intended loopback origin and passes
+(`host-final-header-loopback`). The seven passes were not repeated or relabeled;
+`host-final-ui-keepers` honestly remains an exit-1 receipt. These are eight distinct
+browser cases, not physical-device or installed mounted-web proof.
+
+The earlier 214 out-of-scope e2e typecheck diagnostics remain separately recorded;
+they are not fixed or represented as a passing e2e typecheck. The corrective diff
+was inspected by the coordinator and verified at its owning tests; the original
+twelve-lens review and independent finding validation are not misrepresented as
+a second whole-branch review. Full-parent/child recovery/failure matrices,
+Windows/macOS, native ARM64, physical Android/touch selection and real-provider
+identity/capacity are not inferred from x64/source evidence. Only native ARM64 and
+the required physical touch qualification remain unavailable mandatory parity
+gates; no broader upstream assurance or new security requirement was added.
+U20 stays evidence-limited, not fully complete. Remote shipping and production
+adoption remain unauthorized.
 
 ### Additional 2.0 patch input
 
