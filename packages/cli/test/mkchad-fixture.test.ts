@@ -1,30 +1,31 @@
 import { describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import path from "node:path"
-import { chmod, mkdir, readdir, rename } from "node:fs/promises"
+import { access, chmod, constants, mkdir, readdir, rename } from "node:fs/promises"
 import { stripVTControlCharacters } from "node:util"
 import { createFixture } from "../../../script/mkchad/fixture"
 
-const root = process.env.MKCHAD_FIXTURE_TEST_ROOT ?? "/tmp/mkchad-v1/opencode-v2-port/u2"
+const root = process.env.MKCHAD_FIXTURE_TEST_ROOT
 const bun = process.execPath
-const fresh = () => createFixture(path.join(root, `test-${randomUUID()}`))
+const fresh = () => createFixture(path.join(root!, `test-${randomUUID()}`))
 
-describe("MkChad isolated execution", () => {
-  test("permits the declared fixture task and rejects adjacent or noncanonical roots", async () => {
-    const task = process.env.MKCHAD_FIXTURE_TEST_ROOT ?? "/tmp/mkchad-v1/opencode-v2-port/u3"
-    await using fixture = await createFixture(`${task}/fixture-${randomUUID()}`)
-    expect(fixture.env.HOME).toStartWith(task + "/")
-    for (const root of [
-      "/tmp/mkchad-v1/opencode-v2-port/u30/no",
-      "/tmp/mkchad-v1/opencode-v2-port/u1/no",
-      "/tmp/mkchad-v1/opencode-v2-port/u3/../no",
-      "relative/no",
-    ])
-      await expect(createFixture(root)).rejects.toThrow("isolation")
+test("rejects adjacent or noncanonical fixture roots before filesystem access", async () => {
+  for (const root of [
+    "/tmp/mkchad-v1/opencode-v2-port/u30/no",
+    "/tmp/mkchad-v1/opencode-v2-port/u1/no",
+    "/tmp/mkchad-v1/opencode-v2-port/u3/../no",
+    "relative/no",
+  ])
+    await expect(createFixture(root)).rejects.toThrow("isolation")
+})
+
+describe.skipIf(!root)("MkChad isolated execution (requires MKCHAD_FIXTURE_TEST_ROOT)", () => {
+  test("permits the declared fixture task", async () => {
+    await using fixture = await fresh()
+    expect(fixture.env.HOME).toStartWith(root! + "/")
   })
   test("admits only the authorized data root and refuses wrong executable/source before spawn", async () => {
-    const task = process.env.MKCHAD_FIXTURE_TEST_ROOT ?? "/data1/matthew/mkchad-v1-v2/u8"
-    await using fixture = await createFixture(`${task}/f-${randomUUID()}`)
+    await using fixture = await fresh()
     expect(fixture.env.OPENCODE_DB).toStartWith(fixture.root + "/")
     for (const candidate of [
       "/data1/matthew/mkchad-v1-v2/u80/no",
@@ -218,7 +219,7 @@ describe("MkChad isolated execution", () => {
         "-e",
         `
       const { createFixture } = await import(${JSON.stringify(module)});
-      await using fixture = await createFixture(${JSON.stringify(path.join(root, `inheritance-${randomUUID()}`))});
+      await using fixture = await createFixture(${JSON.stringify(path.join(root!, `inheritance-${randomUUID()}`))});
       const child = fixture.spawn([${JSON.stringify(bun)}, "-e", "console.log(JSON.stringify(process.env))"]);
       await child.wait();
       console.log(await Bun.file(child.stdout).text());
@@ -268,9 +269,15 @@ describe("MkChad isolated execution", () => {
 })
 
 const native = process.env.MKCHAD_FIXTURE_EXECUTABLE
-test.skipIf(!native)(
-  "installed native serve and explicit client use authenticated /api/info without service discovery",
+test.skipIf(!root || !native)(
+  "installed native serve and explicit client use authenticated /api/info without service discovery (requires MKCHAD_FIXTURE_TEST_ROOT and MKCHAD_FIXTURE_EXECUTABLE)",
   async () => {
+    expect(path.isAbsolute(native!), "MKCHAD_FIXTURE_EXECUTABLE must be an absolute artifact path").toBe(true)
+    await access(native!, constants.X_OK)
+    expect(process.env.MKCHAD_FIXTURE_COMMIT, "MKCHAD_FIXTURE_COMMIT must be the full build commit").toMatch(
+      /^[a-f0-9]{40}$/,
+    )
+    expect(process.env.MKCHAD_FIXTURE_TREE, "MKCHAD_FIXTURE_TREE must be the full build tree").toMatch(/^[a-f0-9]{40}$/)
     await using fixture = await fresh()
     const server = await fixture.serve(native!, {
       commit: process.env.MKCHAD_FIXTURE_COMMIT ?? "",

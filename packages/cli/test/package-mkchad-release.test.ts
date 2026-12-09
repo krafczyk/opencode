@@ -143,10 +143,23 @@ test("refuses a script masquerading as a compiled managed executable", async () 
 })
 
 const candidate = process.env.MKCHAD_PACKAGE_TARBALL
-test.skipIf(!candidate)(
-  "installed direct candidate serves embedded web, native plugin, provider and explicit PTY TUI",
+const task = process.env.MKCHAD_FIXTURE_TEST_ROOT
+test.skipIf(!task || !candidate)(
+  "installed direct candidate serves embedded web, native plugin, provider and explicit PTY TUI (requires MKCHAD_FIXTURE_TEST_ROOT and MKCHAD_PACKAGE_TARBALL)",
   async () => {
-    const task = process.env.MKCHAD_FIXTURE_TEST_ROOT ?? "/tmp/mkchad-v1/opencode-v2-port/u3"
+    for (const [name, file, mode] of [
+      ["MKCHAD_PACKAGE_TARBALL", candidate, fs.constants.R_OK],
+      ["MKCHAD_PACKAGE_NODE", process.env.MKCHAD_PACKAGE_NODE, fs.constants.X_OK],
+      ["MKCHAD_PACKAGE_NPM", process.env.MKCHAD_PACKAGE_NPM, fs.constants.R_OK],
+    ] as const) {
+      expect(file, `${name} must name an existing prerequisite`).toBeTruthy()
+      expect(path.isAbsolute(file!), `${name} must be an absolute path`).toBe(true)
+      await fs.access(file!, mode)
+    }
+    expect(process.env.MKCHAD_FIXTURE_COMMIT, "MKCHAD_FIXTURE_COMMIT must be the full build commit").toMatch(
+      /^[a-f0-9]{40}$/,
+    )
+    expect(process.env.MKCHAD_FIXTURE_TREE, "MKCHAD_FIXTURE_TREE must be the full build tree").toMatch(/^[a-f0-9]{40}$/)
     await using fixture = await createFixture(`${task}/installed-${randomUUID()}`)
     const install = path.join(fixture.root, "install")
     await fs.mkdir(install)
