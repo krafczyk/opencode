@@ -66,7 +66,9 @@ export type ControlEffect =
 /** Pure result retains object identity for an inapplicable event. */
 export type ControlTransition = { readonly state: ControlState; readonly effects: readonly ControlEffect[] }
 
-/** Advance the selected control without I/O, time reads, mutation retries or effects on a new target. */
+/** Advance without I/O, time reads, mutation retries or effects on a new target.
+ * Observed results, response loss and observation timeouts order repair after this attempt, never an earlier read.
+ */
 export function transitionControl(state: ControlState, event: ControlEvent): ControlTransition {
   if (state.status === "disposed") return unchanged(state)
 
@@ -148,7 +150,7 @@ export function transitionControl(state: ControlState, event: ControlEvent): Con
 
     return {
       state: { ...state, status: "refreshing", feedback, location },
-      effects: [...stop(state), { ...state, type: "refresh", location, after: event.type === "result" ? event.result : undefined }],
+      effects: [...stop(state), { ...state, type: "refresh", location, after: event.type === "result" ? event.result : state }],
     }
   }
 

@@ -226,16 +226,19 @@ reload receipt; there is no durable operation deduplication.
 `data.session.reconcile(sessionID, { after? })` forces reads of the **original exact
 Session** metadata, native transcript, inbox, permissions, Forms and activity. It
 waits for older fills and coalesces concurrent repairs. A fresh local `after` object
-for a confirmed control response queues a new repair behind an older attempt;
-the object is never serialized and grants no authority. The returned value is the
-current cached Session, including a newer live move. Read errors, deletion, API
-replacement and owner cleanup reject; callers must retain uncertain mutation
-outcomes rather than automatically retrying.
+for a control response, response loss or observation timeout queues a new repair
+behind an older attempt; the object is never serialized and grants no authority.
+The returned value is the current cached Session, including a newer live move.
+Read errors, deletion, API replacement and owner cleanup reject; callers must retain
+uncertain mutation outcomes rather than automatically retrying.
 
 The native adjoining-page loader retains loaded history and its cursor, bridges
 short gaps, and replaces a non-adjoining range instead of silently skipping
 messages. Reconciliation preserves newer live transcript changes and optimistic
-input. Activity reconciliation changes only the requested Session, not a sibling.
+input, including tool completion in retained older pages and removals arriving
+during individual message reads. Pending inbox snapshots replay committed revert
+range removals in event order, without discarding admissions received afterward.
+Activity reconciliation changes only the requested Session, not a sibling.
 It does not clear visible history, metadata or policy. There is no Client-side
 instruction-baseline cache to clear: only the server's confirmed reset clears that
 derived baseline. Reconciliation itself never resets it.
@@ -251,7 +254,9 @@ lifetime before dispatch. Its `reconcile({ location? })` returns `completed`
 (reads succeeded), `failed` (with the read cause), or `stale` (target/lifetime or
 placement changed), each carrying the original `sessionID`. It refreshes catalogs at the authoritative Session Location,
 or an explicitly captured original Location for a Location control, never a newly
-selected default. Only a still-current target may update routing. `completed` is
+selected default. Original catalog invalidation and reads survive selection changes
+and adapter disposal while the shared data/API owner remains active. Only a
+still-current target may update routing or completion feedback. `completed` is
 **not** confirmation of a lost reset or Location-reload receipt. UI phase machines,
 confirmation, feedback and bounded user waits remain the mounted consumers' job;
 the adapter adds no control dispatch, automatic retry, service connection or restart.

@@ -2174,6 +2174,164 @@ test("a kept message that was still running is read again", async () => {
   }
 })
 
+test.each(["revert", "completion"] as const)(
+  "exact reconciliation preserves a live %s during a retained-message read",
+  async (change) => {
+    const requested = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const tool: SessionMessageInfo = {
+      id: "msg_005",
+      type: "assistant",
+      agent: "build",
+      model: { providerID: "provider", id: "model" },
+      time: { created: 5, completed: 5 },
+      content: [
+        {
+          type: "tool",
+          id: "call_shell",
+          name: "shell",
+          time: { created: 5, ran: 5 },
+          state: { status: "running", input: {}, metadata: {} },
+        },
+      ],
+    }
+    const setup = transcript([...notes(1, 4), tool, ...notes(6, 30)])
+    try {
+      await setup.data.session.message.sync("ses_refresh")
+      await setup.data.session.message.loadMore("ses_refresh", { all: true })
+      const oldest = setup.data.session.message.get("ses_refresh", "msg_001")
+      setup.server.messages = [...notes(1, 4), tool, ...notes(6, 33)]
+      setup.server.requests.length = 0
+      setup.server.hold = (request) => {
+        if (request !== "message/msg_005") return
+        requested.resolve()
+        return release.promise
+      }
+      const repair = setup.data.session.reconcile("ses_refresh", { after: {} })
+      await requested.promise
+      setup.emit(
+        change === "revert"
+          ? {
+              id: "evt_revert_held",
+              created: 40,
+              type: "session.revert.committed",
+              durable: { aggregateID: "ses_refresh", seq: 1, version: 1 },
+              data: { sessionID: "ses_refresh", to: "msg_026" },
+            }
+          : {
+              id: "evt_complete_held",
+              created: 40,
+              type: "session.tool.success",
+              durable: { aggregateID: "ses_refresh", seq: 1, version: 1 },
+              data: {
+                sessionID: "ses_refresh",
+                assistantMessageID: tool.id,
+                id: "call_shell",
+                executed: true,
+                content: [{ type: "text", text: "done" }],
+              },
+            },
+      )
+      if (change === "revert") expect(setup.ids()).toEqual(notes(1, 25).map((item) => item.id))
+      else
+        expect(setup.data.session.message.get("ses_refresh", tool.id)).toMatchObject({
+          content: [{ state: { status: "completed" } }],
+        })
+      release.resolve()
+      await repair
+      expect(setup.ids()).toEqual(notes(1, change === "revert" ? 25 : 33).map((item) => item.id))
+      if (change === "completion")
+        expect(setup.data.session.message.get("ses_refresh", tool.id)).toMatchObject({
+          content: [{ state: { status: "completed", content: [{ type: "text", text: "done" }] } }],
+        })
+      expect(setup.data.session.message.get("ses_refresh", "msg_001")).toBe(oldest)
+      expect(setup.data.session.message.more("ses_refresh")).toBe(false)
+      expect(setup.server.requests).toEqual(["message?limit=20&order=desc", "message/msg_005"])
+    } finally {
+      release.resolve()
+      setup.dispose()
+    }
+  },
+)
+
+test("exact reconciliation journals revert removal before later pending admissions", async () => {
+  const requested = Promise.withResolvers<void>()
+  const response = Promise.withResolvers<Response>()
+  const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
+  const api = OpenCode.make({
+    baseUrl: "http://opencode.local",
+    fetch: async (input, init) => {
+      const path = new URL((input instanceof Request ? input : new Request(input, init)).url).pathname
+      if (path === "/api/session/ses_refresh") return Response.json({ data: session(0) })
+      if (path.endsWith("/inbox")) {
+        requested.resolve()
+        return response.promise
+      }
+      return Response.json({ data: path.endsWith("/active") ? {} : [], cursor: {} })
+    },
+  })
+  const setup = createRoot((dispose) => ({
+    data: createData({
+      api: () => api,
+      directory: "/project",
+      event: {
+        on: () => () => {},
+        listen(handler) {
+          listeners.add(handler)
+          return () => listeners.delete(handler)
+        },
+      },
+    }),
+    dispose,
+  }))
+  const emit = (details: OpenCodeEvent) => listeners.forEach((listener) => listener({ name: details.type, details }))
+  const enqueue = (id: string, seq: number) =>
+    emit({
+      id: `evt_enqueue_${seq}`,
+      created: seq,
+      type: "session.inbox.enqueued",
+      durable: { aggregateID: "ses_refresh", seq, version: 1 },
+      data: { sessionID: "ses_refresh", inboxID: id, item: { type: "user", text: id, delivery: "queue" } },
+    })
+  try {
+    const repair = setup.data.session.reconcile("ses_refresh")
+    await requested.promise
+    enqueue("msg_030", 1)
+    enqueue("msg_031", 2)
+    emit({
+      id: "evt_revert_pending",
+      created: 3,
+      type: "session.revert.committed",
+      durable: { aggregateID: "ses_refresh", seq: 3, version: 1 },
+      data: { sessionID: "ses_refresh", to: "msg_026" },
+    })
+    enqueue("msg_032", 4)
+    response.resolve(
+      Response.json({
+        data: ["msg_025", "msg_030"].map((id) => ({
+          id,
+          sessionID: "ses_refresh",
+          type: "user",
+          text: id,
+          delivery: "queue",
+          time: { created: 0 },
+        })),
+      }),
+    )
+    await repair
+    expect(setup.data.session.pending.list("ses_refresh").map((item) => item.id)).toEqual(["msg_025", "msg_032"])
+    expect(
+      setup.data.session.message
+        .list("ses_refresh")
+        .map((item) => item.id)
+        .toSorted(),
+    ).toEqual(["msg_025", "msg_032"])
+  } finally {
+    response.resolve(Response.json({ data: [] }))
+    setup.dispose()
+  }
+})
+
 test.each([
   { name: "that events alone built is replaced by its first read", created: undefined, first: 16, more: true },
   { name: "built since another client created the session keeps its start", created: "event", first: 11, more: false },

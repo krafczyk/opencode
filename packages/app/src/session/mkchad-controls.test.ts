@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test"
 import { OpenCode, type SessionInfo } from "@opencode/client/promise"
+import { createData } from "@opencode/client/solid"
+import { createRenderEffect, createRoot } from "solid-js"
+import { createMkchadControls } from "./mkchad-controls"
 import { controlView, transitionControl, type ControlState, type ControlAction, type ControlResult } from "./mkchad-controls-machine"
 
 const api = OpenCode.make({ baseUrl: "http://fixture.invalid" })
@@ -110,6 +113,9 @@ test("all pending phases have bounded failure, timeout, cancellation and disposa
     const timed = transitionControl(state, { type: "timeout", phase: state.status, attempt: "one" })
     expect(timed.state.status).not.toBe(state.status)
     expect(timed.effects).toContainEqual({ type: "stop", attempt: "one" })
+
+    if (state.status === "running") expect(timed.effects).toContainEqual(expect.objectContaining({ type: "refresh", after: state }))
+
     const cancelled = transitionControl(state, { type: "cancel" })
     expect(cancelled.state).toEqual({ status: "idle", target })
     expect(controlView(cancelled.state).busy).toBe(false)
@@ -143,5 +149,113 @@ test("selection/API replacement and stale results cannot affect a new Session or
     expect(late.state).toBe(reopened)
     expect(late.effects).toContainEqual(expect.objectContaining({ type: "refresh", target, after: { type: "idle_complete" } }))
     expect(transitionControl({ status: "disposed" }, { type: "settled", operation: original }).effects).toEqual([])
+  }
+})
+
+test("a closed resync cannot satisfy a later directory response-loss repair", async () => {
+  const activityStarted = Promise.withResolvers<void>()
+  const activity = Promise.withResolvers<Response>()
+  const freshStarted = Promise.withResolvers<"fresh-read">()
+  const freshMetadata = Promise.withResolvers<Response>()
+  const confirming = Promise.withResolvers<void>()
+  const refreshing = Promise.withResolvers<void>()
+  const outcome = Promise.withResolvers<"outcome">()
+  const requests: string[] = []
+  let metadataReads = 0
+  let activityReads = 0
+  let directory = "/fixture"
+
+  const client = OpenCode.make({
+    baseUrl: "http://fixture.invalid",
+    // SAFETY: the API client only calls fetch with a request and init; this fixture does not need Bun's preconnect.
+    fetch: (async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      const url = new URL(request.url)
+
+      requests.push(`${request.method} ${url.pathname}`)
+
+      if (request.method === "POST") {
+        directory = "/destination"
+
+        throw new Error("response lost after commit")
+      }
+
+      if (url.pathname.endsWith("/inspect")) return Response.json({ data: confirmation("directory").inspection })
+
+      if (url.pathname === `/api/session/${target.sessionID}`) {
+        if (++metadataReads === 2) {
+          freshStarted.resolve("fresh-read")
+
+          return freshMetadata.promise
+        }
+
+        return Response.json({ data: { ...info, location: { directory } } })
+      }
+
+      if (url.pathname === "/api/session/active") {
+        if (++activityReads === 1) {
+          activityStarted.resolve()
+
+          return activity.promise
+        }
+
+        return Response.json({ data: {} })
+      }
+
+      const location = { directory: url.searchParams.get("location[directory]") ?? directory }
+
+      if (url.pathname === "/api/location") return Response.json({ ...location, project: { id: "project" } })
+
+      if (url.pathname === "/api/mcp/resource") return Response.json({ location, data: { resources: [], templates: [] } })
+
+      return Response.json({ location, data: [], cursor: {} })
+    }) as typeof fetch,
+  })
+
+  const setup = createRoot((dispose) => {
+    const data = createData({ api: () => client, directory: "/fixture", event: { on: () => () => {}, listen: () => () => {} } })
+    const controls = createMkchadControls({ api: () => client, data, selected: () => target.sessionID })
+
+    createRenderEffect(() => {
+      const state = controls.state()
+
+      if (!("action" in state) || state.action !== "directory") return
+
+      if (state.status === "confirming") confirming.resolve()
+
+      if (state.status === "refreshing") refreshing.resolve()
+
+      if (state.status === "outcome") outcome.resolve("outcome")
+    })
+
+    return { data, controls, dispose }
+  })
+
+  try {
+    setup.controls.open("resync")
+    await activityStarted.promise
+    expect(metadataReads).toBe(1)
+    setup.controls.cancel()
+    setup.controls.open("directory")
+    await confirming.promise
+    setup.controls.destination("/destination")
+    setup.controls.confirm()
+    await refreshing.promise
+    const pending = setup.controls.state()
+    expect(pending.status === "refreshing" && pending.feedback.type).toBe("uncertain")
+    expect(metadataReads).toBe(1)
+    activity.resolve(Response.json({ data: {} }))
+    expect(await Promise.race([freshStarted.promise, outcome.promise])).toBe("fresh-read")
+    expect(setup.controls.state().status).toBe("refreshing")
+    freshMetadata.resolve(Response.json({ data: { ...info, location: { directory } } }))
+    await outcome.promise
+    expect(setup.data.session.get(target.sessionID)?.location.directory).toBe("/destination")
+    expect(setup.controls.view().outcome?.feedback.type).toBe("placement_observed")
+    expect(requests.filter((request) => request.startsWith("POST "))).toEqual([`POST /api/session/${target.sessionID}/directory`])
+    expect(metadataReads).toBe(2)
+  } finally {
+    activity.resolve(Response.json({ data: {} }))
+    freshMetadata.resolve(Response.json({ data: info }))
+    setup.dispose()
   }
 })
