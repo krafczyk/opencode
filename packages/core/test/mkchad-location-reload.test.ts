@@ -5,7 +5,7 @@ import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { TestLLM } from "@opencode/ai/testing"
 import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/internal/protocols"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { AppNodeBuilder } from "../src/effect/app-node-builder"
 import { LayerNodePlatform } from "../src/effect/app-node-platform"
 import { LocationWatcher } from "../src/filesystem/location-watcher"
@@ -134,7 +134,7 @@ const setup = (extra: LayerNode.Replacements = [], placement?: { target: Locatio
                     LanguageModel.make({
                       id: "u13",
                       provider: "fixture",
-                      api: OpenAIChat.api.with({ baseURL: "https://example.test", metadataKey: "openai" }),
+                      api: ChatCompletions.with({ baseURL: "https://example.test", metadataKey: "openai" }),
                     }),
                     {
                       capabilities: { tools: true, input: ["text"], output: ["text"] },

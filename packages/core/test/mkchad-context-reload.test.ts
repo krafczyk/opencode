@@ -3,7 +3,7 @@ import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { TestLLM } from "@opencode/ai/testing"
 import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/internal/protocols"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { LayerNodePlatform } from "../src/effect/app-node-platform"
 import { SessionRunnerModel } from "../src/session/runner/model"
 import { SessionExecution } from "../src/session/execution"
@@ -78,7 +78,7 @@ const it = testEffect(
                   LanguageModel.make({
                     id: "u11",
                     provider: "fixture",
-                    api: OpenAIChat.api.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+                    api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
                   }),
                   {
                     capabilities: { tools: true, input: ["text"], output: ["text"] },

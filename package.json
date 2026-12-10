@@ -10,7 +10,7 @@
     "schemaVersion": 1,
     "component": "workspace",
     "family": "mkchad-v2",
-    "upstreamCommit": "891bb1ba27226896e237752663fa4d9e5067ed1d",
+    "upstreamCommit": "d98c6c183c72d0f9aa66108721b2a27c04936df2",
     "preservedV1Commit": "6356184ac960c833dab7880edfac73c2d0c59935",
     "preservedV1Version": "1.18.35-mkchad.2",
     "preservedV1UpstreamCommit": "53d1eabb61e21162157817bf677da0a4ad3332e3",

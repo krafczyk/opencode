@@ -1974,6 +1974,7 @@ export function createData(config: CreateDataInput) {
        * Waits for earlier fills, coalesces repairs, and retains adjoining loaded pages and their cursor. A distinct
        * local after token queues a fresh read after an earlier control attempt; it is never sent to the server.
        * Live removals and retained-message changes win over older snapshots; later inbox admissions survive a revert.
+       * A concurrent revert whose boundary is absent from a nonempty read rejects rather than guessing ID order.
        * Returns current metadata, including live placement. Rejects read failure, deletion, cleanup or API change.
        * Does not reset instructions, clear visible history, change routing, retry a mutation or infer its receipt.
        */
@@ -2455,8 +2456,12 @@ export function createData(config: CreateDataInput) {
               ).flatMap((item) => (item ? [[item.id, item] as const] : [])),
             )
             if (!current()) return
-            const fetched = snapshot.filter(
-              (item) => !repair?.removed?.has(item.id) && (!repair?.revert || item.id < repair.revert),
+            const boundary = repair?.revert
+            const position = boundary ? snapshot.findIndex((item) => item.id === boundary) : snapshot.length
+            if (boundary && position === -1 && snapshot.length)
+              throw new Error("Transcript revert boundary changed during reconciliation; resync again")
+            const fetched = (boundary ? snapshot.slice(0, Math.max(0, position)) : snapshot).filter(
+              (item) => !repair?.removed?.has(item.id),
             )
             // Same protection as the pending sync: a re-fetch racing an
             // admission must not wipe its local transcript row.
@@ -2909,7 +2914,13 @@ export function createData(config: CreateDataInput) {
         repairs.get(details.data.sessionID)?.removed?.add(details.data.inboxID)
       if (details.type === "session.revert.committed") {
         const repair = repairs.get(details.data.sessionID)
-        if (repair) repair.revert = details.data.to
+        if (repair) {
+          repair.revert = details.data.to
+          const position = messageIndex.get(details.data.sessionID)?.get(details.data.to)
+          if (position !== undefined)
+            for (const item of store.session.message[details.data.sessionID]?.slice(position) ?? [])
+              repair.removed?.add(item.id)
+        }
       }
       handleEvent(details)
     }),

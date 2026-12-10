@@ -4088,15 +4088,7 @@ describe("SessionRunnerLLM", () => {
   })
 
   scenario("projects native compaction input and retained users without rewriting original messages", function* (s) {
-    s.currentModel = LanguageModel.make({
-      id: "native",
-      provider: "openai",
-      api: OpenAIResponses.api.with({
-        baseURL: "https://api.openai.com/v1",
-        metadataKey: "openai",
-        options: { native: { store: false, include: ["reasoning.encrypted_content"] } },
-      }),
-    })
+    s.currentModel = openai().model("native")
     modelLimits.set("native", { context: 11_000, output: 1_000 })
     s.compaction = { type: "native" }
     const hooks = yield* PluginHooks.Service

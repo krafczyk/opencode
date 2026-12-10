@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { checkCompatibility, source } from "../src/mkchad-provenance"
 
-const pin = "891bb1ba27226896e237752663fa4d9e5067ed1d"
+const pin = "d98c6c183c72d0f9aa66108721b2a27c04936df2"
 const peer = {
   schemaVersion: 1,
   family: "mkchad-v2",
@@ -21,7 +21,7 @@ describe("MkChad source provenance", () => {
     for (const [file, component] of selected) {
       const manifest = await Bun.file(new URL(file, root)).json()
       expect(manifest.name).toBe(component === "workspace" ? "opencode" : `@opencode/${component}`)
-      expect(manifest.version).toBe("2.4.5")
+      expect(manifest.version).toBe("2.5.1")
       expect(manifest.mkchad).toMatchObject({
         schemaVersion: 1,
         component,

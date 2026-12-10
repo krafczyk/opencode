@@ -4,7 +4,7 @@ import type { CommandInvocation } from "@opencode/plugin/effect/command"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import { fromPromise } from "@opencode/plugin/promise/adapter"
 import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/internal/protocols"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
@@ -63,7 +63,7 @@ const it = testEffect(
                   LanguageModel.make({
                     id: "served",
                     provider: "fixture",
-                    api: OpenAIChat.api.with({ baseURL: "https://fixture.invalid/v1", metadataKey: "fixture" }),
+                    api: ChatCompletions.with({ baseURL: "https://fixture.invalid/v1", metadataKey: "fixture" }),
                   }),
                   {
                     capabilities: { tools: true, input: ["text"], output: ["text"] },

@@ -2,6 +2,7 @@ import { describe, expect } from "bun:test"
 import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
 import { McpTool } from "@opencode/core/tool/mcp"
+import { MkChadControls } from "@opencode/schema/mkchad-controls"
 import { Effect, Layer } from "effect"
 import { testEffect } from "../lib/effect"
 import { permissionLayer } from "../lib/permission"
@@ -23,7 +24,9 @@ const setup = (flags = "mcp_apps", codemode = false) =>
       return undefined
     })
     const asked: Permission.AssertInput[] = []
-    const decision: { current: Effect.Effect<void, Permission.Error> } = { current: Effect.void }
+    const decision: { current: Effect.Effect<void, Permission.Error | MkChadControls.InProgress> } = {
+      current: Effect.void,
+    }
     const place = yield* (yield* world).open({
       servers: { charts: remote(server.url, { codemode }) },
       permission: permissionLayer({ assert: (input) => Effect.suspend(() => (asked.push(input), decision.current)) }),
@@ -41,6 +44,28 @@ const setup = (flags = "mcp_apps", codemode = false) =>
   })
 
 describe("MCP Apps", () => {
+  for (const scope of ["session", "location"] as const)
+    it.live(`refuses view actions during a ${scope} control before MCP I/O`, () =>
+      Effect.gen(function* () {
+        const { server, place, decision } = yield* setup()
+        let dispatched = 0
+        server.intercept((_, body) => {
+          if (body?.method === "tools/call" || body?.method === "resources/read") dispatched++
+          return undefined
+        })
+        decision.current = Effect.fail(new MkChadControls.InProgress({ scope }))
+        const call = yield* place.mcpTool
+          .appCall({ sessionID: SESSION, server: "charts", name: "refresh", args: {} })
+          .pipe(Effect.flip)
+        expect(call).toBeInstanceOf(McpTool.AppRefusedError)
+        const read = yield* place.mcpTool
+          .appResource({ sessionID: SESSION, server: "charts", uri: "docs://readme" })
+          .pipe(Effect.flip)
+        expect(read).toBeInstanceOf(McpTool.AppRefusedError)
+        expect(dispatched).toBe(0)
+      }),
+    )
+
   it.live("declare the extension, hide app-only tools from the model and record the view on calls", () =>
     Effect.gen(function* () {
       const { place, initialized, call } = yield* setup()

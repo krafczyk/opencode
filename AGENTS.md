@@ -5,9 +5,10 @@
 
 ## MkChad V2 Port Boundary
 
-- This branch ports the released `2.0.26` fork at `c0f406d5532e1751a1becca47389de157c03c2b6`
-  onto upstream `v2.4.5` (`891bb1ba27226896e237752663fa4d9e5067ed1d`).
-  Read `docs/mkchad/v245-port.md` for functional groups and current evidence.
+- This branch carries `mkchad-2.4.5` at `d0a061f056c0251d4d3bb06565b4781226361cf3`
+  onto upstream `v2.5.1` (`d98c6c183c72d0f9aa66108721b2a27c04936df2`).
+  Read `docs/mkchad/v251-port.md` for current evidence. `v245-port.md` records
+  historical functional groups and qualification; it does not qualify this branch.
 - Preserve the existing managed lifecycle, TLS/authentication, CE ownership,
   editor targeting, scoped controls, compaction and history contracts. Do not add
   security policy or unrelated native improvements as part of this port.
@@ -15,9 +16,12 @@
   `/api/info`, and explicit database selection, not native service replacement.
 - Use clean HOME, all XDG/cache/tmp/service roots and explicit `OPENCODE_DB`
   before executable checks. Never use live credentials/history or `dev:live`.
-- This task has an operator-approved storage/tool exception at
-  `/data1/matthew/mkchad-v1-v2/v245`, with local Bun 1.4.4 under `tools/bun-linux-x64`.
-  Run resource-intensive checks serially. Do not change deployed tools or pins.
+- The operator approved `/data1/matthew/mkchad-v1-v2/v251` for this task's
+  checkout, logs and disposable outputs after `/tmp` exhausted its inodes.
+  Reuse the existing manifest-pinned Bun 1.4.4 at
+  `/data1/matthew/mkchad-v1-v2/v245/tools/bun-linux-x64/bun`; the host Bun 1.4.2
+  is not the pinned toolchain. Run resource-intensive checks serially. Do not
+  change deployed tools or pins.
 - After public Protocol/Server API changes run both `generate` and
   `check:generated` in `packages/client`; never hand-edit generated clients.
 

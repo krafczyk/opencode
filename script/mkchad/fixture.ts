@@ -14,6 +14,8 @@ const tasks = [
   "/data1/matthew/mkchad-v1-v2/u8",
   "/data1/matthew/mkchad-v1-v2/v245/fixtures",
   "/data1/matthew/mkchad-v1-v2/v245/build",
+  "/data1/matthew/mkchad-v1-v2/v251/fixtures",
+  "/data1/matthew/mkchad-v1-v2/v251/build",
 ]
 
 /** Recorded owned child identity and retained logs; never authority to signal a PID after restart. */
@@ -41,7 +43,7 @@ export type FixtureEvidence = {
 
 /**
  * Create a new, exclusive absolute root beneath a declared U2/U3 task directory
- * or an explicitly authorized U8/v2.4.5 data-volume task directory.
+ * or an explicitly authorized U8/v2.4.5/v2.5.1 data-volume task directory.
  * Returns an async-disposable fixture with a frozen clean environment, local
  * deterministic provider, owned child handles and retained evidence.json/logs.
  * Throws on existing/out-of-scope roots or filesystem failures. Never reads the

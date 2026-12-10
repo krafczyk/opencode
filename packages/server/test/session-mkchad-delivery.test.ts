@@ -1,6 +1,6 @@
 import { expect } from "bun:test"
 import { AI, LanguageModel } from "../../ai/src/effect"
-import { OpenAIChat } from "../../ai/src/internal/protocols"
+import { ChatCompletions } from "../../ai/src/apis"
 import { TestAI, TestLLM } from "../../ai/src/testing"
 import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { Session } from "@opencode/core/session"
@@ -134,7 +134,7 @@ it.live("Server owns origin before actual provider/tool calls", () =>
       LanguageModel.make({
         id: "fixture",
         provider: "test",
-        api: OpenAIChat.api.with({ baseURL: "https://fixture.invalid/v1", metadataKey: "test" }),
+        api: ChatCompletions.with({ baseURL: "https://fixture.invalid/v1", metadataKey: "test" }),
       }),
       {
         capabilities: { tools: true, input: ["text"], output: ["text"] },

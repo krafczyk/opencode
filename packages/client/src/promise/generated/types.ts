@@ -17,6 +17,12 @@ export type AbsolutePath = string
 
 export type ProjectID = string
 
+export type MkChadControlsReloadLocationResult =
+  | { type: "completed" }
+  | { type: "refused"; reason: "stale_context" | "blocked" | "control_in_progress" }
+  | { type: "recovery_failed" }
+  | { type: "uncertain" }
+
 export type AgentID = string
 
 export type ProviderID = string
@@ -64,6 +70,8 @@ export type TokenUsageInfo = {
   cache: { read: number; write: number }
 }
 
+export type WorkspaceID = string
+
 export type RelativePath = string
 
 export type SessionMetadata = { [x: string]: JsonValue }
@@ -78,6 +86,25 @@ export type FileDiffInfo = {
   status: "added" | "deleted" | "modified"
   more?: true
 }
+
+export type MkChadControlsDirectoryRefusal =
+  | "stale_source"
+  | "blocked"
+  | "missing_directory"
+  | "not_directory"
+  | "not_git"
+  | "origin_missing"
+  | "origin_mismatch"
+
+export type MkChadControlsReloadContextResult =
+  | { type: "idle_complete" }
+  | { type: "interrupted_complete" }
+  | { type: "refused"; reason: "control_in_progress" }
+  | {
+      type: "failed_before_reset"
+      interrupted: boolean
+      reason: "quiescence_failed" | "quiescence_timeout" | "reset_failed"
+    }
 
 export type SessionsCursor = string
 
@@ -142,6 +169,21 @@ export type FormExternalField = { key: string; type: "external"; url: string; ti
 
 export type FormValue = string | number | "Infinity" | "-Infinity" | "NaN" | boolean | Array<string>
 
+export type MkChadControlsClassification =
+  | "primary_worktree"
+  | "recognized_worktree"
+  | "registered_directory"
+  | "unregistered"
+
+export type MkChadControlsControl = {
+  activity: "idle" | "active" | "unknown"
+  control: "none" | "session" | "location"
+  claims: number
+  jobs: number
+  pendingInputs: { queue: number; steer: number }
+  pendingInteractions: { permission: number; form: number }
+}
+
 export type SessionStatsToolTotals = { calls: number; succeeded: number; failed: number; unfinished: number }
 
 export type SessionStatsToolUsage = {
@@ -197,8 +239,6 @@ export type InstructionEntryKey = string
 export type EventID = string
 
 export type EventSeq = number
-
-export type WorkspaceID = string
 
 export type InstructionKey = string
 
@@ -614,6 +654,8 @@ export type UsageLimitsBudgetModel = { providerID: ProviderID; modelID: string; 
 
 export type SessionGenerateResponse = { data: { text: string; tokens: TokenUsageInfo; cost: MoneyUSD } }
 
+export type LocationRef = { directory: AbsolutePath; workspaceID?: WorkspaceID }
+
 export type FileSystemEntry = { path: RelativePath; type: "file" | "directory" }
 
 export type SessionRevert = {
@@ -869,8 +911,6 @@ export type InstructionEntryInfo = { key: InstructionEntryKey; value: JsonValue 
 export type InstructionEntrySnapshot = Array<{ key: InstructionEntryKey; value: JsonValue; removed: boolean }>
 
 export type EventLogSynced = { type: "log.synced"; aggregateID: string; seq?: EventSeq }
-
-export type LocationRef = { directory: AbsolutePath; workspaceID?: WorkspaceID }
 
 export type SessionMessageAssistantText1 = { type: "text"; text: string; native?: SessionMessageNative1 }
 
@@ -1459,91 +1499,13 @@ export type UsageLimitsBudget = {
   resetsAt: number
 }
 
-export type GenerateImageResult = {
-  images: Array<GenerateImageOutput2>
-  cost?: MoneyUSD
-  tokens?: GenerateUsage
-  native?: GenerateNative
-}
-
-export type SessionInboxUserPayload = {
-  text: string
-  files?: Array<PromptFileAttachment>
-  agents?: Array<PromptAgentAttachment>
-  skills?: Array<PromptSkillAttachment>
-  metadata?: { [x: string]: JsonValue }
-}
-
-export type SessionMessageUser = {
-  id: SessionMessageID
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number }
-  text: string
-  files?: Array<PromptFileAttachment>
-  agents?: Array<PromptAgentAttachment>
-  skills?: Array<PromptSkillAttachment>
-  type: "user"
-}
-
-export type SessionInboxUserPayload1 = {
-  text: string
-  files?: Array<PromptFileAttachment>
-  agents?: Array<PromptAgentAttachment>
-  skills?: Array<PromptSkillAttachment>
-  metadata?: { [x: string]: any }
-}
-
-export type SessionMessageToolStateCompleted = {
-  status: "completed"
-  input: { [x: string]: JsonValue }
-  content: [ToolContent, ...Array<ToolContent>]
-  metadata?: { [x: string]: JsonValue }
-}
-
-export type SessionMessageToolStateError = {
-  status: "error"
-  input: { [x: string]: JsonValue }
-  error: SessionStructuredError
-  content?: [ToolContent, ...Array<ToolContent>]
-  metadata?: { [x: string]: JsonValue }
-}
-
-export type FormField =
-  | FormStringField
-  | FormNumberField
-  | FormIntegerField
-  | FormBooleanField
-  | FormMultiselectField
-  | FormExternalField
-
-export type FormState =
-  | { status: "pending" }
-  | { status: "answered"; answer: FormAnswer }
-  | { status: "cancelled"; message?: string }
-
-export type SessionContextUsageBucketItem = {
-  id: string
-  label: string
-  tokens: number
-  chars: number
-  ref?: SessionContextUsageItemRef
-  inTok?: number
-  outTok?: number
-}
-
-export type SessionContextUsageRawPart = {
-  index: number
-  slot: SessionContextUsageRawSlot
-  wire: string
-  role: SessionContextUsageRawRole
-  category: SessionContextUsageBucketID
-  title: string
-  chars: number
-  tokens: number
-  offsetTokens: number
-  meta?: string
-  ref?: SessionContextUsageItemRef
-  text?: string
+export type MkChadControlsInspection = {
+  session: { id: SessionID; location: LocationRef }
+  project: { id: ProjectID; primaryDirectory: AbsolutePath }
+  location: { classification: MkChadControlsClassification; root?: AbsolutePath }
+  directories: Array<{ directory: AbsolutePath; classification: MkChadControlsClassification }>
+  counts: { userPrompts: number; completedAssistantResponses: number }
+  control: MkChadControlsControl
 }
 
 export type SessionAgentSelected = {
@@ -1573,7 +1535,13 @@ export type SessionMoved = {
   type: "session.moved"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
-  data: { sessionID: SessionID; location: LocationRef; projectID: ProjectID; subpath?: RelativePath }
+  data: {
+    sessionID: SessionID
+    location: LocationRef
+    projectID: ProjectID
+    subpath?: RelativePath
+    directoryControl?: { root: AbsolutePath }
+  }
 }
 
 export type SessionRenamed = {
@@ -1634,22 +1602,6 @@ export type SessionDeleted = {
   durable: { aggregateID: string; seq: EventSeq; version: 2 }
   location?: LocationRef
   data: { sessionID: SessionID }
-}
-
-export type SessionForked = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.forked"
-  durable: { aggregateID: string; seq: EventSeq; version: 2 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    parentID: SessionID
-    boundary: SessionForkBoundary
-    instructions?: { [x: InstructionKey]: InstructionHash }
-    instructionEntries?: InstructionEntrySnapshot
-  }
 }
 
 export type SessionInboxDelivered = {
@@ -1734,6 +1686,16 @@ export type SessionInstructionsUpdated = {
   data: { sessionID: SessionID; delta: { [x: string]: InstructionHash | "removed" }; text?: string }
 }
 
+export type SessionInstructionsReset = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.instructions.reset"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID }
+}
+
 export type SessionSynthetic = {
   id: EventID
   created: number
@@ -1752,30 +1714,6 @@ export type SessionSkillActivated = {
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: { sessionID: SessionID; id: SkillID; name: SkillName; text: string }
-}
-
-export type SessionShellStarted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.shell.started"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; shell: ShellInfo }
-}
-
-export type SessionShellEnded = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.shell.ended"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    shell: ShellInfo
-    output: { output: string; cursor: number; size: number; truncated: boolean }
-  }
 }
 
 export type SessionStepStarted = {
@@ -2014,16 +1952,6 @@ export type SessionCompactionFailed = {
     cost?: MoneyUSD
     tokens?: TokenUsageInfo
   }
-}
-
-export type SessionRevertStaged = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.revert.staged"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; revert: SessionRevert }
 }
 
 export type SessionRevertCleared = {
@@ -2327,15 +2255,6 @@ export type PersistentPtyRemoved = {
   data: { sessionID: SessionID; ptyID: PtyID }
 }
 
-export type ShellCreated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "shell.created"
-  location?: LocationRef
-  data: { info: ShellInfo }
-}
-
 export type ShellExited = {
   id: EventID
   created: number
@@ -2565,6 +2484,152 @@ export type ExperimentalSpaceDeleted = {
   type: "experimental.space.deleted"
   location?: LocationRef
   data: { space: SpaceName; key: SpaceKey; revision: SpaceRevision }
+}
+
+export type SessionRevertStaged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.revert.staged"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; revert: SessionRevert }
+}
+
+export type GenerateImageResult = {
+  images: Array<GenerateImageOutput2>
+  cost?: MoneyUSD
+  tokens?: GenerateUsage
+  native?: GenerateNative
+}
+
+export type SessionInboxUserPayload = {
+  text: string
+  files?: Array<PromptFileAttachment>
+  agents?: Array<PromptAgentAttachment>
+  skills?: Array<PromptSkillAttachment>
+  metadata?: { [x: string]: JsonValue }
+}
+
+export type SessionMessageUser = {
+  id: SessionMessageID
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number }
+  text: string
+  files?: Array<PromptFileAttachment>
+  agents?: Array<PromptAgentAttachment>
+  skills?: Array<PromptSkillAttachment>
+  type: "user"
+}
+
+export type SessionInboxUserPayload1 = {
+  text: string
+  files?: Array<PromptFileAttachment>
+  agents?: Array<PromptAgentAttachment>
+  skills?: Array<PromptSkillAttachment>
+  metadata?: { [x: string]: any }
+}
+
+export type SessionShellStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.shell.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; shell: ShellInfo }
+}
+
+export type SessionShellEnded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.shell.ended"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    shell: ShellInfo
+    output: { output: string; cursor: number; size: number; truncated: boolean }
+  }
+}
+
+export type ShellCreated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "shell.created"
+  location?: LocationRef
+  data: { info: ShellInfo }
+}
+
+export type SessionMessageToolStateCompleted = {
+  status: "completed"
+  input: { [x: string]: JsonValue }
+  content: [ToolContent, ...Array<ToolContent>]
+  metadata?: { [x: string]: JsonValue }
+}
+
+export type SessionMessageToolStateError = {
+  status: "error"
+  input: { [x: string]: JsonValue }
+  error: SessionStructuredError
+  content?: [ToolContent, ...Array<ToolContent>]
+  metadata?: { [x: string]: JsonValue }
+}
+
+export type FormField =
+  | FormStringField
+  | FormNumberField
+  | FormIntegerField
+  | FormBooleanField
+  | FormMultiselectField
+  | FormExternalField
+
+export type FormState =
+  | { status: "pending" }
+  | { status: "answered"; answer: FormAnswer }
+  | { status: "cancelled"; message?: string }
+
+export type SessionContextUsageBucketItem = {
+  id: string
+  label: string
+  tokens: number
+  chars: number
+  ref?: SessionContextUsageItemRef
+  inTok?: number
+  outTok?: number
+}
+
+export type SessionContextUsageRawPart = {
+  index: number
+  slot: SessionContextUsageRawSlot
+  wire: string
+  role: SessionContextUsageRawRole
+  category: SessionContextUsageBucketID
+  title: string
+  chars: number
+  tokens: number
+  offsetTokens: number
+  meta?: string
+  ref?: SessionContextUsageItemRef
+  text?: string
+}
+
+export type SessionForked = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.forked"
+  durable: { aggregateID: string; seq: EventSeq; version: 2 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    parentID: SessionID
+    boundary: SessionForkBoundary
+    instructions?: { [x: InstructionKey]: InstructionHash }
+    instructionEntries?: InstructionEntrySnapshot
+  }
 }
 
 export type SessionToolSuccess = {
@@ -2829,6 +2894,25 @@ export type ModelInfo = {
 }
 
 export type SessionInfo = {
+  id: SessionID
+  parentID?: SessionID
+  fork?: { sessionID: SessionID; boundary: SessionForkBoundary }
+  projectID: ProjectID
+  agent?: AgentID
+  model?: ModelRef
+  cost: MoneyUSD
+  tokens: TokenUsageInfo
+  outcome?: "succeeded" | "failed" | "interrupted"
+  time: { created: number; updated: number; busy?: number; idle?: number; viewed?: number; archived?: number }
+  title?: string
+  location: LocationRef
+  subpath?: RelativePath
+  metadata?: SessionMetadata
+  permissions?: PermissionRuleset
+  revert?: SessionRevert
+}
+
+export type SessionInfo1 = {
   id: SessionID
   parentID?: SessionID
   fork?: { sessionID: SessionID; boundary: SessionForkBoundary }
@@ -3162,6 +3246,12 @@ export type SessionInboxUser = {
   delivery: SessionInboxDelivery
 }
 
+export type SessionInboxItem =
+  | { type: "user"; payload: SessionInboxUserPayload1; delivery: SessionInboxDelivery }
+  | { type: "synthetic"; payload: SessionInboxSyntheticPayload1; delivery: SessionInboxDelivery }
+  | { type: "compaction"; payload: SessionInboxCompactionPayload; delivery: SessionInboxDelivery }
+  | { type: "move"; payload: SessionInboxMovePayload1; delivery: SessionInboxDelivery }
+
 export type SessionMessageAssistantTool = {
   type: "tool"
   id: string
@@ -3195,12 +3285,6 @@ export type SessionContextUsageRawInfo = {
   measuredPrompt: number
   parts: Array<SessionContextUsageRawPart>
 }
-
-export type SessionInboxItem =
-  | { type: "user"; payload: SessionInboxUserPayload1; delivery: SessionInboxDelivery }
-  | { type: "synthetic"; payload: SessionInboxSyntheticPayload1; delivery: SessionInboxDelivery }
-  | { type: "compaction"; payload: SessionInboxCompactionPayload; delivery: SessionInboxDelivery }
-  | { type: "move"; payload: SessionInboxMovePayload1; delivery: SessionInboxDelivery }
 
 export type SessionMessageAssistantTool1 = {
   type: "tool"
@@ -3268,8 +3352,14 @@ export type AgentInfo = {
   permissions: PermissionRuleset
 }
 
+export type MkChadControlsChangeDirectoryResult =
+  | { type: "completed"; session: SessionInfo }
+  | { type: "noop"; session: SessionInfo }
+  | { type: "refused"; reason: MkChadControlsDirectoryRefusal }
+  | { type: "precommit_failed" }
+
 export type SessionsResponse = {
-  data: Array<SessionInfo>
+  data: Array<SessionInfo1>
   cursor: { previous?: SessionsCursor | null; next?: SessionsCursor | null }
 }
 
@@ -3295,6 +3385,16 @@ export type AutomationInfo = {
 }
 
 export type SessionInboxInfo = SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction | SessionInboxMove
+
+export type SessionInboxEnqueued = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.inbox.enqueued"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; inboxID: SessionMessageID; item: SessionInboxItem }
+}
 
 export type SessionMessageAssistant = {
   id: SessionMessageID
@@ -3343,16 +3443,6 @@ export type SessionContextUsageInfo = {
   prompt: SessionContextUsagePrompt
   buckets: Array<SessionContextUsageBucket>
   steps: Array<SessionContextUsageStep>
-}
-
-export type SessionInboxEnqueued = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.inbox.enqueued"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; inboxID: SessionMessageID; item: SessionInboxItem }
 }
 
 export type SessionMessageAssistantContentEncoded =
@@ -3407,7 +3497,7 @@ export type FormCreated = {
   data: { form: FormInfo1 }
 }
 
-export type SessionTransferData = { info: SessionInfo; messages: Array<SessionMessageInfo> }
+export type SessionTransferData = { info: SessionInfo1; messages: Array<SessionMessageInfo> }
 
 export type SessionMessagesResponse = {
   data: Array<SessionMessageInfo>
@@ -3444,6 +3534,7 @@ export type SessionEventDurable =
   | SessionExecutionFailed
   | SessionExecutionInterrupted
   | SessionInstructionsUpdated
+  | SessionInstructionsReset
   | SessionSynthetic
   | SessionSkillActivated
   | SessionShellStarted
@@ -3504,6 +3595,7 @@ export type V2Event =
   | SessionExecutionFailed
   | SessionExecutionInterrupted
   | SessionInstructionsUpdated
+  | SessionInstructionsReset
   | SessionSynthetic
   | SessionSkillActivated
   | SessionShellStarted
@@ -3609,6 +3701,14 @@ export type LocationNotFoundError = {
 export const isLocationNotFoundError = (value: unknown): value is LocationNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "LocationNotFoundError"
 
+export type SessionNotFoundError = {
+  readonly _tag: "SessionNotFoundError"
+  readonly sessionID: string
+  readonly message: string
+}
+export const isSessionNotFoundError = (value: unknown): value is SessionNotFoundError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "SessionNotFoundError"
+
 export type ServiceUnavailableError = {
   readonly _tag: "ServiceUnavailableError"
   readonly message: string
@@ -3637,13 +3737,13 @@ export type InvalidCursorError = { readonly _tag: "InvalidCursorError"; readonly
 export const isInvalidCursorError = (value: unknown): value is InvalidCursorError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "InvalidCursorError"
 
-export type SessionNotFoundError = {
-  readonly _tag: "SessionNotFoundError"
-  readonly sessionID: string
+export type ConflictError = {
+  readonly _tag: "ConflictError"
   readonly message: string
+  readonly resource?: string | undefined
 }
-export const isSessionNotFoundError = (value: unknown): value is SessionNotFoundError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "SessionNotFoundError"
+export const isConflictError = (value: unknown): value is ConflictError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ConflictError"
 
 export type MessageNotFoundError = {
   readonly _tag: "MessageNotFoundError"
@@ -3653,14 +3753,6 @@ export type MessageNotFoundError = {
 }
 export const isMessageNotFoundError = (value: unknown): value is MessageNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "MessageNotFoundError"
-
-export type ConflictError = {
-  readonly _tag: "ConflictError"
-  readonly message: string
-  readonly resource?: string | undefined
-}
-export const isConflictError = (value: unknown): value is ConflictError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ConflictError"
 
 export type SkillLoadError = { readonly _tag: "SkillLoadError"; readonly skill: string; readonly message: string }
 export const isSkillLoadError = (value: unknown): value is SkillLoadError =>
@@ -3948,6 +4040,13 @@ export type LocationGetInput = { readonly location?: { readonly directory?: stri
 
 export type LocationGetOutput = LocationPublicInfo
 
+export type LocationReloadSelectedInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly sessionID: string
+}
+
+export type LocationReloadSelectedOutput = { data: MkChadControlsReloadLocationResult }["data"]
+
 export type LocationReloadOutput = void
 
 export type AgentListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
@@ -3986,6 +4085,18 @@ export type PluginUpdateInput = {
 
 export type PluginUpdateOutput = void
 
+export type SessionChangeDirectoryInput = {
+  readonly sessionID: string
+  readonly expectedSource: string
+  readonly destination: string
+}
+
+export type SessionChangeDirectoryOutput = { data: MkChadControlsChangeDirectoryResult }["data"]
+
+export type SessionReloadContextInput = { readonly sessionID: string }
+
+export type SessionReloadContextOutput = { data: MkChadControlsReloadContextResult }["data"]
+
 export type SessionListInput = {
   readonly limit?: number | undefined
   readonly order?: "asc" | "desc" | undefined
@@ -4014,13 +4125,13 @@ export type SessionCreateInput = {
     | undefined
 }
 
-export type SessionCreateOutput = { data: SessionInfo }["data"]
+export type SessionCreateOutput = { data: SessionInfo1 }["data"]
 
 export type SessionActiveOutput = { data: { [x: SessionID]: SessionActive } }["data"]
 
 export type SessionGetInput = { readonly sessionID: string }
 
-export type SessionGetOutput = { data: SessionInfo }["data"]
+export type SessionGetOutput = { data: SessionInfo1 }["data"]
 
 export type SessionRemoveInput = { readonly sessionID: string }
 
@@ -4028,7 +4139,7 @@ export type SessionRemoveOutput = void
 
 export type SessionForkInput = { readonly sessionID: string; readonly before?: string | undefined }
 
-export type SessionForkOutput = { data: SessionInfo }["data"]
+export type SessionForkOutput = { data: SessionInfo1 }["data"]
 
 export type SessionSwitchAgentInput = { readonly sessionID: string; readonly agent: string }
 
@@ -4468,6 +4579,10 @@ export type SessionViewInput = { readonly sessionID: string; readonly idle: numb
 
 export type SessionViewOutput = void
 
+export type SessionInspectInput = { readonly sessionID: string }
+
+export type SessionInspectOutput = { data: MkChadControlsInspection }["data"]
+
 export type ExperimentalSessionStatsInput = {
   readonly from?: number | undefined
   readonly to?: number | undefined
@@ -4534,7 +4649,7 @@ export type ExperimentalSessionImportInput = {
   readonly location?: { readonly directory: string } | null | undefined
 }
 
-export type ExperimentalSessionImportOutput = { data: SessionInfo }["data"]
+export type ExperimentalSessionImportOutput = { data: SessionInfo1 }["data"]
 
 export type ExperimentalSessionExportInput = { readonly sessionID: string; readonly sanitize?: boolean | undefined }
 
@@ -5119,6 +5234,7 @@ export type EventSubscribeInput = {
         | "session.execution.failed"
         | "session.execution.interrupted"
         | "session.instructions.updated"
+        | "session.instructions.reset"
         | "session.synthetic"
         | "session.skill.activated"
         | "session.shell.started"

@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing"
 import { eq, sql } from "drizzle-orm"
 import { TestLLM } from "@opencode/ai/testing"
 import { LanguageModel } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/internal/protocols"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { AppNodeBuilder } from "../src/effect/app-node-builder"
@@ -57,7 +57,7 @@ const replacements = [
   SessionRunnerModel.node.replace(Layer.succeed(SessionRunnerModel.Service, {
     select: (session) => Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID: session.id })),
     resolve: () => Effect.succeed(SessionRunnerModel.resolved(LanguageModel.make({
-      id: "u12", provider: "fixture", api: OpenAIChat.api.with({ baseURL: "https://example.test", metadataKey: "openai" }),
+      id: "u12", provider: "fixture", api: ChatCompletions.with({ baseURL: "https://example.test", metadataKey: "openai" }),
     }), { capabilities: { tools: true, input: ["text"], output: ["text"] }, cost: [], limit: { context: 200_000, output: 32_000 } })),
   })),
 ]

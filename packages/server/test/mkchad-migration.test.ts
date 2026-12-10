@@ -25,6 +25,7 @@ import { ServerFetch } from "../src/fetch"
 import { seedHistory, summaryClient, summaryModel } from "../../core/test/fixture/migration"
 
 for (const format of ["legacy", "released"] as const)
+  // Seeding replays the real migration registry as durable SQLite transactions on the data volume.
   it.live(`Bun ${format} history survives authenticated Client reads, native compaction and candidate reopen`, () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
@@ -180,4 +181,5 @@ for (const format of ["legacy", "released"] as const)
         }),
       )
     }),
+    { timeout: 30_000 },
   )

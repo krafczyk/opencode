@@ -2285,9 +2285,23 @@ test("a kept message that was still running is read again", async () => {
   }
 })
 
-test.each(["revert", "completion"] as const)(
+test.each(["revert", "completion", "queued-revert", "automation-revert", "missing-revert"] as const)(
   "exact reconciliation preserves a live %s during a retained-message read",
   async (change) => {
+    const reverted = change !== "completion"
+    const boundary =
+      change === "queued-revert"
+        ? "msg_000"
+        : change === "automation-revert"
+          ? "msg_aut_cut"
+          : change === "missing-revert"
+            ? "msg_010"
+            : "msg_026"
+    const end = change === "missing-revert" ? 9 : 25
+    const history = (end: number) =>
+      notes(6, end).map((item) =>
+        item.id === "msg_026" && change !== "missing-revert" ? { ...item, id: boundary } : item,
+      )
     const requested = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
     const tool: SessionMessageInfo = {
@@ -2306,12 +2320,12 @@ test.each(["revert", "completion"] as const)(
         },
       ],
     }
-    const setup = transcript([...notes(1, 4), tool, ...notes(6, 30)])
+    const setup = transcript([...notes(1, 4), tool, ...history(30)])
     try {
       await setup.data.session.message.sync("ses_refresh")
       await setup.data.session.message.loadMore("ses_refresh", { all: true })
       const oldest = setup.data.session.message.get("ses_refresh", "msg_001")
-      setup.server.messages = [...notes(1, 4), tool, ...notes(6, 33)]
+      setup.server.messages = [...notes(1, 4), tool, ...history(33)]
       setup.server.requests.length = 0
       setup.server.hold = (request) => {
         if (request !== "message/msg_005") return
@@ -2321,13 +2335,13 @@ test.each(["revert", "completion"] as const)(
       const repair = setup.data.session.reconcile("ses_refresh", { after: {} })
       await requested.promise
       setup.emit(
-        change === "revert"
+        reverted
           ? {
               id: "evt_revert_held",
               created: 40,
               type: "session.revert.committed",
               durable: { aggregateID: "ses_refresh", seq: 1, version: 1 },
-              data: { sessionID: "ses_refresh", to: "msg_026" },
+              data: { sessionID: "ses_refresh", to: boundary },
             }
           : {
               id: "evt_complete_held",
@@ -2343,14 +2357,15 @@ test.each(["revert", "completion"] as const)(
               },
             },
       )
-      if (change === "revert") expect(setup.ids()).toEqual(notes(1, 25).map((item) => item.id))
+      if (reverted) expect(setup.ids()).toEqual(notes(1, end).map((item) => item.id))
       else
         expect(setup.data.session.message.get("ses_refresh", tool.id)).toMatchObject({
           content: [{ state: { status: "completed" } }],
         })
       release.resolve()
-      await repair
-      expect(setup.ids()).toEqual(notes(1, change === "revert" ? 25 : 33).map((item) => item.id))
+      if (change === "missing-revert") await expect(repair).rejects.toThrow("revert boundary changed")
+      else await repair
+      expect(setup.ids()).toEqual(notes(1, reverted ? end : 33).map((item) => item.id))
       if (change === "completion")
         expect(setup.data.session.message.get("ses_refresh", tool.id)).toMatchObject({
           content: [{ state: { status: "completed", content: [{ type: "text", text: "done" }] } }],

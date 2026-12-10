@@ -29,7 +29,9 @@ export const namespace = (server: string) => normalizedName({ name: server })
 export const name = (server: string, tool: string) =>
   effectiveName({ name: tool, options: { namespace: namespace(server) } })
 
-/** Why an MCP App's view could not read a resource or call a tool, which goes back to the view. */
+/** Why an MCP App's view could not read a resource or call a tool, including temporary control-fence refusal.
+ * Carries a displayable message back to the view; admission refusals do not dispatch the action.
+ */
 export class AppRefusedError extends Schema.TaggedError<AppRefusedError>()("McpTool.AppRefusedError", {
   message: Schema.String,
 }) {}
@@ -42,7 +44,8 @@ export interface Interface {
   readonly flush: Effect.Effect<void>
   /**
    * Experimental: reads a resource for an MCP App's view in a Session. A view reads its server's `ui://` resources
-   * freely; any other resource asks as `opencode_read_mcp_resource` does.
+   * freely; any other resource asks as `opencode_read_mcp_resource` does. Disabled Apps, permission refusals and
+   * control-fenced permission admission fail with AppRefusedError before resource dispatch.
    */
   readonly appResource: (input: {
     readonly sessionID: Session.ID
@@ -52,6 +55,7 @@ export interface Interface {
   /**
    * Experimental: calls a tool for an MCP App's view in a Session, asking as the model's call of it would. Only tools
    * the server lets its app call run; a failed call is a result with `isError`, as the view expects.
+   * Disabled Apps, permission refusals and control-fenced admission fail with AppRefusedError before tool dispatch.
    */
   readonly appCall: (input: {
     readonly sessionID: Session.ID
@@ -214,6 +218,8 @@ export const layer = Layer.effect(
         Effect.catchTags({
           "Permission.BlockedError": (error) => Effect.fail(refuse(error.message)),
           "Permission.CorrectedError": (error) => Effect.fail(refuse(error.feedback)),
+          "MkChadControls.InProgress": (error) =>
+            Effect.fail(refuse(`A ${error.scope} control is in progress; try again after it finishes`)),
         }),
       )
     const enabled = apps ? Effect.void : Effect.fail(refuse("MCP Apps are not enabled"))

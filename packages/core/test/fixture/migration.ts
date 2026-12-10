@@ -2,7 +2,7 @@ import path from "node:path"
 import { SqliteClient } from "@effect/sql-sqlite-bun"
 import { TestAI } from "@opencode/ai/testing"
 import { LanguageModel, StreamEvent } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/internal/protocols"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { EffectDrizzleSqlite } from "@opencode/core/database/drizzle"
 import { DatabaseMigration } from "@opencode/core/database/migration"
 import { migrations } from "@opencode/core/database/migration.gen"
@@ -29,7 +29,7 @@ export const summaryModel = SessionRunnerModel.resolved(
   LanguageModel.make({
     id: "test",
     provider: "test",
-    api: OpenAIChat.api.with({ baseURL: "https://unused.invalid", metadataKey: "test" }),
+    api: ChatCompletions.with({ baseURL: "https://unused.invalid", metadataKey: "test" }),
   }),
   {
     capabilities: { tools: true, input: ["text"], output: ["text"] },
