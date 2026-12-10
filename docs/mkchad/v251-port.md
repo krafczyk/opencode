@@ -1,5 +1,10 @@
 # MkChad v2.5.1 adaptation
 
+The follow-up [native TUI control-adapter fix](v251-controls.md) restores the
+plugin capture/reconciliation interface absent from the published
+`2.5.1-mkchad.1` executable. The original adaptation evidence below remains
+historical; it does not qualify that follow-up or relabel the `.1` artifact.
+
 This branch rebases the 47 fork commits from `mkchad-2.4.5` at
 `d0a061f056c0251d4d3bb06565b4781226361cf3` onto upstream tag `v2.5.1`,
 `d98c6c183c72d0f9aa66108721b2a27c04936df2`. The original fork branch and

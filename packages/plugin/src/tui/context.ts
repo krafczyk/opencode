@@ -549,6 +549,34 @@ export interface UI {
 /** Inline math's TeX, without delimiters, as one row of text; undefined shows the TeX as typed. */
 export type InlineMathRenderer = (tex: string) => string | undefined
 
+/** Read-only native repair shared by direct MkChad controls; it never dispatches or retries a mutation. */
+export interface MkchadReconciliation {
+  /**
+   * Capture the selected Session, generated client and plugin-activation lifetime.
+   * @returns Undefined outside an active selected Session; otherwise a handle whose
+   * current() revokes dispatch and feedback after selection, API, activation or host disposal.
+   * Capturing does not perform I/O or start Session work.
+   */
+  captureSession():
+    | {
+        readonly sessionID: string
+        readonly client: OpenCodeClient
+        /** Recheck before dispatch and after awaited inspection, dialogs and mutation responses. */
+        current(): boolean
+        /**
+         * Force native Session/history and authoritative Location reads, then route only a current target.
+         * @returns Completed for successful reads, stale for a revoked target, or failed with its read cause.
+         * Updates the original shared cache without replaying mutations; no result proves a lost mutation receipt.
+         */
+        reconcile(): Promise<
+          | { readonly type: "completed"; readonly session: SessionInfo }
+          | { readonly type: "stale" }
+          | { readonly type: "failed"; readonly cause: unknown }
+        >
+      }
+    | undefined
+}
+
 export interface Context {
   readonly options: Readonly<Record<string, any>>
   readonly location: LocationRef | undefined
@@ -556,6 +584,8 @@ export interface Context {
   readonly renderer: CliRenderer
   readonly client: OpenCodeClient
   readonly data: Data
+  /** Optional on stock/older hosts. Direct MkChad adapters require this native capture/repair boundary. */
+  readonly mkchad?: MkchadReconciliation
   readonly attention: Attention
   readonly theme: ResolvedTheme
   readonly themeMode: "dark" | "light"

@@ -45,6 +45,8 @@ import { useStorage } from "../context/storage"
 import { useSessionTabs } from "../context/session-tabs"
 import { useOptionalPanel } from "../context/panel"
 import { useLocal } from "../context/local"
+import { useEditorContext } from "../context/editor"
+import { createMkchadReconciliation } from "../mkchad-reconcile"
 import { errorMessage } from "../util/error"
 import { abbreviateHome } from "../util/path-format"
 
@@ -80,21 +82,38 @@ export type Registry = {
   active(): boolean
 }
 
-// The host services a plugin context adapts. Collected once by the provider
-// (hooks must run during component setup) and shared by every activation.
+/**
+ * Collect native services once inside the plugin provider's Solid owner.
+ * @returns Shared host services and read-only selected-Session repair; owner cleanup
+ * revokes captures. Uses the existing Client cache and Location/editor routing, never a plugin cache.
+ */
 export function usePluginHost() {
+  const client = useClient()
+  const data = useData()
+  const route = useRoute()
+  const location = useLocation()
+  const editor = useEditorContext()
   return {
     owner: getOwner(),
     renderer: useRenderer(),
-    client: useClient(),
-    data: useData(),
-    route: useRoute(),
+    client,
+    data,
+    route,
+    mkchad: createMkchadReconciliation({
+      data,
+      api: () => client.api,
+      selected: () => (route.data.type === "session" ? route.data.sessionID : undefined),
+      route: (ref) => {
+        location.set(ref)
+        editor.reconnect(ref.directory)
+      },
+    }),
     keymap: Keymap.use(),
     shortcuts: Keymap.useShortcuts(),
     keymapState: Keymap.useState(),
     app: useTuiApp(),
     paths: useTuiPaths(),
-    location: useLocation(),
+    location,
     themes: useThemes(),
     dialog: useDialog(),
     toast: useToast(),
@@ -106,9 +125,13 @@ export function usePluginHost() {
   }
 }
 
-// Build the API surface handed to one plugin activation: host services
-// adapted to the plugin contract, with everything registered through it
-// unwinding via `owned` when the activation is disposed.
+/**
+ * Adapt shared native services to one plugin activation.
+ * @param input Host services, plugin ID/options, cleanup owner and contribution registry.
+ * @returns The plugin Context; captured control handles are revoked by registry deactivation
+ * or cleanup and cannot revive when a later activation reuses the same plugin ID.
+ * Registrations append their cleanup to owned; existing validation errors propagate to setup.
+ */
 export function createPluginContext(input: {
   host: ReturnType<typeof usePluginHost>
   id: string
@@ -183,6 +206,9 @@ export function createPluginContext(input: {
     renderer: host.renderer,
     client: host.client.api,
     data: host.data,
+    mkchad: {
+      captureSession: () => host.mkchad.captureSession(() => cleanups !== undefined && input.registry.active()),
+    },
     attention: host.attention,
     get theme() {
       return host.themes.current
