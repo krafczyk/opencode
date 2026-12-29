@@ -1,5 +1,5 @@
 // CommonMark 0.31.2 block parser: a line-by-line port of commonmark.js `blocks.js`, extended with GFM tables and
-// OpenCode's `$$`/`$` display-math blocks. The parser is persistent: complete lines are incorporated once, and the
+// OpenCode's dollar and bracket display-math blocks. The parser is persistent: complete lines are incorporated once, and the
 // streaming tail is produced by forking only the open spine (the open last-child chain) of the tree.
 import { unescapeString } from "./entities"
 import { CLOSETAG, OPENTAG, parseReference, type RefMap } from "./inline"
@@ -189,6 +189,7 @@ function isMaybeSpecial(c: number, ext: boolean): boolean {
     case 0x7c: // |
     case 0x3a: // :
     case 0x24: // $
+    case 0x5c: // \
       return ext
     default:
       return c >= 0x30 && c <= 0x39
@@ -489,7 +490,11 @@ export class BlockParser {
       case "table":
         return this.blank ? 1 : 0
       case "math_block": {
-        if (container.mathLines > 0 && ln.slice(this.offset) === container.mathDelimiter) {
+        const closed =
+          container.mathDelimiter === "\\["
+            ? ln.slice(this.offset).trim() === "\\]"
+            : ln.slice(this.offset) === container.mathDelimiter
+        if (container.mathLines > 0 && closed) {
           container.mathClosed = true
           this.finalize(container, this.lineNumber)
           return 2
@@ -771,15 +776,15 @@ export class BlockParser {
         return 0
       }
       case 9: {
-        // OpenCode display math: `$$` or `$` alone on a line, closed by the same delimiter alone on a line
-        if (!this.options.math || this.indent !== 0 || this.tip.type === "paragraph" || container.type === "paragraph") {
-          return 0
-        }
+        // Bracket display math can interrupt prose; dollar blocks keep their existing paragraph boundary rules.
         const rest = this.currentLine.slice(this.nextNonspace)
-        if ((rest === "$$" || rest === "$") && !this.disallowMath.has(this.lineNumber)) {
+        const bracket = rest.trimEnd() === "\\["
+        if (!this.options.math || this.indented) return 0
+        if (!bracket && (this.indent !== 0 || this.tip.type === "paragraph" || container.type === "paragraph")) return 0
+        if ((bracket || rest === "$$" || rest === "$") && !this.disallowMath.has(this.lineNumber)) {
           this.closeUnmatchedBlocks()
           const b = this.addChild("math_block", this.nextNonspace)
-          b.mathDelimiter = rest
+          b.mathDelimiter = bracket ? "\\[" : rest
           b.mathLines = -1
           this.advanceOffset(this.currentLine.length - this.offset, false)
           return 2

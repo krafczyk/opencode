@@ -1297,17 +1297,25 @@ test("preserves streamed math through completion and a fresh render", async ({ p
   await expect(markdown.locator(".katex")).toHaveCount(1)
   await expect(markdown.locator(".katex-mathml")).toContainText("P(x_{t+1})")
   expect(await markdown.locator(".katex").evaluate((element) => element.nextSibling?.textContent ?? "")).toBe("")
-  await harness.getByLabel("Markdown text").fill("Formula: \\(P(x_{t+1})\\) and \\(w^{*}\\).\n\n$$\nx^2 + y^2\n$$\n")
-  await expect(markdown.locator(".katex")).toHaveCount(3)
-  await expect(markdown.locator(".katex-display")).toHaveCount(1)
-  await expect(markdown.locator(".katex-mathml")).toContainText(["P(x_{t+1})", "w^{*}", "x^2 + y^2"])
-  await expect(markdown.locator(".katex-error, em, strong")).toHaveCount(0)
+  await harness.getByLabel("Markdown text").fill(
+    "Formula: \\(P(x_{t+1})\\) and \\(w^{*}\\).\n\n$$\nx^2 + y^2\n$$\n\n\\[T(m)=a+b\\frac{m}{1000}\\]\n\nAt the next knot:\n\\[\nT_{k+1}\n=\nT_k+b_k\\frac{m_{k+1}-m_k}{1000}\n\n+ c\n\\]\n",
+  )
+  await expect(markdown.locator(".katex")).toHaveCount(5)
+  await expect(markdown.locator(".katex-display")).toHaveCount(3)
+  await expect(markdown.locator(".katex-mathml")).toContainText([
+    "P(x_{t+1})",
+    "w^{*}",
+    "x^2 + y^2",
+    "T(m)=a+b\\frac{m}{1000}",
+    "T_{k+1} = T_k+b_k\\frac{m_{k+1}-m_k}{1000} + c",
+  ])
+  await expect(markdown.locator(".katex-error, em, strong, h1, ul")).toHaveCount(0)
   await harness.getByLabel("Streaming").uncheck()
-  await expect(markdown.locator(".katex")).toHaveCount(3)
+  await expect(markdown.locator(".katex")).toHaveCount(5)
   await harness.getByRole("button", { name: "Toggle Markdown" }).click()
   await harness.getByRole("button", { name: "Toggle Markdown" }).click()
-  await expect(markdown.locator(".katex")).toHaveCount(3)
-  await expect(markdown.locator(".katex-display")).toHaveCount(1)
+  await expect(markdown.locator(".katex")).toHaveCount(5)
+  await expect(markdown.locator(".katex-display")).toHaveCount(3)
   await expect(markdown.locator(".katex-error")).toHaveCount(0)
 })
 

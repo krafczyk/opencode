@@ -82,6 +82,7 @@ describe("markdown stream", () => {
     ["*foo*bar*baz", "*foo*bar*baz*"],
     ["\\(P(x_{t+1})\\)", "\\(P(x_{t+1})\\)"],
     ["\\(w^{*}\\) and *next", "\\(w^{*}\\) and *next*"],
+    ["\\[w^{*}\\] and *next", "\\[w^{*}\\] and *next*"],
   ])("preserves math and intraword emphasis in %s", (raw, src) => {
     expect(stream(raw, true)).toEqual([{ raw, src, mode: "live" }])
   })

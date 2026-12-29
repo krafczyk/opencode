@@ -4,7 +4,11 @@ import { Renderer, type MarkedExtension, type Tokens } from "marked"
 import { createMarkdownBase } from "./marked-base"
 import { OpenCodeTheme } from "./highlight-theme"
 
-/** `render` places renderer output: `block` for a code block, `display` for a display formula inside a line. */
+/**
+ * Creates the HTML parser for Markdown, including dollar and TeX parenthesis/bracket math.
+ * `render` wraps generated HTML: `block` marks code blocks, `display` marks display math.
+ * Invalid math stays visible as KaTeX error output; unsupported math fences remain code.
+ */
 export function createMarkdownParser(
   render: (html: string, block: boolean, display?: boolean) => string = (html) => html,
 ) {
@@ -51,9 +55,17 @@ function codeExtension(render: (html: string, block: boolean, display?: boolean)
 const inlineDollarMathRegex =
   /\$\$(?!\$)((?:\\.|[^\\\n])*?(?:\\.|[^\\\n$]))\$\$|\$(?=[^\s$])((?:\\.|[^\\\n$])*?(?:\\\S|[^\s\\$]))\$(?!\w)/y
 
-const inlineParenMathRegex = /^\\\(((?:\\.|[^\\\n])*?)\\\)/
+const inlineTexMathRegex = /^\\(?:\(((?:\\.|[^\\\n])*?)\\\)|\[((?:\\.|[^\\\n])*?)\\\])/
 
-const blockMathRegex = /^(\${1,2})\n((?:\\[^]|[^\\])+?)\n\1(?:\n|$)/
+const blockMathRegex =
+  /^(?:(\${1,2})\n((?:\\[^]|[^\\])+?)\n\1| {0,3}\\\[((?:\\(?!\])[^]|[^\\])+?)\\\][ \t]*)(?:\n|$)/
+
+function bracketMathStart(src: string) {
+  // Marked retries start hints per paragraph; stop at its blank line rather than scanning every remaining paragraph.
+  const match = /(?:^|\n)(?:[ \t]*\n| {0,3}(\\\[))/.exec(src)
+
+  return match?.[1] ? match.index + (match[0].startsWith("\n") ? 1 : 0) : undefined
+}
 
 const mathFenceLanguages = new Set(["latex", "math"])
 
@@ -78,6 +90,19 @@ function renderMath(token: Tokens.Generic) {
 
 function mathExtension(render: (token: Tokens.Generic) => string): MarkedExtension {
   return {
+    tokenizer: {
+      lheading(src) {
+        // Marked tries setext headings before extension start hints; do not let an equation's `=` consume its opener.
+        const heading = this.rules.block.lheading.exec(src)
+
+        if (!heading) return
+        const start = bracketMathStart(heading[1])
+
+        if (start !== undefined && blockMathRegex.test(src.slice(start))) return
+
+        return false
+      },
+    },
     extensions: [
       {
         name: "inlineDollarKatex",
@@ -107,25 +132,25 @@ function mathExtension(render: (token: Tokens.Generic) => string): MarkedExtensi
         renderer: render,
       },
       {
-        name: "inlineParenKatex",
+        name: "inlineTexKatex",
         level: "inline",
         start(src) {
-          const index = src.indexOf("\\(")
+          const index = src.search(/\\[([]/)
 
           if (index === -1) return
 
           return index
         },
         tokenizer(src) {
-          const match = src.match(inlineParenMathRegex)
+          const match = src.match(inlineTexMathRegex)
 
           if (!match) return
 
           return {
-            type: "inlineParenKatex",
+            type: "inlineTexKatex",
             raw: match[0],
-            text: match[1].trim(),
-            displayMode: false,
+            text: (match[1] ?? match[2]).trim(),
+            displayMode: match[2] !== undefined,
           }
         },
         renderer: render,
@@ -133,6 +158,7 @@ function mathExtension(render: (token: Tokens.Generic) => string): MarkedExtensi
       {
         name: "blockKatex",
         level: "block",
+        start: bracketMathStart,
         tokenizer(src) {
           const match = src.match(blockMathRegex)
 
@@ -141,8 +167,8 @@ function mathExtension(render: (token: Tokens.Generic) => string): MarkedExtensi
           return {
             type: "blockKatex",
             raw: match[0],
-            text: match[2].trim(),
-            displayMode: match[1].length === 2,
+            text: (match[2] ?? match[3]).trim(),
+            displayMode: match[1] !== "$",
           }
         },
         renderer: (token) => render(token) + "\n",
@@ -151,4 +177,5 @@ function mathExtension(render: (token: Tokens.Generic) => string): MarkedExtensi
   }
 }
 
+/** Markdown math tokenization and KaTeX HTML rendering, shared with consumers that extend the base parser. */
 export const markdownMath = mathExtension(renderMath)

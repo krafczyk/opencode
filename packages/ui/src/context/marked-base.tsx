@@ -18,10 +18,14 @@ export function createMarkdownBase() {
 
 let smallParser: Marked | undefined
 
+/**
+ * Returns synchronous HTML for small Markdown without math, code blocks or checkboxes.
+ * Returns undefined when `text` needs worker rendering; callers must sanitize returned HTML.
+ */
 export function parseSmallMarkdown(text: string) {
   // Any possible KaTeX delimiter stays on the worker, including escaped ones.
   // Dollar math needs a pair, so a lone price such as `$5` can stay on this path.
-  if (text.length > 1024 || text.includes("\\(") || text.indexOf("$") !== text.lastIndexOf("$")) return
+  if (text.length > 1024 || /\\[([]/.test(text) || text.indexOf("$") !== text.lastIndexOf("$")) return
 
   // Ordinary prose does not need the block/inline lexer's cold regular expressions.
   // Keep every possible Markdown construct, autolink, and hard break on that lexer.

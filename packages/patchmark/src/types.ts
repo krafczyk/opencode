@@ -1,5 +1,7 @@
-export type MathDelimiter = "dollar" | "double-dollar" | "paren"
+/** Source delimiters retained by parsed math: `$`, `$$`, `\(...\)`, or display `\[...\]`. */
+export type MathDelimiter = "dollar" | "double-dollar" | "paren" | "bracket"
 
+/** Inline Markdown content; math nodes carry the unrendered TeX source, delimiter and display-mode intent. */
 export type InlineNode =
   | { type: "text"; text: string }
   | { type: "strong"; children: InlineNode[] }
@@ -21,6 +23,7 @@ export interface ListItemNode {
   blocks: BlockKind[]
 }
 
+/** Parsed Markdown block content; math blocks retain TeX source, delimiter and whether the closing delimiter arrived. */
 export type BlockKind =
   | {
       type: "paragraph"
@@ -50,7 +53,7 @@ export type BlockKind =
   | {
       type: "math"
       source: string
-      delimiter: "double-dollar" | "dollar"
+      delimiter: "double-dollar" | "dollar" | "bracket"
       complete: boolean
     }
   | {

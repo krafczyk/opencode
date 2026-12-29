@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { createMarkdownParser } from "./marked-parser"
-import { parseSmallMarkdown } from "./marked-base"
+import { createMarkdownBase, parseSmallMarkdown } from "./marked-base"
 
 const parser = createMarkdownParser()
 
@@ -30,6 +30,35 @@ test("renders inline and block math", async () => {
   expect(await parser.parse("\\(x^2\\)")).toContain('<span class="katex">')
   expect(await parser.parse("$$\nx^2\n$$\n")).toContain('<span class="katex-display">')
 })
+
+test.each([
+  "\\[ T(m)=a+b\\frac{m}{1000} \\]",
+  "Formula: \\[ T(m)=a+b\\frac{m}{1000} \\] holds.",
+  "\\[\nT(m)=a+b\\frac{m}{1000}\n\\]",
+  "At the next knot:\n\\[\nT_{k+1}\n=\nT_k+b_k\\frac{m_{k+1}-m_k}{1000}\n\\]",
+  "\\[\nT(m)=a+b\\frac{m}{1000}\n\n+ c\n\\]",
+  "   \\[\nR_i \\leq T(m_i)+\\Delta_i < R_i+1\n   \\]  \n",
+])("renders bracketed display math without Markdown interpretation: %s", async (text) => {
+  const html = await parser.parse(text)
+  expect(html.match(/class="katex-display"/g)).toHaveLength(1)
+  expect(html).not.toMatch(/<(?:h[1-6]|ul|em|strong)>/)
+  expect(html).not.toContain("\\[")
+  expect(html).not.toContain("\\]")
+})
+
+test.each(["\t", "    "])("keeps %j-indented bracket examples as code", async (indent) => {
+  const html = await parser.parse(`${indent}\\[\n${indent}x^2\n${indent}\\]\n`)
+  expect(html).toContain("<pre")
+  expect(html).toContain("\\[")
+  expect(html).not.toContain("katex")
+})
+
+test.each(["Title\n===", "Section\n---", "Intro\n\\[\nx^2\n=\n"])(
+  "preserves ordinary setext headings and incomplete-math fallback: %s",
+  async (text) => {
+    expect(await parser.parse(text)).toBe(createMarkdownBase().parse(text, { async: false }))
+  },
+)
 
 test.each([
   "Energy is $E = mc^2$.",
@@ -79,6 +108,9 @@ test.each([
   "Use $HOME/$USER or $PATH:$HOME",
   "Use `$x$` as a placeholder",
   "An escaped \\$x$ dollar",
+  "Use `\\[x^2\\]` as a placeholder",
+  "Escaped \\\\[x^2\\\\] delimiters",
+  "[x^2] is not a TeX delimiter",
   "$ x $ has space inside its delimiters",
 ])("leaves prices, shell variables, and code as text: %s", async (text) => {
   expect(await parser.parse(text)).not.toContain("katex")
@@ -159,6 +191,7 @@ test.each([
   "- item\n\n      nested code",
   "foo\n```",
   "\\(x^2\\)",
+  "\\[x^2\\]",
   "$$\nx^2\n$$\n",
   "Energy is $E = mc^2$.",
   "a".repeat(1025),

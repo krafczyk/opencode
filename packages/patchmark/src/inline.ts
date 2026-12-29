@@ -1,5 +1,5 @@
 // CommonMark 0.31.2 inline parser (a port of commonmark.js's delimiter-stack and bracket-stack algorithm),
-// extended with GFM strikethrough and extended autolinks, and OpenCode's `$…$`, `$$…$$`, and `\(…\)` math.
+// extended with GFM strikethrough and extended autolinks, and OpenCode's dollar and TeX-delimited math.
 import { decodeEntity, ENTITY_PATTERN, ESCAPABLE, normalizeURI, unescapeString } from "./entities"
 import type { InlineNode, MathDelimiter } from "./types"
 
@@ -94,7 +94,7 @@ const reMainGfmMath = /[^\n`[\]\\!<&*_'"~$]+/y
 // OpenCode's marked math extension (packages/ui/src/context/marked-parser.tsx), verbatim
 const reInlineDollarMath =
   /\$\$(?!\$)((?:\\.|[^\\\n])*?(?:\\.|[^\\\n$]))\$\$|\$(?=[^\s$])((?:\\.|[^\\\n$])*?(?:\\\S|[^\s\\$]))\$(?!\w)/y
-const reInlineParenMath = /\\\(((?:\\.|[^\\\n])*?)\\\)/y
+const reInlineTexMath = /\\(?:\(((?:\\.|[^\\\n])*?)\\\)|\[((?:\\.|[^\\\n])*?)\\\])/y
 
 type NodeType =
   | "text"
@@ -319,12 +319,12 @@ class InlineParser {
   parseBackslash(block: INode): boolean {
     const subj = this.subject
     if (this.math) {
-      reInlineParenMath.lastIndex = this.pos
-      const m = reInlineParenMath.exec(subj)
+      reInlineTexMath.lastIndex = this.pos
+      const m = reInlineTexMath.exec(subj)
       if (m) {
-        const node = new INode("math", m[1]!.trim())
-        node.delimiter = "paren"
-        node.display = false
+        const node = new INode("math", (m[1] ?? m[2])!.trim())
+        node.delimiter = m[2] !== undefined ? "bracket" : "paren"
+        node.display = m[2] !== undefined
         block.appendChild(node)
         this.pos += m[0].length
         return true

@@ -302,6 +302,18 @@ export class PatchmarkStream {
       if (grouped < 0 && streaming) break
       const last = grouped < 0 ? children.length - 1 : grouped
       const node = children[first]!
+      const after = children[last + 1]
+      // An unclosed bracket equation reparses into adjacent prose at EOF, so that prose must remain replaceable.
+      if (
+        streaming &&
+        children[last]!.type === "paragraph" &&
+        after?.type === "math_block" &&
+        after.mathDelimiter === "\\[" &&
+        !after.mathClosed &&
+        after.startLine === children[last]!.endLine + 1
+      ) {
+        break
+      }
       const isLast = last === children.length - 1
       const early =
         this.options.settleOnComplete &&
@@ -530,7 +542,7 @@ export class PatchmarkStream {
     if (pos > 0) this.partial = partial.slice(pos)
   }
 
-  /** An unclosed `$$` block is not math after all: re-read the document with that opener disabled */
+  /** An unclosed display-math block is not math after all: re-read the document with that opener disabled. */
   private reparse(finish: boolean) {
     while (this.parser.unclosedMathAt) {
       this.disallowMath.add(this.parser.unclosedMathAt)
@@ -777,7 +789,7 @@ export class PatchmarkStream {
         return {
           type: "math",
           source: node.literal.trim(),
-          delimiter: node.mathDelimiter === "$" ? "dollar" : "double-dollar",
+          delimiter: node.mathDelimiter === "\\[" ? "bracket" : node.mathDelimiter === "$" ? "dollar" : "double-dollar",
           complete: node.mathClosed,
         }
       case "block_quote": {

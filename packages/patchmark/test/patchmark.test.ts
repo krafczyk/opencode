@@ -119,7 +119,7 @@ describe("patchmark streaming parser", () => {
   test("parses inline and display math while keeping currency ($5, $10) as text", () => {
     const stream = createMarkdownStream()
     const frame = stream.update(
-      "Lunch costs $5 and $10, while $A = \\pi r^2$ and \\(e^{i\\pi} + 1 = 0\\).\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$\n",
+      "Lunch costs $5 and $10, while $A = \\pi r^2$ and \\(e^{i\\pi} + 1 = 0\\) and \\[w^{*}\\].\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$\n",
       { streaming: false },
     )
     expect(frame.blocks).toHaveLength(2)
@@ -129,6 +129,7 @@ describe("patchmark streaming parser", () => {
       expect(mathNodes).toEqual([
         { type: "math", source: "A = \\pi r^2", delimiter: "dollar", display: false },
         { type: "math", source: "e^{i\\pi} + 1 = 0", delimiter: "paren", display: false },
+        { type: "math", source: "w^{*}", delimiter: "bracket", display: true },
       ])
     }
     expect(frame.blocks[1]!.kind).toEqual({
@@ -137,6 +138,55 @@ describe("patchmark streaming parser", () => {
       delimiter: "double-dollar",
       complete: true,
     })
+  })
+
+  test.each([
+    "T_{k+1}\n=\nT_k+b_k\\frac{m_{k+1}-m_k}{1000}",
+    "T(m)=a+b\\frac{m}{1000}\n\n+ c",
+  ])("keeps bracket display math intact across character-sized deltas: %s", (formula) => {
+    const stream = createMarkdownStream({ holdPendingMarkers: false })
+    const source = `At the next knot:\n\\[\n${formula}\n\\]\n\nAfter.`
+    for (const char of source) {
+      const frame = stream.append(char)
+      expect(frame.blocks.some((block) => block.kind.type === "heading" || block.kind.type === "list")).toBe(false)
+    }
+    const done = stream.finalize()
+    expect(done.blocks.map((block) => block.kind.type)).toEqual(["paragraph", "math", "paragraph"])
+    expect(done.blocks[1]!.kind).toEqual({
+      type: "math",
+      source: formula,
+      delimiter: "bracket",
+      complete: true,
+    })
+    expect(done.blocks[1]!.raw).toContain(`\\[\n${formula}\n\\]`)
+  })
+
+  test.each([
+    "\\[\nx^2\n",
+    "\\[\nx^2\n\\\\]\n",
+    "`\\[x^2\\]`",
+    "\\\\[x^2\\\\]",
+    "```\n\\[\nx^2\n\\]\n```",
+  ])("does not turn incomplete, escaped or code math into a formula: %s", (source) => {
+    const stream = createMarkdownStream({ renderHtml: true })
+    const frame = stream.update(source, { streaming: false })
+    expect(renderBlocksToHtml(frame.blocks)).not.toContain("data-math-delimiter")
+  })
+
+  test("keeps TeX delimiters literal when math is disabled", () => {
+    const stream = createMarkdownStream({ math: false, renderHtml: true })
+    const frame = stream.update("\\[w^{*}\\]\n\n\\[\nx^2\n\\]\n", { streaming: false })
+    expect(renderBlocksToHtml(frame.blocks)).not.toContain("data-math-delimiter")
+  })
+
+  test.each([true, false])("retains interrupted equations after prose with settleOnComplete=%s", (settleOnComplete) => {
+    const stream = createMarkdownStream({ settleOnComplete, renderHtml: true })
+    const source = "Settled prefix.\n\nIntro\n\\[\nx^2\n"
+    stream.append(source)
+    const done = stream.finalize()
+    expect(done.blocks.map((block) => block.raw).join("")).toContain("Intro\n\\[\nx^2\n")
+    expect(renderBlocksToHtml(done.blocks)).toContain("Settled prefix.")
+    expect(renderBlocksToHtml(done.blocks)).toContain("Intro\n[\nx^2")
   })
 
   test("streams GFM pipe tables row-by-row once the separator line arrives", () => {
